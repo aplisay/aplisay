@@ -188,3 +188,46 @@ def test_a_hand_back_to_an_agent_does_not_end_the_callers_leg(gateway):
     assert gateway._bridge_rooms == {}
     _leg_ends(gateway, "leg-target")
     assert ("DELETE", f"/v1/rooms/{room}", None) not in gateway.calls
+
+
+def _target_leg_request(gw, req) -> dict:
+    _transfer_to_an_answering_target(gw, _caller(gw), req)
+    method, path, body = gw.calls[0]
+    assert (method, path) == ("POST", "/v1/legs")
+    return body
+
+
+def test_the_target_leg_carries_the_trunk_and_the_callers_number(gateway):
+    body = _target_leg_request(
+        gateway, _bridged(aplisay_id="tk-1", origin_caller_id="+447700900123")
+    )
+    assert body["to"] == "sip:+447001@sbc.example:5060"
+    assert body["from"] == "447700900123"
+    assert body["headers"] == {
+        "X-Aplisay-Trunk": "tk-1",
+        "X-Aplisay-Origin-Caller-Id": "+447700900123",
+    }
+
+
+def test_a_caller_id_given_for_the_transfer_is_the_from_of_the_target_leg(gateway):
+    body = _target_leg_request(
+        gateway, _bridged(caller_id_override="8092", origin_caller_id="+447700900123")
+    )
+    assert body["from"] == "8092"
+
+
+def test_the_target_leg_of_a_registration_call_goes_to_its_gateway(gateway):
+    body = _target_leg_request(
+        gateway,
+        _bridged(
+            registration_endpoint_id="reg-1",
+            b2bua_gateway_ip="10.0.0.5",
+            b2bua_gateway_transport="udp",
+        ),
+    )
+    assert body["to"] == "sip:+447001@10.0.0.5:5070;transport=udp"
+    assert body["headers"] == {
+        "X-Aplisay-PhoneRegistration": "reg-1",
+        "X-Lk-RealIp": "10.0.0.5",
+        "X-Lk-Transport": "udp",
+    }

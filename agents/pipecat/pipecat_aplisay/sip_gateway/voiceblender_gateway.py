@@ -251,8 +251,10 @@ class _VbGatewaySession(GatewaySession):
         """
         body: dict[str, Any] = {
             "type": "sip",
-            "to": self._gateway._target_uri(req.destination),
-            "from": (req.caller_id_override or "").lstrip("+"),
+            "to": self._gateway._transfer_target_uri(req),
+            # With no caller id for the transfer, the caller's own number.
+            "from": (req.caller_id_override or req.origin_caller_id or "").lstrip("+"),
+            "headers": _transfer_headers_for(req),
             "app_id": self._gateway.app_id,
             "custom_data": {"bridge_of": self.leg_id},
         }
@@ -924,8 +926,8 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
     def _target_uri(self, dest: str) -> str:
         """Trunk-path SIP URI for a bare destination (``sip:`` passes through).
 
-        Used by the consult / dial-bridge paths, which carry only a destination
-        (no registration/B2BUA params), so they always route via the SBC."""
+        Used by the consult path, which carries only a destination
+        (no registration/B2BUA params), so it always routes via the SBC."""
         dest = (dest or "").strip()
         if dest.lower().startswith(("sip:", "sips:")):
             return dest
@@ -937,6 +939,19 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
                 "endpoint as the caller-ID"
             )
         return f"sip:{dest}@{_strip_sip_scheme(self.outbound_sbc)}"
+
+    def _transfer_target_uri(self, req: TransferRequest) -> str:
+        """Route a leg dialled for a bridged transfer as a call out is routed."""
+        return self._outbound_target_uri(
+            OutboundCallParams(
+                caller_id="",
+                called_id=req.destination,
+                call_id="",
+                registration_endpoint_id=req.registration_endpoint_id,
+                b2bua_gateway_ip=req.b2bua_gateway_ip,
+                b2bua_gateway_transport=req.b2bua_gateway_transport,
+            )
+        )
 
     async def _connect_then_attach(self, leg_id: str, session_id: str) -> None:
         """Background helper for the fire-and-forget consult path: wait for the
@@ -1608,6 +1623,24 @@ def _custom_headers_for(params: OutboundCallParams) -> dict[str, str]:
         h["X-Lk-RealIp"] = params.b2bua_gateway_ip
     if params.b2bua_gateway_transport:
         h["X-Lk-Transport"] = params.b2bua_gateway_transport
+    return h
+
+
+def _transfer_headers_for(req: TransferRequest) -> dict[str, str]:
+    """The routing headers for a leg dialled for a bridged transfer: the set
+    the sipbridge gateway sends on its transfer legs. The SBC refuses a trunk
+    leg that has no X-Aplisay-Trunk."""
+    h: dict[str, str] = {}
+    if req.aplisay_id:
+        h["X-Aplisay-Trunk"] = req.aplisay_id
+    if req.registration_endpoint_id:
+        h["X-Aplisay-PhoneRegistration"] = req.registration_endpoint_id
+    if req.b2bua_gateway_ip:
+        h["X-Lk-RealIp"] = req.b2bua_gateway_ip
+    if req.b2bua_gateway_transport:
+        h["X-Lk-Transport"] = req.b2bua_gateway_transport
+    if req.origin_caller_id:
+        h["X-Aplisay-Origin-Caller-Id"] = req.origin_caller_id
     return h
 
 
