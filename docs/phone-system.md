@@ -227,6 +227,18 @@ The four refusals below carry no `organisationId`. Call control records a refuse
 
 A phone system call is one `calls` row with no agent, model name `telephony:pbx-call` and platform `pbx`. Every call and answered leg writes usage when it ends: a leg out to an outside number is charged, and the rest is written at nothing. Each extension but a `connection` has a monthly charge. See [billing](billing-calls-from-usage.md#the-phone-system).
 
+### A call to a number the platform holds
+
+Off unless the deployment sets `PBX_HELD_NUMBERS_STAY_INSIDE`.
+
+With it on, the outbound authorisation refuses a trunk leg to a number this platform holds, with `destination_held` and an `inside` block: `number` and `trunkId` ([outbound call authorisation](outbound-call-authorisation.md#a-number-the-platform-holds)). The plan itself does not change: digits dialled on a line still give `action: "outside"`, and a forward or an outside number of a person is given as it is with the setting off. Call control learns that the leg stays inside when it asks about the leg.
+
+Call control then delivers the call as a call in to that number. It asks `resolve` with `kind: "number"`, the `calledNumber` and `trunkId` of the `inside` block, the number the leg would have shown as `callerId`, and `hop`. The answer is the plan an outside caller would get: the extension's ring plan or the agent, in the organisation that has the number, with the caller shown as an outside caller. A number with no route is refused, as it is for a call from outside.
+
+`hop` is how many times the call has been handed over like this: 1 the first time. With the setting on, a `number` request with a `hop` above 5 is refused with `too_many_hops`, and redirects between extensions in the plan count on from it. This stops two numbers that forward to each other. With the setting off, `hop` on a `number` request is ignored.
+
+Each side has its own call record, in its own organisation. Call control records the leg on the caller's side with `kind: "inside"` and no `outboundTrunkId`. Such a leg is written at no charge.
+
 ### The list of lines
 
 `GET /agent-db/pbx/lines` gives every desk phone line with the number it shows on a call out. Call control reads it when it starts and every few minutes, and keeps the number of each line. An emergency call that it has to place with no plan then still shows a number, also from a line that has made no call since call control started.
