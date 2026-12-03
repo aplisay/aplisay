@@ -179,7 +179,7 @@ The plan applies what the directory knows: members, phones, lines, do-not-ring r
 
 Every plan for digits dialled on a line has a `from` block: the line, its phone, the extension it calls as, and `from.presentNumber`, the number that line shows on a call out. It is there for an internal call too, so call control can keep it for an emergency call it has to place with no plan. It is null when the line has no number to show.
 
-A call out that would show a number whose emergency address record was rejected is refused by the outbound authorisation with `emergency_record_rejected`, not by the plan. An emergency plan is never refused for it.
+A call out that would show a number the organisation does not hold is refused by the outbound authorisation with `caller_id_not_owned`, not by the plan. One that would show a number whose emergency address record was rejected is refused there too, with `emergency_record_rejected`. An emergency plan is never refused for either.
 
 A phone never rings for a call it places. When a line dials an extension that its own phone rings for, such as a team its user belongs to, the plan leaves that phone out and lists it in `skipped` with the reason `caller_phone`. The user's other phones still ring.
 
