@@ -284,6 +284,8 @@ class _VbGatewaySession(GatewaySession):
         self.bridged = True
         self.bridge_room_id = room_id
         self.bridge_peer_leg_id = new_leg_id
+        self._gateway._bridge_rooms[self.leg_id] = room_id
+        self._gateway._bridge_rooms[new_leg_id] = room_id
         logger.bind(
             original_leg=self.leg_id, target_leg=new_leg_id, room=room_id
         ).info("voiceblender dial_bridge: caller bridged to target leg")
@@ -448,7 +450,7 @@ class _VbGatewaySession(GatewaySession):
 
         Shared by :meth:`bridge_with` (consultative finalisation) and
         :meth:`_do_dial_bridge` (native blind bridged transfer). The
-        room is reaped automatically once the last leg leaves. ``leg_a``
+        engine keeps the room until it is deleted. ``leg_a``
         is joined first. Both legs must be answered: the engine refuses
         a ringing one.
         """
@@ -487,7 +489,10 @@ class _VbGatewaySession(GatewaySession):
         ``bridged_transfer.py``."""
         peer = self.bridge_peer_leg_id
         room = self.bridge_room_id
+        # Forget the bridge first: the target's leg ending must not end this one.
+        self._gateway._bridge_rooms.pop(self.leg_id, None)
         if peer:
+            self._gateway._bridge_rooms.pop(peer, None)
             await self._gateway._call_api(
                 "DELETE",
                 f"/v1/legs/{peer}",
@@ -622,6 +627,8 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
         self._init_consult_state()
         # consult leg_id -> the SIP URI it was dialled at (attended REFER).
         self._consult_targets: dict[str, str] = {}
+        # leg id -> room id, for both legs of a bridged transfer.
+        self._bridge_rooms: dict[str, str] = {}
 
         # Human-to-agent transfer watchers (``options.bridgedTransferToAgent``):
         # async callbacks keyed by the TRANSFER-TARGET leg id. While a
@@ -1448,6 +1455,16 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
             except Exception as e:  # noqa: BLE001
                 logger.bind(leg_id=leg_id).warning(
                     f"VSI: bridged-transfer gone-watcher failed: {e}"
+                )
+        room_id = self._bridge_rooms.pop(leg_id, None)
+        if room_id is not None:
+            for other in [k for k, v in self._bridge_rooms.items() if v == room_id]:
+                self._bridge_rooms.pop(other, None)
+            # The engine leaves the other leg in the room, and keeps the room.
+            # Deleting the room hangs that leg up.
+            with contextlib.suppress(Exception):
+                await self._call_api(
+                    "DELETE", f"/v1/rooms/{room_id}", None, raise_on_error=False
                 )
         # If an originate/consult is still waiting for this leg to answer, the
         # leg dropping first means the call failed (busy / no-answer / 401).

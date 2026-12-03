@@ -150,3 +150,41 @@ def test_a_monitored_bridge_leaves_the_agent_for_its_session_to_end(gateway, wat
     _transfer_to_an_answering_target(gateway, caller, _bridged(**watch))
     assert caller.bridged
     assert len(gateway.calls) == 4
+
+
+def _leg_ends(gw, leg_id: str) -> None:
+    asyncio.run(gw._on_leg_disconnected({"type": "leg.disconnected", "leg_id": leg_id}))
+
+
+@pytest.mark.parametrize(
+    "first, second", [("leg-target", "leg-caller"), ("leg-caller", "leg-target")]
+)
+def test_the_room_is_deleted_when_either_bridged_leg_ends(gateway, first, second):
+    caller = _caller(gateway)
+    _transfer_to_an_answering_target(gateway, caller, _bridged())
+    room = caller.bridge_room_id
+    before = len(gateway.calls)
+
+    _leg_ends(gateway, first)
+    assert gateway.calls[before:] == [("DELETE", f"/v1/rooms/{room}", None)]
+    assert gateway._bridge_rooms == {}
+
+    # The room's end hangs the other leg up. That leg's end asks for nothing more.
+    _leg_ends(gateway, second)
+    assert len(gateway.calls) == before + 1
+
+
+def test_a_leg_that_is_not_bridged_ends_with_no_room_request(gateway):
+    _leg_ends(gateway, "leg-caller")
+    assert gateway.calls == []
+
+
+def test_a_hand_back_to_an_agent_does_not_end_the_callers_leg(gateway):
+    caller = _caller(gateway)
+    _transfer_to_an_answering_target(gateway, caller, _bridged(monitor_dtmf=True))
+    room = caller.bridge_room_id
+
+    asyncio.run(caller.takeover_to_agent(agent_ws_session_id="s-next"))
+    assert gateway._bridge_rooms == {}
+    _leg_ends(gateway, "leg-target")
+    assert ("DELETE", f"/v1/rooms/{room}", None) not in gateway.calls
