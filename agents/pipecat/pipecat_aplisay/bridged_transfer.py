@@ -729,6 +729,52 @@ async def arm_voiceblender_bta_watch(
                 )
 
 
+# The engine closes an agent's socket that has sent it nothing for 60 s.
+_ROOM_LISTENER_KEEPALIVE_S = 20.0
+
+
+async def run_room_listener(websocket: Any, sink: Any) -> None:
+    """Pass the audio the engine sends on a room listener's socket to
+    ``sink.append_pcm`` until the socket closes. See
+    ``VoiceblenderSipGateway.start_room_listener``."""
+    from pipecat.frames.frames import AudioRawFrame, OutputAudioRawFrame
+    from pipecat.serializers.protobuf import ProtobufFrameSerializer
+    from starlette.websockets import WebSocketDisconnect
+
+    serializer = ProtobufFrameSerializer()
+
+    async def keep_open() -> None:
+        # 20 ms of silence: it adds nothing to the room.
+        silence = await serializer.serialize(
+            OutputAudioRawFrame(audio=bytes(640), sample_rate=16000, num_channels=1)
+        )
+        try:
+            while True:
+                await asyncio.sleep(_ROOM_LISTENER_KEEPALIVE_S)
+                await websocket.send_bytes(silence)
+        except Exception:  # noqa: BLE001
+            return  # The socket has closed: the loop below ends on it too.
+
+    keeper = asyncio.create_task(keep_open())
+    try:
+        while True:
+            data = await websocket.receive_bytes()
+            try:
+                frame = await serializer.deserialize(data)
+            except Exception:  # noqa: BLE001
+                continue
+            if isinstance(frame, AudioRawFrame):
+                await sink.append_pcm(frame.audio, frame.sample_rate, frame.num_channels)
+    except WebSocketDisconnect:
+        pass
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"bridged transfer: room listener ended: {e}")
+    finally:
+        keeper.cancel()
+
+
 async def run_sipbridge_bta_watch(
     websocket: Any, gateway: Any, gw_session: Any, ctx: BtaContext, *, platform: str
 ) -> None:

@@ -69,7 +69,7 @@ from pipecat.transports.websocket.fastapi import (
 
 from . import api_client
 from .auth import JoinPayload, require_dispatch_token, verify_join_token
-from .bridged_transfer import run_sipbridge_bta_watch
+from .bridged_transfer import run_room_listener, run_sipbridge_bta_watch
 from .call_session import (
     CallSession,
     TransferState,
@@ -656,6 +656,7 @@ _GATEWAY_MAP_ATTRS = (
     "_consult_payloads",
     "_consult_call_ids",
     "_takeover_payloads",
+    "_room_listeners",
     "_pending_outbound",
     "pending_attaches",
     "_handed_legs",
@@ -1800,6 +1801,12 @@ async def voiceblender_agent(websocket: WebSocket, session_id: str) -> None:
             pass
         finally:
             sip_gateway.clear_takeover_session(session_id)
+        return
+
+    # The recording of a bridged part: the engine sends a room's audio here.
+    sink = sip_gateway.room_listener(session_id)
+    if sink is not None:
+        await run_room_listener(websocket, sink)
         return
 
     pending = sip_gateway.pending_attaches.get(session_id)
