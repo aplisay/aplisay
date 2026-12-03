@@ -70,7 +70,7 @@ export default function (logger) {
               presentNumber: {
                 type: 'string',
                 nullable: true,
-                description: 'The number the leg will show. A number whose emergency address record was rejected is refused with `emergency_record_rejected`.',
+                description: 'The number the leg will show. A number the organisation does not hold is refused with `caller_id_not_owned`. A number whose emergency address record was rejected is refused with `emergency_record_rejected`.',
               },
             },
           },
