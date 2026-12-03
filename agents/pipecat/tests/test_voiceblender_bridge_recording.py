@@ -1,17 +1,24 @@
-"""A room listener on the voiceblender gateway: the engine sends a room's
-audio to the worker."""
+"""The recording of a bridged part on the voiceblender gateway: the engine
+sends the bridge room's audio to the worker, which records it."""
 
 from __future__ import annotations
 
 import asyncio
+import types
 
 import pytest
 from pipecat.frames.frames import OutputAudioRawFrame
 from pipecat.serializers.protobuf import ProtobufFrameSerializer
 from starlette.websockets import WebSocketDisconnect
 
-from pipecat_aplisay import bridged_transfer
-from pipecat_aplisay.bridged_transfer import run_room_listener
+from pipecat_aplisay import api_client, bridged_transfer
+from pipecat_aplisay.bridged_transfer import (
+    BtaContext,
+    BtaTarget,
+    arm_voiceblender_bta_watch,
+    run_room_listener,
+)
+from pipecat_aplisay.call_session import CallSession
 from pipecat_aplisay.sip_gateway.voiceblender_gateway import VoiceblenderSipGateway
 
 # ---- the gateway's requests to the engine ------------------------------------
@@ -114,3 +121,242 @@ def test_the_listener_sends_silence_so_the_engine_keeps_its_socket(monkeypatch):
     assert socket.sent
     frame = asyncio.run(ProtobufFrameSerializer().deserialize(socket.sent[0]))
     assert (frame.audio, frame.sample_rate, frame.num_channels) == (bytes(640), 16000, 1)
+
+
+# ---- the watch on a bridge --------------------------------------------------------
+
+
+class _Gateway:
+    def __init__(self, refuses_listener: bool = False) -> None:
+        self.refuses_listener = refuses_listener
+        self.listeners: dict = {}
+        self.on_digit = None
+        self.gone: dict = {}
+        self.events: list = []
+
+    def register_bta_watcher(self, target_leg, caller_leg, on_digit, on_gone):
+        self.on_digit = on_digit
+        self.gone[target_leg] = on_gone
+
+    def clear_bta_watcher(self, *leg_ids):
+        for leg_id in leg_ids:
+            self.gone.pop(leg_id, None)
+
+    async def start_room_listener(self, room_id, sink):
+        if self.refuses_listener:
+            raise RuntimeError("404 room not found")
+        self.events.append(("listen", room_id))
+        self.listeners["vb-listen-1"] = sink
+        return "vb-listen-1"
+
+    async def stop_room_listener(self, room_id):
+        self.events.append(("stop", room_id))
+
+    def clear_room_listener(self, session_id):
+        self.listeners.pop(session_id, None)
+
+    def register_takeover_session(self, session_id, payload):
+        pass
+
+    def clear_takeover_session(self, session_id):
+        pass
+
+
+class _Recorder:
+    def __init__(self, events) -> None:
+        self.events = events
+
+    async def stop_and_upload(self):
+        self.events.append(("upload",))
+        return types.SimpleNamespace(gcs_object="recordings/bridge-1", server_generated_key="k")
+
+
+def _ctx(**fields) -> BtaContext:
+    ctx = BtaContext(
+        targets={},
+        agent={"id": "agent-1", "options": {}},
+        instance={"id": "inst-1"},
+        parent_call_id="call-1",
+        organisation_id="org-1",
+        user_id="user-1",
+        instance_id="inst-1",
+        caller_id="+441234567890",
+        called_id="+441234567891",
+        transcript="",
+        recording_enabled=True,
+    )
+    ctx.bridged_call = types.SimpleNamespace(id="bridge-1")
+    for name, value in fields.items():
+        setattr(ctx, name, value)
+    return ctx
+
+
+def _bridge(**fields):
+    async def takeover_to_agent(*, agent_ws_session_id):
+        return None
+
+    session = types.SimpleNamespace(
+        leg_id="leg-caller",
+        bridge_peer_leg_id="leg-target",
+        bridge_room_id="room-1",
+        takeover_to_agent=takeover_to_agent,
+    )
+    for name, value in fields.items():
+        setattr(session, name, value)
+    return session
+
+
+@pytest.fixture
+def watch(monkeypatch):
+    """Arms the watch with a recorder and the API calls that are made for it."""
+    gateway = _Gateway()
+
+    async def start_recorder(ctx):
+        return _Recorder(gateway.events) if ctx.recording_enabled else None
+
+    async def end_call(call, reason="", ended_at=None):
+        gateway.events.append(("end", call.id))
+
+    async def set_recording(call_id, recording_id, encryption_key=None):
+        gateway.events.append(("recording", call_id, recording_id))
+
+    monkeypatch.setattr(bridged_transfer, "maybe_start_bridge_recorder", start_recorder)
+    monkeypatch.setattr(api_client, "end_call", end_call)
+    monkeypatch.setattr(api_client, "set_call_recording_data", set_recording)
+    return gateway
+
+
+async def _settled(gateway, last: str) -> None:
+    for _ in range(100):
+        if gateway.events and gateway.events[-1][0] == last:
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"no {last!r} in {gateway.events}")
+
+
+def test_the_bridge_rooms_audio_is_recorded_until_a_leg_ends(watch):
+    async def run():
+        await arm_voiceblender_bta_watch(watch, _bridge(), _ctx(), platform="pipecat")
+        assert watch.events == [("listen", "room-1")]
+        assert isinstance(watch.listeners["vb-listen-1"], _Recorder)
+        watch.gone["leg-target"]()
+        await _settled(watch, "recording")
+
+    asyncio.run(run())
+    assert watch.events[1:] == [
+        ("stop", "room-1"),
+        ("end", "bridge-1"),
+        ("upload",),
+        ("recording", "bridge-1", "recordings/bridge-1"),
+    ]
+    assert watch.listeners == {}
+
+
+def test_a_hand_back_to_an_agent_ends_the_recording(watch, monkeypatch):
+    async def prepare_takeover(ctx, target, *, platform, session_id):
+        return types.SimpleNamespace(extra={}, call=types.SimpleNamespace(id="next-1"))
+
+    monkeypatch.setattr(bridged_transfer, "prepare_takeover", prepare_takeover)
+    ctx = _ctx(targets={"1": BtaTarget(key="1", agent_id="agent-2")})
+
+    async def run():
+        await arm_voiceblender_bta_watch(watch, _bridge(), ctx, platform="pipecat")
+        await watch.on_digit("1")
+        await _settled(watch, "recording")
+
+    asyncio.run(run())
+    # The hand-back empties the room, so the engine is not asked to stop.
+    assert watch.events == [
+        ("listen", "room-1"),
+        ("end", "bridge-1"),
+        ("upload",),
+        ("recording", "bridge-1", "recordings/bridge-1"),
+    ]
+    assert watch.listeners == {}
+
+
+def test_a_call_that_is_not_recorded_has_no_listener(watch):
+    async def run():
+        await arm_voiceblender_bta_watch(
+            watch, _bridge(), _ctx(recording_enabled=False), platform="pipecat"
+        )
+        watch.gone["leg-target"]()
+        await _settled(watch, "end")
+
+    asyncio.run(run())
+    assert watch.events == [("end", "bridge-1")]
+
+
+def test_a_listener_the_engine_refuses_leaves_the_watch_armed(watch):
+    watch.refuses_listener = True
+
+    async def run():
+        await arm_voiceblender_bta_watch(watch, _bridge(), _ctx(), platform="pipecat")
+        assert "leg-target" in watch.gone
+        watch.gone["leg-target"]()
+        await _settled(watch, "recording")
+
+    asyncio.run(run())
+    assert ("stop", "room-1") not in watch.events
+    assert watch.events[0] == ("end", "bridge-1")
+
+
+# ---- the switch in the transfer tool ------------------------------------------------
+
+
+class _Stop(Exception):
+    pass
+
+
+def _transfer_request(monkeypatch, sip_gateway):
+    """The request the transfer tool gives the gateway, for a call that records
+    and has a hand-back key."""
+    monkeypatch.setenv("RECORDING_STORAGE_PATH", "file:///tmp/recordings")
+
+    async def allowed(**kwargs):
+        return {"allowed": True, "code": "ok", "reason": None, "chargeable": False}
+
+    monkeypatch.setattr(api_client, "authorise_outbound_destination", allowed)
+    seen: list = []
+
+    class _GatewaySession:
+        transport = None
+
+        async def transfer(self, req):
+            seen.append(req)
+            raise _Stop("stop once the request is built")
+
+    session = CallSession(
+        session_id="s1",
+        agent={
+            "id": "agent-1",
+            "modelName": "pipecat:openai/gpt-4o",
+            "organisationId": "org-1",
+            "userId": "user-1",
+            "options": {
+                "recording": {"enabled": True},
+                "bridgedTransferToAgent": {"1": {"agent": "agent-2"}},
+            },
+        },
+        instance={"streamLog": False},
+        sip_gateway=sip_gateway,
+        gateway_session=_GatewaySession(),
+        call=api_client.CallRecord(
+            id="call-1", userId="user-1", organisationId="org-1",
+            instanceId="inst-1", agentId="agent-1", persisted=False,
+        ),
+    )
+    asyncio.run(session._on_transfer({"number": "+447001"}))
+    return session, seen[0]
+
+
+def test_a_recorded_call_asks_for_the_recording_of_its_bridged_part(monkeypatch, gateway):
+    session, req = _transfer_request(monkeypatch, gateway)
+    assert session._bta_record is True
+    assert req.force_bridged and req.tap_audio
+
+
+def test_a_gateway_with_no_way_to_hear_a_bridge_is_not_asked_to_record_it(monkeypatch):
+    session, req = _transfer_request(monkeypatch, object())
+    assert session._bta_record is False
+    assert not req.tap_audio
