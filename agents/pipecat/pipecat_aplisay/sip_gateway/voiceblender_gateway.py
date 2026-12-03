@@ -486,7 +486,17 @@ class _VbGatewaySession(GatewaySession):
         self.bridged = False
         self.bridge_room_id = None
         self.bridge_peer_leg_id = None
-        await self._gateway._attach_pipecat(self.leg_id, agent_ws_session_id)
+        try:
+            await self._gateway._attach_pipecat(self.leg_id, agent_ws_session_id)
+        except RuntimeError as e:
+            if "agent already attached" not in str(e):
+                raise
+            # The engine drops an agent whose socket has closed only when the
+            # leg's next audio arrives. Stop that agent, then attach once more.
+            await self._gateway._call_api(
+                "DELETE", f"/v1/legs/{self.leg_id}/agent", None, raise_on_error=False
+            )
+            await self._gateway._attach_pipecat(self.leg_id, agent_ws_session_id)
 
     async def shutdown(self) -> None:
         # Best-effort hangup. The VSI ``leg.disconnected`` listener will also
