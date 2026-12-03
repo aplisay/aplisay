@@ -34,6 +34,7 @@ APP_ID = "aplisay-pipecat"
 TRUNK = "tk-integration"
 NUMBER = "+442079460001"
 CALLER = "+447700900123"
+TARGET = "+442079460002"
 ORG, INSTANCE_ID, AGENT_ID = "org-1", str(uuid.uuid4()), str(uuid.uuid4())
 
 # Before the worker is imported: it reads some of these at import.
@@ -63,6 +64,7 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor  #
 
 from pipecat_aplisay import api_client, worker  # noqa: E402
 from pipecat_aplisay.call_session import CallSession  # noqa: E402
+from pipecat_aplisay.sip_gateway.base import TransferRequest  # noqa: E402
 
 # ---- the agent: plays the caller's audio back ----------------------------------
 
@@ -270,6 +272,39 @@ async def call_in(http: httpx.AsyncClient, engine: Events) -> tuple[str, str, di
     return far_leg, leg_of(ringing), ringing
 
 
+async def an_agent_call(http: httpx.AsyncClient, engine: Events, far: Events) -> tuple[str, str, CallSession]:
+    """A call in that the agent has. Returns the far end's leg, the engine's leg and the session."""
+    far_leg, leg_id, ringing = await call_in(http, engine)
+    accepted = await dispatch(http, handoff(leg_id, ringing))
+    if accepted.status_code != 200:
+        raise AssertionError(f"the hand-over was refused: {accepted.status_code} {accepted.text}")
+    await far.wait_for(
+        lambda e: e.get("type") == "leg.connected" and leg_of(e) == far_leg, "the far end is answered"
+    )
+    for _ in range(50):
+        for session in worker.app.state.live_calls.values():
+            if getattr(session.gateway_session, "leg_id", None) == leg_id:
+                return far_leg, leg_id, session
+        await asyncio.sleep(0.1)
+    raise AssertionError("the agent did not take the call")
+
+
+async def heard_by(http: httpx.AsyncClient, far: Events, listener: str, speaker: str) -> int:
+    """The far end plays a tone on one of its legs. Returns the peak another of its legs received."""
+    await http.post(f"{FAR}/v1/legs/{listener}/record", json={"storage": "file"})
+    await http.post(f"{FAR}/v1/legs/{speaker}/play", json={"tone": "dial", "repeat": 0})
+    await asyncio.sleep(3)
+    await http.delete(f"{FAR}/v1/legs/{listener}/record")
+    done = await far.wait_for(
+        lambda e: e.get("type") == "recording.finished" and leg_of(e) == listener, "the recording is finished"
+    )
+    name = os.path.basename(str(done.get("file") or done.get("path") or done.get("filename") or ""))
+    path = os.path.join(RECORDINGS, name)
+    if not (name and os.path.exists(path)):
+        raise AssertionError(f"no recording file for leg {listener}: {done}")
+    return incoming_level(path)
+
+
 def incoming_level(path: str) -> int:
     """Peak of the left channel of a leg recording: what the leg received."""
     with wave.open(path, "rb") as wav:
@@ -450,6 +485,74 @@ async def a_call_out(http: httpx.AsyncClient, engine: Events, far: Events) -> No
     check(health["live_calls"] == 0, "and the worker is idle")
 
 
+async def a_bridged_transfer(http: httpx.AsyncClient, engine: Events, far: Events) -> None:
+    print("a bridged transfer: the agent joins its caller to a second call", flush=True)
+    far_leg, leg_id, session = await an_agent_call(http, engine, far)
+    gateway_session = session.gateway_session
+    known = {leg_of(e) for e in far.seen if e.get("type") == "leg.ringing"}
+    ends_before = len([s for s in api_seen if s[1].endswith("/end")])
+    moving = asyncio.create_task(
+        gateway_session.transfer(
+            TransferRequest(
+                destination=TARGET,
+                operation="blind",
+                force_bridged=True,
+                origin_caller_id=CALLER,
+                aplisay_id=TRUNK,
+            )
+        )
+    )
+    ringing = await far.wait_for(
+        lambda e: e.get("type") == "leg.ringing"
+        and "outbound" not in (e.get("leg_type") or "")
+        and leg_of(e) not in known,
+        "the target rings",
+    )
+    target_leg = leg_of(ringing)
+    check((ringing.get("sip_headers") or {}).get("X-Aplisay-Trunk") == TRUNK, "the transfer leg carries the trunk header")
+    check(CALLER.lstrip("+") in str(ringing.get("from") or ""), "and the caller's number")
+    await asyncio.sleep(1)
+    check(not moving.done(), "the transfer waits while the target rings")
+    caller = (await http.get(f"{ENGINE}/v1/legs/{leg_id}")).json()
+    check(not caller.get("room_id"), "and the caller is not in a room yet")
+    check((await worker_health(http))["live_calls"] == 1, "and still has the agent")
+
+    await http.post(f"{FAR}/v1/legs/{target_leg}/answer", json={})
+    try:
+        await asyncio.wait_for(moving, 15)
+    except RuntimeError as e:
+        raise AssertionError(f"the transfer failed: {e}") from None
+    check(True, "the transfer returns once the target answers")
+    room_id = gateway_session.bridge_room_id
+    room = (await http.get(f"{ENGINE}/v1/rooms/{room_id}")).json()
+    check(len(room.get("participants") or []) == 2, "the caller's leg and the target's leg are in one room")
+
+    for _ in range(50):
+        health = await worker_health(http)
+        if health["live_calls"] == 0:
+            break
+        await asyncio.sleep(0.1)
+    check(health["live_calls"] == 0, "the agent has left the call")
+    check(len([s for s in api_seen if s[1].endswith("/end")]) == ends_before + 1, "and its call record is ended")
+    check(await leg_state(http, ENGINE, leg_id) == "connected", "the caller's leg is still up")
+
+    level = await heard_by(http, far, target_leg, far_leg)
+    check(level > 500, f"the target hears the caller (peak {level})")
+
+    await http.request("DELETE", f"{FAR}/v1/legs/{target_leg}", json={"reason": "normal_clearing"})
+    await far.wait_for(
+        lambda e: e.get("type") == "leg.disconnected" and leg_of(e) == far_leg, "the caller's call ends"
+    )
+    check(True, "when the target hangs up the caller's call ends")
+    check((await http.get(f"{ENGINE}/v1/rooms/{room_id}")).status_code == 404, "and the room is gone")
+    for _ in range(50):
+        health = await worker_health(http)
+        if sum(health["gateway_maps"].values()) == 0:
+            break
+        await asyncio.sleep(0.1)
+    check(sum(health["gateway_maps"].values()) == 0, "and the worker holds nothing for it")
+
+
 async def main() -> int:
     api_server, api_task = await serve(api, API_PORT, "127.0.0.1")
     # Every address: the engine reaches the worker from its container.
@@ -465,6 +568,7 @@ async def main() -> int:
             await a_call_in(http, engine, far)
             await a_call_call_control_keeps(http, engine, far)
             await a_call_out(http, engine, far)
+            await a_bridged_transfer(http, engine, far)
     except AssertionError as e:
         failed = str(e)
     finally:
