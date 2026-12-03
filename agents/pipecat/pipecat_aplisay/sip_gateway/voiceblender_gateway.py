@@ -269,7 +269,18 @@ class _VbGatewaySession(GatewaySession):
             raise RuntimeError(
                 f"voiceblender dial_bridge: POST /v1/legs did not return a leg id: {resp!r}"
             )
-        room_id = await self._bridge_legs(self.leg_id, new_leg_id)
+        try:
+            # The engine answers 400 when a ringing leg is put in a room.
+            await self._gateway._await_connected(new_leg_id, timeout=45.0)
+            # The target joins first: if the caller's leg then cannot join,
+            # the caller is still with the agent.
+            room_id = await self._bridge_legs(new_leg_id, self.leg_id)
+        except BaseException:
+            # BaseException: the transfer is cancelled when the caller hangs up.
+            await self._gateway._call_api(
+                "DELETE", f"/v1/legs/{new_leg_id}", None, raise_on_error=False
+            )
+            raise
         self.bridged = True
         self.bridge_room_id = room_id
         self.bridge_peer_leg_id = new_leg_id
@@ -431,8 +442,8 @@ class _VbGatewaySession(GatewaySession):
         Shared by :meth:`bridge_with` (consultative finalisation) and
         :meth:`_do_dial_bridge` (native blind bridged transfer). The
         room is reaped automatically once the last leg leaves. ``leg_a``
-        is joined first so any agent WS on it detaches only after it is
-        safely in the room.
+        is joined first. Both legs must be answered: the engine refuses
+        a ringing one.
         """
         room_id = f"bridge-{uuid.uuid4()}"
         # Create the temporary bridge room. Voiceblender's
