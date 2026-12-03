@@ -259,11 +259,15 @@ class _VbGatewaySession(GatewaySession):
         auth = self._gateway._sip_auth()
         if auth:
             body["auth"] = auth
+        # No SRTP offer of our own here: this leg's answer is not waited for,
+        # so a far end that refuses SRTP could not be dialled again.
+        if req.srtp is False:
+            body["srtp"] = False
         logger.bind(
             original_leg_id=self.leg_id, target=req.destination, mode="dial_bridge"
         ).info("voiceblender transfer (native dial+bridge): dialing target")
 
-        resp = await self._gateway._call_api("POST", "/v1/legs", body)
+        resp = await self._gateway._post_leg(body)
         new_leg_id = (resp or {}).get("id") or (resp or {}).get("leg_id")
         if not new_leg_id:
             raise RuntimeError(
@@ -306,6 +310,7 @@ class _VbGatewaySession(GatewaySession):
         auth = self._gateway._sip_auth()
         if auth:
             body["auth"] = auth
+        body["srtp"] = req.srtp is not False
         logger.bind(
             original_leg_id=self.leg_id,
             consult_session_id=consult_session_id,
@@ -313,7 +318,7 @@ class _VbGatewaySession(GatewaySession):
         ).info("voiceblender consultative: dialing third party")
 
         try:
-            resp = await self._gateway._call_api("POST", "/v1/legs", body)
+            resp = await self._gateway._post_leg(body)
         except Exception:
             self._gateway.clear_consult_session(consult_session_id)
             raise
@@ -349,12 +354,35 @@ class _VbGatewaySession(GatewaySession):
             ),
             created_at=asyncio.get_running_loop().time(),
         )
+        # Made here, not by the wait, so that the reason a leg ended with can
+        # be read once the wait is over.
+        answer = self._gateway._pending_connected.setdefault(
+            consult_leg_id, asyncio.get_running_loop().create_future()
+        )
+
+        async def connect() -> None:
+            await self._gateway._connect_then_attach(consult_leg_id, consult_session_id)
+            refusal = answer.exception() if answer.done() and not answer.cancelled() else None
+            if (
+                body.get("srtp")
+                and _srtp_refused(refusal)
+                # The parent call is still there and this is still its consult.
+                and self._gateway.get_consult_call_id(self.session_id) == consult_leg_id
+            ):
+                # What sipbridge does: dial once more with plain RTP.
+                logger.bind(consult_leg_id=consult_leg_id).info(
+                    "voiceblender consultative: SRTP refused, dialling again with plain RTP"
+                )
+                try:
+                    await self._do_consultative(replace(req, srtp=False))
+                except Exception as e:  # noqa: BLE001
+                    logger.bind(target=req.destination).warning(
+                        f"voiceblender consultative: plain RTP dial failed: {e}"
+                    )
+
         # Fire-and-forget: wait for the third party to answer, then attach our
         # worker as the leg's Pipecat agent so VB dials the consult WS.
-        asyncio.create_task(
-            self._gateway._connect_then_attach(consult_leg_id, consult_session_id),
-            name=f"vb-consult-attach-{consult_session_id}",
-        )
+        asyncio.create_task(connect(), name=f"vb-consult-attach-{consult_session_id}")
         logger.bind(
             consult_leg_id=consult_leg_id,
             consult_session_id=consult_session_id,

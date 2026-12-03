@@ -1,4 +1,4 @@
-"""SRTP on the calls the voiceblender gateway places: it is offered unless the
+"""SRTP on the legs the voiceblender gateway places: it is offered unless the
 trunk forbids it, and a far end that refuses it is called once more with
 plain RTP."""
 
@@ -8,8 +8,15 @@ import asyncio
 
 import pytest
 
-from pipecat_aplisay.sip_gateway.base import GatewaySessionParams, OutboundCallParams
-from pipecat_aplisay.sip_gateway.voiceblender_gateway import VoiceblenderSipGateway
+from pipecat_aplisay.sip_gateway.base import (
+    GatewaySessionParams,
+    OutboundCallParams,
+    TransferRequest,
+)
+from pipecat_aplisay.sip_gateway.voiceblender_gateway import (
+    VoiceblenderSipGateway,
+    _VbGatewaySession,
+)
 
 ANSWERED = "answered"
 
@@ -71,6 +78,10 @@ def _call_out(gw, **params):
             GatewaySessionParams(session_id="s-1"),
         )
     )
+
+
+def _parent(gw) -> _VbGatewaySession:
+    return _VbGatewaySession(transport=None, session_id="s-a", leg_id="leg-a", _gateway=gw)
 
 
 # ---- a call out ---------------------------------------------------------------
@@ -145,3 +156,90 @@ def test_another_400_from_the_engine_is_not_tried_again(gateway, monkeypatch):
     with pytest.raises(RuntimeError, match="bad SIP URI"):
         _call_out(gateway)
     assert len(legs(gateway)) == 1
+
+
+# ---- the leg of a consultative transfer -------------------------------------------
+
+
+async def _consult(gw, parent_ends: bool = False, **request) -> None:
+    await _parent(gw).transfer(
+        TransferRequest(destination="+447000", operation="consultative", **request)
+    )
+    if parent_ends:
+        gw.clear_consult_call_id("s-a")
+    # The answer is waited for in a task of its own.
+    for _ in range(50):
+        if not [t for t in asyncio.all_tasks() if t.get_name().startswith("vb-consult-attach")]:
+            return
+        await asyncio.sleep(0)
+    raise AssertionError("the consult leg was never settled")
+
+
+def test_a_consult_leg_offers_srtp(gateway):
+    asyncio.run(_consult(gateway))
+    assert [body["srtp"] for body in legs(gateway)] == [True]
+    assert gateway.get_consult_call_id("s-a") == "leg-1"
+
+
+def test_a_consult_leg_on_a_trunk_that_forbids_srtp_is_plain(gateway):
+    asyncio.run(_consult(gateway, srtp=False))
+    assert [body["srtp"] for body in legs(gateway)] == [False]
+
+
+def test_a_consult_leg_refused_for_srtp_is_dialled_once_more_as_plain(gateway):
+    gateway.outcomes = ["not_acceptable"]
+    asyncio.run(_consult(gateway))
+    first, second = legs(gateway)
+    assert (first["srtp"], second["srtp"]) == (True, False)
+    assert {**first, "srtp": False} == second
+    # The parent's consult is the second leg, with one agent session for it.
+    assert gateway.get_consult_call_id("s-a") == "leg-2"
+    assert [p.leg_id for p in gateway.pending_attaches.values()] == ["leg-2"]
+    assert len(gateway._consult_payloads) == 1
+    attached = [path for method, path, _ in gateway.calls if path.endswith("/agent/pipecat")]
+    assert attached == ["/v1/legs/leg-2/agent/pipecat"]
+
+
+def test_a_consult_leg_that_fails_for_another_reason_is_not_dialled_again(gateway):
+    gateway.outcomes = ["busy"]
+    asyncio.run(_consult(gateway))
+    assert len(legs(gateway)) == 1
+    assert gateway.pending_attaches == {} and gateway._consult_payloads == {}
+
+
+def test_a_consult_leg_is_not_dialled_again_once_the_parent_call_has_ended(gateway):
+    gateway.outcomes = ["not_acceptable"]
+    asyncio.run(_consult(gateway, parent_ends=True))
+    assert len(legs(gateway)) == 1
+
+
+def test_a_plain_consult_leg_that_is_refused_is_not_dialled_again(gateway):
+    gateway.outcomes = ["not_acceptable"]
+    asyncio.run(_consult(gateway, srtp=False))
+    assert len(legs(gateway)) == 1
+
+
+# ---- the leg of a bridged transfer ---------------------------------------------------
+
+
+def _bridged_leg(gw, **request) -> dict:
+    asyncio.run(
+        _parent(gw).transfer(
+            TransferRequest(destination="+447001", operation="blind", force_bridged=True, **request)
+        )
+    )
+    return legs(gw)[0]
+
+
+def test_a_bridged_transfer_leg_on_a_trunk_that_forbids_srtp_is_plain(gateway):
+    assert _bridged_leg(gateway, srtp=False)["srtp"] is False
+
+
+def test_a_bridged_transfer_leg_otherwise_follows_the_engines_setting(gateway):
+    assert "srtp" not in _bridged_leg(gateway)
+
+
+def test_a_bridged_transfer_leg_the_engine_rules_out_goes_with_the_engines_setting(gateway):
+    gateway.engine_refuses = "srtp cannot be turned off: SIP_SRTP=required"
+    _bridged_leg(gateway, srtp=False)
+    assert [body.get("srtp", "not sent") for body in legs(gateway)] == [False, "not sent"]
