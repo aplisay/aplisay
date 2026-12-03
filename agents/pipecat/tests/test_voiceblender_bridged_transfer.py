@@ -127,3 +127,26 @@ def test_the_target_is_dropped_when_the_transfer_is_cancelled(gateway):
         asyncio.run(run())
     assert gateway.calls[1:] == [("DELETE", "/v1/legs/leg-target", None)]
     assert not caller.bridged
+
+
+def _transfer_to_an_answering_target(gw, session, req) -> None:
+    async def run():
+        moving = await _dialled(gw, session, req)
+        await _answer(gw)
+        await moving
+
+    asyncio.run(run())
+
+
+def test_the_agent_is_taken_off_the_caller_leg_once_it_is_bridged(gateway):
+    caller = _caller(gateway)
+    _transfer_to_an_answering_target(gateway, caller, _bridged())
+    assert gateway.calls[4:] == [("DELETE", "/v1/legs/leg-caller/agent", None)]
+
+
+@pytest.mark.parametrize("watch", [{"monitor_dtmf": True}, {"tap_audio": True}])
+def test_a_monitored_bridge_leaves_the_agent_for_its_session_to_end(gateway, watch):
+    caller = _caller(gateway)
+    _transfer_to_an_answering_target(gateway, caller, _bridged(**watch))
+    assert caller.bridged
+    assert len(gateway.calls) == 4

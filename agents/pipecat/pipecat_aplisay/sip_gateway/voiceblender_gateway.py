@@ -287,6 +287,13 @@ class _VbGatewaySession(GatewaySession):
         logger.bind(
             original_leg=self.leg_id, target_leg=new_leg_id, room=room_id
         ).info("voiceblender dial_bridge: caller bridged to target leg")
+        if not (req.monitor_dtmf or req.tap_audio):
+            # The engine keeps a leg's agent when the leg joins a room, and the
+            # agent then takes audio the room needs. A monitored bridge is left
+            # alone: its session ends its own pipeline once the watch is armed.
+            await self._gateway._call_api(
+                "DELETE", f"/v1/legs/{self.leg_id}/agent", None, raise_on_error=False
+            )
 
     async def _do_consultative(self, req: TransferRequest) -> None:
         """Fire-and-forget consultative-transfer initiation.
