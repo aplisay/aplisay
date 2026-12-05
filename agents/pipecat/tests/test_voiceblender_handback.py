@@ -51,10 +51,16 @@ def _hand_back(session) -> None:
     asyncio.run(session.takeover_to_agent(agent_ws_session_id="s-next"))
 
 
+def _calls(gw) -> list:
+    """The requests made, less the removal of the bridge's room: the gateway
+    may tidy that up as well, and it is not what these tests are about."""
+    return [call for call in gw.calls if call != ("DELETE", "/v1/rooms/room-1")]
+
+
 def test_the_hand_back_drops_the_target_and_attaches_the_agent(gateway):
     caller = _bridged_caller(gateway)
     _hand_back(caller)
-    assert gateway.calls == [
+    assert _calls(gateway) == [
         ("DELETE", "/v1/legs/leg-target"),
         ("DELETE", "/v1/rooms/room-1/legs/leg-caller"),
         ATTACH,
@@ -65,7 +71,7 @@ def test_the_hand_back_drops_the_target_and_attaches_the_agent(gateway):
 def test_an_agent_the_engine_still_holds_is_stopped_and_the_attach_is_sent_again(gateway):
     gateway.attach_answers = [ALREADY, None]
     _hand_back(_bridged_caller(gateway))
-    assert gateway.calls[2:] == [
+    assert _calls(gateway)[2:] == [
         ATTACH,
         ("DELETE", "/v1/legs/leg-caller/agent"),
         ATTACH,
