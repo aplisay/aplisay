@@ -33,6 +33,7 @@ def gateway(monkeypatch):
     gw.engine_refuses = None
     gw.placed = 0
     gw.early = False  # a leg's end is reported before the request for it returns
+    gw.on_place = None
 
     async def report(leg_id, outcome):
         if outcome == ANSWERED:
@@ -54,6 +55,8 @@ def gateway(monkeypatch):
             gw.placed += 1
             leg_id = f"leg-{gw.placed}"
             outcome = gw.outcomes.pop(0) if gw.outcomes else ANSWERED
+            if gw.on_place:
+                gw.on_place(leg_id)
             if gw.early and outcome != ANSWERED:
                 await report(leg_id, outcome)
             else:
@@ -275,6 +278,15 @@ def test_a_refused_consult_leg_is_not_dialled_again_when_the_engine_requires_srt
     gateway.outcomes = ["not_acceptable"]
     asyncio.run(_consult(gateway))
     assert gateway.placed == 1
+    assert gateway.pending_attaches == {} and gateway._consult_payloads == {}
+
+
+def test_a_consult_leg_dialled_again_is_hung_up_when_the_parent_call_ends_meanwhile(gateway):
+    gateway.outcomes = ["not_acceptable"]
+    gateway.on_place = lambda leg_id: leg_id == "leg-2" and gateway.clear_consult_call_id("s-a")
+    asyncio.run(_consult(gateway))
+    assert ("DELETE", "/v1/legs/leg-2", None) in gateway.calls
+    assert gateway.get_consult_call_id("s-a") is None
     assert gateway.pending_attaches == {} and gateway._consult_payloads == {}
 
 

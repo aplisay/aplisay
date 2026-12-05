@@ -287,6 +287,7 @@ class _VbGatewaySession(GatewaySession):
         self,
         req: TransferRequest,
         *,
+        retry_of: Optional[str] = None,
         refused: Optional[BaseException] = None,
     ) -> None:
         """Fire-and-forget consultative-transfer initiation.
@@ -299,8 +300,8 @@ class _VbGatewaySession(GatewaySession):
 
         See ``docs/call-transfers.md`` for the canonical sequence.
 
-        ``refused`` is set on the one further dial with plain RTP: what the
-        consult leg that offered SRTP ended with.
+        ``retry_of`` and ``refused`` are set on the one further dial with
+        plain RTP: the consult leg that was refused, and what it ended with.
         """
         consult_session_id = f"vb-consult-{uuid.uuid4()}"
         self._gateway.register_consult_session(
@@ -339,6 +340,13 @@ class _VbGatewaySession(GatewaySession):
             raise RuntimeError(
                 f"voiceblender consultative: POST /v1/legs did not return a leg id: {resp!r}"
             )
+        if retry_of and self._gateway.get_consult_call_id(self.session_id) != retry_of:
+            # The parent call ended while the engine placed this leg.
+            self._gateway.clear_consult_session(consult_session_id)
+            await self._gateway._call_api(
+                "DELETE", f"/v1/legs/{consult_leg_id}", None, raise_on_error=False
+            )
+            raise RuntimeError("voiceblender consultative: the call ended, consult leg hung up")
         self._gateway.set_consult_call_id(self.session_id, consult_leg_id)
         # Kept for attended_refer_with: the Refer-To must name the URI we dialled.
         self._gateway._consult_targets[consult_leg_id] = body["to"]
@@ -382,7 +390,9 @@ class _VbGatewaySession(GatewaySession):
                     "voiceblender consultative: SRTP refused, dialling again with plain RTP"
                 )
                 try:
-                    await self._do_consultative(replace(req, srtp=False), refused=refusal)
+                    await self._do_consultative(
+                        replace(req, srtp=False), retry_of=consult_leg_id, refused=refusal
+                    )
                 except Exception as e:  # noqa: BLE001
                     logger.bind(target=req.destination).warning(
                         f"voiceblender consultative: plain RTP dial failed: {e}"
