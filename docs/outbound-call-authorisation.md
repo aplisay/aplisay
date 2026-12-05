@@ -230,9 +230,18 @@ chargeable trunks of an organisation with the phone system is refused with
 policy route answers 503. Run the upgrade and the restart together with the
 deploy.
 
+## The number a call shows
+
+A call out shows only a number the organisation holds. The rule is applied where the number is chosen.
+
+- **A call an agent places.** `callerId` on `POST /listener/{id}/originate` is a number of the caller's organisation, a pool number assigned to one of its listeners, or the id of one of its registrations. Anything else is answered `404`, before the destination is judged.
+- **A phone system call.** Call control says which number each outside leg will show (`presentNumber` on `POST /agent-db/pbx/outbound-authorisation`). Unless the organisation has a phone number row for that number, the leg is refused with `caller_id_not_owned`, on any trunk and before the destination is judged. A pool number is not the organisation's. For a leg placed from a line, the organisation is the line's own, whatever the request names.
+
+A leg that names no number is decided without this rule. The workers do not name the number a transfer shows, so the rule is not applied to an agent's transfers. It is not applied to 999 or 112 either.
+
 ## A number whose emergency address record was rejected
 
-One rule comes before both cases above. A caller may say which number a leg will show (`presentNumber`). If that number is one of the organisation's own and the state of its [emergency address record](emergency-records.md) is `rejected`, the leg is refused with `emergency_record_rejected`, on any trunk. Calls go again as soon as the record is sent again.
+A second rule comes before both cases above. A caller may say which number a leg will show (`presentNumber`). If that number is one of the organisation's own and the state of its [emergency address record](emergency-records.md) is `rejected`, the leg is refused with `emergency_record_rejected`, on any trunk. Calls go again as soon as the record is sent again.
 
 Call control names the number on every outside leg of a phone system call. The workers do not, so an agent's calls are not covered. The rule is not applied to 999 or 112, so it is never the reason one is refused. Call control places those calls from the plan, without asking here. Asked about one all the same, the authorisation answers as it does without this rule: on a platform trunk it refuses the destination with `invalid_destination`.
 
@@ -258,6 +267,7 @@ The decision returns `{ allowed, code, reason, chargeable, trunkId, destination 
 | `not_rateable` | We hold no rate/tariff that prices this destination for this organisation |
 | `invalid_destination` | Not a dialable number at all |
 | `internal_extension_not_reachable` | The digits are the number of one of the organisation's phone system extensions, which only a phone system call can ring ([phone-system.md](phone-system.md)). Not checked until the database has the phone system schema |
+| `caller_id_not_owned` | The leg would show a number the organisation does not hold. Only for a caller that names the number shown, which call control does. Never given for 999 or 112 |
 | `emergency_record_rejected` | The leg would show a number whose emergency address record was rejected ([emergency-records.md](emergency-records.md)). Only for a caller that names the number shown, which call control does. Never given for 999 or 112 |
 | `destination_class` | The organisation's outbound policy does not allow the destination's class. `destinationClass` names it, or is null for a UK number in no class |
 | `outside_hours` | Outside the hours of the organisation's outbound policy |
