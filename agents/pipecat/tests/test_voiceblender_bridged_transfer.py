@@ -7,6 +7,7 @@ import asyncio
 
 import pytest
 
+from pipecat_aplisay.sip_gateway import voiceblender_gateway
 from pipecat_aplisay.sip_gateway.base import TransferRequest
 from pipecat_aplisay.sip_gateway.voiceblender_gateway import (
     VoiceblenderSipGateway,
@@ -18,6 +19,7 @@ from pipecat_aplisay.sip_gateway.voiceblender_gateway import (
 def gateway(monkeypatch):
     monkeypatch.setenv("PIPECAT_SIP_OUTBOUND", "sbc.example:5060")
     monkeypatch.delenv("PIPECAT_SIP_PASSWORD", raising=False)
+    monkeypatch.setattr(voiceblender_gateway, "_AGENT_REMOVAL_RETRY_SECS", 0)
     gw = VoiceblenderSipGateway()
     gw.calls = []
     gw.refuses = lambda method, path, body: False
@@ -236,12 +238,73 @@ def _transfer_to_an_answering_target(gw, session, req) -> None:
         moving = await _dialled(gw, session, req)
         await _answer(gw)
         await moving
+        if session._agent_removal is not None:
+            await session._agent_removal
 
     asyncio.run(run())
 
 
 def test_the_agent_is_taken_off_the_caller_leg_once_it_is_bridged(gateway):
     caller = _caller(gateway)
+    _transfer_to_an_answering_target(gateway, caller, _bridged())
+    assert gateway.calls[4:] == [("DELETE", "/v1/legs/leg-caller/agent", None)]
+
+
+def test_the_transfer_returns_before_the_agent_is_taken_off(gateway):
+    # The engine closes the agent's socket on that request, which ends the
+    # session that is still waiting for the transfer.
+    caller = _caller(gateway)
+
+    async def transfer():
+        await caller.transfer(_bridged())
+        return len(gateway.calls)
+
+    async def run():
+        moving = asyncio.create_task(transfer())
+        while "leg-target" not in gateway._pending_connected:
+            await asyncio.sleep(0)
+        await _answer(gateway)
+        sent = await moving
+        await caller._agent_removal
+        return sent
+
+    assert asyncio.run(run()) == 4
+    assert gateway.calls[4:] == [("DELETE", "/v1/legs/leg-caller/agent", None)]
+
+
+def test_a_refused_agent_removal_is_sent_once_more(gateway):
+    caller = _caller(gateway)
+    refused = []
+
+    def refuses(method, path, body):
+        if path.endswith("/agent") and not refused:
+            refused.append(path)
+            return True
+        return False
+
+    gateway.refuses = refuses
+    _transfer_to_an_answering_target(gateway, caller, _bridged())
+    assert gateway.calls[4:] == [("DELETE", "/v1/legs/leg-caller/agent", None)] * 2
+
+
+def test_an_agent_removal_is_not_repeated_when_no_agent_is_attached(gateway):
+    caller = _caller(gateway)
+    gateway.refuses = lambda method, path, body: path.endswith("/agent")
+    gateway.refusal = "404 no agent attached to this leg"
+    _transfer_to_an_answering_target(gateway, caller, _bridged())
+    assert gateway.calls[4:] == [("DELETE", "/v1/legs/leg-caller/agent", None)]
+
+
+def test_an_agent_removal_is_not_repeated_once_the_bridge_has_ended(gateway):
+    caller = _caller(gateway)
+
+    def refuses(method, path, body):
+        if path.endswith("/agent"):
+            gateway._bridge_rooms.clear()
+            return True
+        return False
+
+    gateway.refuses = refuses
     _transfer_to_an_answering_target(gateway, caller, _bridged())
     assert gateway.calls[4:] == [("DELETE", "/v1/legs/leg-caller/agent", None)]
 

@@ -65,6 +65,7 @@ import uuid
 # check cheap.
 _PENDING_SWEEP_INTERVAL_SECS = 60.0
 _PENDING_MAX_AGE_SECS = 120.0
+_AGENT_REMOVAL_RETRY_SECS = 1.0
 
 # VOICEBLENDER_INBOUND: who acts on a ringing call in.
 INBOUND_EVENTS = "events"  # this gateway, on leg.ringing
@@ -152,6 +153,7 @@ class _VbGatewaySession(GatewaySession):
     # pull this leg back out of the room.
     bridge_room_id: Optional[str] = None
     bridge_peer_leg_id: Optional[str] = None
+    _agent_removal: Optional[asyncio.Task] = None
 
     async def hangup(self, reason: str) -> None:
         if self.bridged:
@@ -293,9 +295,30 @@ class _VbGatewaySession(GatewaySession):
             # The engine keeps a leg's agent when the leg joins a room, and the
             # agent then takes audio the room needs. A monitored bridge is left
             # alone: its session ends its own pipeline once the watch is armed.
-            await self._gateway._call_api(
-                "DELETE", f"/v1/legs/{self.leg_id}/agent", None, raise_on_error=False
+            # Not awaited: the engine closes the agent's socket first, and that
+            # ends the session that is still waiting for this transfer.
+            self._agent_removal = asyncio.create_task(
+                self._remove_agent(), name=f"vb-bridge-agent-off-{self.leg_id}"
             )
+
+    async def _remove_agent(self) -> None:
+        """Stop the agent on this leg, now that the leg is bridged."""
+        for last in (False, True):
+            try:
+                await self._gateway._call_api(
+                    "DELETE", f"/v1/legs/{self.leg_id}/agent", None
+                )
+                return
+            except Exception as e:  # noqa: BLE001
+                gone = "-> 404 " in str(e)
+                if gone or self._gateway._bridge_rooms.get(self.leg_id) is None:
+                    return  # No agent is attached, or the bridge has ended.
+                if last:
+                    logger.bind(leg_id=self.leg_id).error(
+                        f"voiceblender dial_bridge: the agent is still on a bridged leg: {e}"
+                    )
+                    return
+                await asyncio.sleep(_AGENT_REMOVAL_RETRY_SECS)
 
     async def _do_consultative(self, req: TransferRequest) -> None:
         """Fire-and-forget consultative-transfer initiation.
