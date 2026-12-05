@@ -69,6 +69,8 @@ _PENDING_MAX_AGE_SECS = 120.0
 # VOICEBLENDER_INBOUND: who acts on a ringing call in.
 INBOUND_EVENTS = "events"  # this gateway, on leg.ringing
 INBOUND_DISPATCH = "dispatch"  # call control, which then hands the leg over
+# How long the end of a leg that nothing waited for is kept.
+_EARLY_END_SECS = 10.0
 from dataclasses import dataclass, field, replace
 from typing import Any, Awaitable, Callable, Optional
 
@@ -356,9 +358,7 @@ class _VbGatewaySession(GatewaySession):
         )
         # Made here, not by the wait, so that the reason a leg ended with can
         # be read once the wait is over.
-        answer = self._gateway._pending_connected.setdefault(
-            consult_leg_id, asyncio.get_running_loop().create_future()
-        )
+        answer = self._gateway._answer_gate(consult_leg_id)
 
         async def connect() -> None:
             await self._gateway._connect_then_attach(consult_leg_id, consult_session_id)
@@ -619,6 +619,10 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
         # agent. The VSI subscriber resolves it on ``leg.connected`` or fails
         # it on ``leg.disconnected`` before connect (busy / no-answer / 401).
         self._pending_connected: dict[str, asyncio.Future[None]] = {}
+        # Legs that ended with nothing waiting for their answer: the reason and
+        # the time. The engine can end a leg before it has answered the request
+        # that placed it.
+        self._early_ends: dict[str, tuple[str, float]] = {}
 
         # Per-session leg-disconnected signals — set by the VSI subscriber
         # when ``leg.disconnected`` fires. The /voiceblender/agent WS
@@ -996,10 +1000,7 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
         The future is resolved by :meth:`_on_leg_connected`, or failed by
         :meth:`_on_leg_disconnected` if the leg drops before answering
         (busy / no-answer / 401 unauthorized)."""
-        fut = self._pending_connected.get(leg_id)
-        if fut is None:
-            fut = asyncio.get_running_loop().create_future()
-            self._pending_connected[leg_id] = fut
+        fut = self._answer_gate(leg_id)
         try:
             await asyncio.wait_for(fut, timeout=timeout)
         except asyncio.TimeoutError as e:
@@ -1008,6 +1009,17 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
             ) from e
         finally:
             self._pending_connected.pop(leg_id, None)
+
+    def _answer_gate(self, leg_id: str) -> asyncio.Future[None]:
+        """The future that the leg's answer settles, or its end before one."""
+        fut = self._pending_connected.get(leg_id)
+        if fut is None:
+            fut = asyncio.get_running_loop().create_future()
+            self._pending_connected[leg_id] = fut
+            early = self._early_ends.pop(leg_id, None)
+            if early is not None:
+                fut.set_exception(_ended_before_answer(leg_id, early[0]))
+        return fut
 
     async def _attach_pipecat(self, leg_id: str, session_id: str) -> None:
         """Attach our worker as the leg's Pipecat agent — VB then opens the
@@ -1483,11 +1495,17 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
         # leg dropping first means the call failed (busy / no-answer / 401).
         # Reason lives under the CDR (``cdr.reason``) on the flattened envelope.
         gate = self._pending_connected.get(leg_id)
+        reason = (event.get("cdr") or {}).get("reason") or "disconnected"
         if gate is not None and not gate.done():
-            reason = (event.get("cdr") or {}).get("reason") or "disconnected"
-            gate.set_exception(
-                RuntimeError(f"voiceblender leg {leg_id} ended before answer: {reason}")
-            )
+            gate.set_exception(_ended_before_answer(leg_id, reason))
+        elif gate is None and leg_id not in self._leg_to_session:
+            now = asyncio.get_running_loop().time()
+            self._early_ends = {
+                leg: end
+                for leg, end in self._early_ends.items()
+                if now - end[1] < _EARLY_END_SECS
+            }
+            self._early_ends[leg_id] = (reason, now)
         session_id = self._leg_to_session.get(leg_id)
         if not session_id:
             # No live mapping — call may have ended before our WS arrived,
@@ -1608,6 +1626,10 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
 # The engine's reasons for a leg whose SRTP offer the far end refused: a 488
 # or an answer with no SRTP in it, a 415, a 606. sipbridge retries on the same.
 _SRTP_REFUSALS = ("not_acceptable", "sip_415", "sip_606")
+
+
+def _ended_before_answer(leg_id: str, reason: str) -> RuntimeError:
+    return RuntimeError(f"voiceblender leg {leg_id} ended before answer: {reason}")
 
 
 def _srtp_refused(error: Optional[BaseException]) -> bool:

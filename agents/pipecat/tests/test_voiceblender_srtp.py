@@ -32,6 +32,7 @@ def gateway(monkeypatch):
     gw.outcomes = []
     gw.engine_refuses = None
     gw.placed = 0
+    gw.early = False  # a leg's end is reported before the request for it returns
 
     async def report(leg_id, outcome):
         if outcome == ANSWERED:
@@ -51,9 +52,12 @@ def gateway(monkeypatch):
             gw.placed += 1
             leg_id = f"leg-{gw.placed}"
             outcome = gw.outcomes.pop(0) if gw.outcomes else ANSWERED
-            asyncio.get_running_loop().call_soon(
-                lambda: asyncio.ensure_future(report(leg_id, outcome))
-            )
+            if gw.early and outcome != ANSWERED:
+                await report(leg_id, outcome)
+            else:
+                asyncio.get_running_loop().call_soon(
+                    lambda: asyncio.ensure_future(report(leg_id, outcome))
+                )
             return {"id": leg_id}
         if method == "POST" and path.endswith("/agent/pipecat"):
             # The engine connects to the worker, which makes the session.
@@ -120,6 +124,33 @@ def test_a_call_out_that_fails_for_another_reason_is_not_placed_again(gateway):
     with pytest.raises(RuntimeError, match="busy"):
         _call_out(gateway)
     assert len(legs(gateway)) == 1
+
+
+def test_a_refusal_reported_before_the_request_returns_is_not_lost(gateway):
+    gateway.early = True
+    gateway.outcomes = ["sip_415"]
+    assert _call_out(gateway) == "leg-2"
+    assert [body["srtp"] for body in legs(gateway)] == [True, False]
+    assert gateway._early_ends == {}
+
+
+def test_a_call_out_that_ends_before_the_request_returns_fails_at_once(gateway):
+    gateway.early = True
+    gateway.outcomes = ["busy"]
+    with pytest.raises(RuntimeError, match="ended before answer: busy"):
+        _call_out(gateway)
+
+
+def test_the_end_of_a_leg_that_nothing_waits_for_is_not_kept_for_long(gateway, monkeypatch):
+    async def two_ends():
+        loop = asyncio.get_running_loop()
+        monkeypatch.setattr(loop, "time", lambda: 100.0)
+        await gateway._on_leg_disconnected({"leg_id": "leg-x", "cdr": {"reason": "busy"}})
+        monkeypatch.setattr(loop, "time", lambda: 111.0)
+        await gateway._on_leg_disconnected({"leg_id": "leg-y", "cdr": {"reason": "busy"}})
+
+    asyncio.run(two_ends())
+    assert list(gateway._early_ends) == ["leg-y"]
 
 
 # ---- an engine whose own setting rules the request out --------------------------
@@ -217,6 +248,14 @@ def test_a_plain_consult_leg_that_is_refused_is_not_dialled_again(gateway):
     gateway.outcomes = ["not_acceptable"]
     asyncio.run(_consult(gateway, srtp=False))
     assert len(legs(gateway)) == 1
+
+
+def test_a_consult_refusal_reported_before_the_request_returns_is_not_lost(gateway):
+    gateway.early = True
+    gateway.outcomes = ["not_acceptable"]
+    asyncio.run(_consult(gateway))
+    assert [body["srtp"] for body in legs(gateway)] == [True, False]
+    assert gateway.get_consult_call_id("s-a") == "leg-2"
 
 
 # ---- the leg of a bridged transfer ---------------------------------------------------
