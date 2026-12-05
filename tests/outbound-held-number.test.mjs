@@ -246,10 +246,31 @@ describe('a call to a number the platform holds', () => {
       expect(await decide({ calledId: `+${ABROAD}`, keepHeldInside: true })).toEqual(inside(ABROAD));
     });
 
-    test('the rules on the number a leg shows come first', async () => {
-      expect(await decide({ calledId: `+${B_CARRIED}`, presentNumber: `+${NOBODYS}`, keepHeldInside: true }))
-        .toMatchObject({ allowed: false, code: 'caller_id_not_owned' });
-      expect(await decide({ calledId: `+${B_CARRIED}`, presentNumber: null, keepHeldInside: true })).toEqual(inside(B_CARRIED));
+    test('a leg that stays inside is not judged on whose number it names', async () => {
+      const notOwned = { allowed: false, code: 'caller_id_not_owned' };
+      // Nobody's number, the holder's own, and one of the caller's on a trunk the leg would not leave by.
+      for (const presentNumber of [`+${NOBODYS}`, `+${B_CARRIED}`, `+${A_OWN}`, null]) {
+        expect({ presentNumber, decision: await decide({ calledId: `+${B_CARRIED}`, presentNumber, keepHeldInside: true }) })
+          .toEqual({ presentNumber, decision: inside(B_CARRIED) });
+      }
+      // A leg to a number that is not held is judged on it, asked to keep calls inside or not.
+      for (const presentNumber of [`+${NOBODYS}`, `+${A_OWN}`]) {
+        expect({ presentNumber, decision: await decide({ presentNumber, keepHeldInside: true }) }).toMatchObject({ presentNumber, decision: notOwned });
+        expect({ presentNumber, decision: await decide({ calledId: `+${B_CARRIED}`, presentNumber }) }).toMatchObject({ presentNumber, decision: notOwned });
+      }
+    });
+
+    test('the rule on a rejected emergency address record comes before it', async () => {
+      const setState = (emergencyRecordState) => PhoneNumber.update({ emergencyRecordState }, { where: { number: A_SHOWN, organisationId: orgs.a } });
+      await setState('rejected');
+      try {
+        expect(await decide({ calledId: `+${B_CARRIED}`, keepHeldInside: true })).toMatchObject({ allowed: false, code: 'emergency_record_rejected' });
+        // The record of a number the leg does not name stops nothing.
+        expect(await decide({ calledId: `+${B_CARRIED}`, presentNumber: `+${NOBODYS}`, keepHeldInside: true })).toEqual(inside(B_CARRIED));
+      } finally {
+        await setState(null);
+      }
+      expect(await decide({ calledId: `+${B_CARRIED}`, keepHeldInside: true })).toEqual(inside(B_CARRIED));
     });
 
     test('an emergency number is never answered by this rule', async () => {
@@ -319,6 +340,12 @@ describe('a call to a number the platform holds', () => {
       // A leg with no line, such as a forward of a call in.
       expect(await authorise({ calledId: `+${B_CARRIED}`, organisationId: orgs.a, presentNumber: `+${A_SHOWN}` })).toMatchObject(expected);
       expect(await authorise({ calledId: `+${B_CARRIED}`, organisationId: orgs.a })).toMatchObject(expected);
+      // A forward of a call in, for an extension with no number to show: the leg names the outside caller's number.
+      expect(await authorise({ calledId: `+${B_CARRIED}`, organisationId: orgs.a, presentNumber: '+447700900123' })).toMatchObject(expected);
+      expect(await authorise(leg(`+${B_CARRIED}`, { presentNumber: `+${A_OWN}` }))).toMatchObject(expected);
+      off();
+      expect(await authorise({ calledId: `+${B_CARRIED}`, organisationId: orgs.a, presentNumber: '+447700900123' }))
+        .toMatchObject({ status: 200, allowed: false, code: 'caller_id_not_owned' });
     });
 
     test('with the setting on, a leg to any other number is authorised as with it off', async () => {

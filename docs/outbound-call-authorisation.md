@@ -250,7 +250,7 @@ Which number call control names for a leg:
 - **An outside leg of a ring step, such as a person's mobile.** The extension's own number (`fallbackPresentNumber` in the plan). The leg itself may show another number: a call in from outside shows its caller. This rule does not check that number.
 - **The same leg, when the extension has no number to show.** The number the plan shows for the leg. For a call in from outside that is the caller's number, which the organisation does not hold, so the leg is refused. An extension has a number to show when it has an outbound number or exactly one number routed to it, or when the organisation has a main number.
 
-A leg that names no number is decided without this rule. The workers do not name the number a transfer shows, so the rule is not applied to an agent's transfers. It is not applied to 999 or 112 either.
+A leg that names no number is decided without this rule. So is a leg that stays inside the platform ([a number the platform holds](#a-number-the-platform-holds)). The workers do not name the number a transfer shows, so the rule is not applied to an agent's transfers. It is not applied to 999 or 112 either.
 
 ## A number whose emergency address record was rejected
 
@@ -287,7 +287,7 @@ Which numbers are held:
 
 The number is compared in its full international form, so it matches however it was dialled. 999 and 112 are never looked up.
 
-The rule comes after the two rules on the number a leg shows, and before both cases above. So the trunk's pattern, the pricing check and the organisation's outbound policy are not applied to a leg that stays inside, no decision is recorded for it, and it holds no place among the organisation's outside calls in progress. Its usage is written at nothing ([billing](billing-calls-from-usage.md#the-phone-system)).
+The rule comes after the rule on a rejected emergency address record. It comes before the trunk is chosen, so before [the rule on the number a leg names](#the-number-a-call-shows) and both cases above. A leg that stays inside is not judged on whose number it names: it is never refused with `caller_id_not_owned`, and the server does not check the number the holder's side is shown. The trunk's pattern, the pricing check and the organisation's outbound policy are not applied to it either, no decision is recorded for it, and it holds no place among the organisation's outside calls in progress. Its usage is written at nothing ([billing](billing-calls-from-usage.md#the-phone-system)).
 
 Only call control asks for this. The workers' route and the originate API answer as they do with the setting off, so an agent's transfer or call to a held number still goes out on a trunk.
 
