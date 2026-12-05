@@ -283,7 +283,12 @@ class _VbGatewaySession(GatewaySession):
             original_leg=self.leg_id, target_leg=new_leg_id, room=room_id
         ).info("voiceblender dial_bridge: caller bridged to target leg")
 
-    async def _do_consultative(self, req: TransferRequest) -> None:
+    async def _do_consultative(
+        self,
+        req: TransferRequest,
+        *,
+        refused: Optional[BaseException] = None,
+    ) -> None:
         """Fire-and-forget consultative-transfer initiation.
 
         Mirrors the sipbridge contract (``LiveKit-parity, returns
@@ -293,6 +298,9 @@ class _VbGatewaySession(GatewaySession):
         worker's per-session WS as soon as the third party answers.
 
         See ``docs/call-transfers.md`` for the canonical sequence.
+
+        ``refused`` is set on the one further dial with plain RTP: what the
+        consult leg that offered SRTP ended with.
         """
         consult_session_id = f"vb-consult-{uuid.uuid4()}"
         self._gateway.register_consult_session(
@@ -320,7 +328,7 @@ class _VbGatewaySession(GatewaySession):
         ).info("voiceblender consultative: dialing third party")
 
         try:
-            resp = await self._gateway._post_leg(body)
+            resp = await self._gateway._post_leg(body, refused=refused)
         except Exception:
             self._gateway.clear_consult_session(consult_session_id)
             raise
@@ -374,7 +382,7 @@ class _VbGatewaySession(GatewaySession):
                     "voiceblender consultative: SRTP refused, dialling again with plain RTP"
                 )
                 try:
-                    await self._do_consultative(replace(req, srtp=False))
+                    await self._do_consultative(replace(req, srtp=False), refused=refusal)
                 except Exception as e:  # noqa: BLE001
                     logger.bind(target=req.destination).warning(
                         f"voiceblender consultative: plain RTP dial failed: {e}"
@@ -825,7 +833,11 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
         return session
 
     async def originate(
-        self, params: OutboundCallParams, session_params: GatewaySessionParams
+        self,
+        params: OutboundCallParams,
+        session_params: GatewaySessionParams,
+        *,
+        refused: Optional[BaseException] = None,
     ) -> GatewaySession:
         """Originate an outbound leg via ``POST /v1/legs``.
 
@@ -840,6 +852,9 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
              worker's per-session WS.
           4. The WS handler registers the session via ``setup_inbound``, which
              resolves the future returned here.
+
+        ``refused`` is set on the one further call with plain RTP: what the
+        call that offered SRTP ended with.
         """
         session_id = session_params.session_id
         to_uri = self._outbound_target_uri(params)
@@ -865,7 +880,7 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
 
         leg_id: Optional[str] = None
         try:
-            resp = await self._post_leg(body)
+            resp = await self._post_leg(body, refused=refused)
             leg_id = (resp or {}).get("id") or (resp or {}).get("leg_id")
             if not leg_id:
                 raise RuntimeError(
@@ -900,7 +915,9 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
                 logger.bind(leg_id=leg_id, session_id=session_id).info(
                     "voiceblender originate: SRTP refused, calling again with plain RTP"
                 )
-                return await self.originate(replace(params, srtp=False), session_params)
+                return await self.originate(
+                    replace(params, srtp=False), session_params, refused=e
+                )
             raise
 
         try:
@@ -975,15 +992,22 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
                     "DELETE", f"/v1/legs/{leg_id}", None, raise_on_error=False
                 )
 
-    async def _post_leg(self, body: dict[str, Any]) -> Any:
+    async def _post_leg(
+        self, body: dict[str, Any], *, refused: Optional[BaseException] = None
+    ) -> Any:
         """``POST /v1/legs``. The engine answers 400 to an ``srtp`` that its
         own SRTP setting rules out. The leg then goes with no ``srtp``, which
-        follows that setting."""
+        follows that setting.
+
+        Not when the leg is placed again because SRTP was ``refused``: the
+        engine would offer SRTP once more. That refusal is raised instead."""
         try:
             return await self._call_api("POST", "/v1/legs", body)
         except RuntimeError as e:
             if "srtp" not in body or "-> 400" not in str(e) or "srtp" not in str(e):
                 raise
+            if refused is not None:
+                raise refused from None
             del body["srtp"]
             return await self._call_api("POST", "/v1/legs", body)
 

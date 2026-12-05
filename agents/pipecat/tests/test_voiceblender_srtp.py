@@ -45,7 +45,9 @@ def gateway(monkeypatch):
     async def call_api(method, path, body, *, raise_on_error=True):
         gw.calls.append((method, path, dict(body) if body else body))
         if (method, path) == ("POST", "/v1/legs"):
-            if gw.engine_refuses and "srtp" in body:
+            # A setting of required rules out srtp false, one of disabled srtp true.
+            ruled_out = "turned off" not in (gw.engine_refuses or "")
+            if gw.engine_refuses and body.get("srtp") is ruled_out:
                 raise RuntimeError(
                     f'voiceblender POST /v1/legs -> 400 {{"error":"{gw.engine_refuses}"}}'
                 )
@@ -178,6 +180,16 @@ def test_a_call_with_the_engines_own_setting_is_not_placed_again_as_plain(gatewa
     assert len(legs(gateway)) == 2 and gateway.placed == 1
 
 
+def test_a_refused_call_is_not_placed_again_when_the_engine_requires_srtp(gateway):
+    gateway.engine_refuses = "srtp cannot be turned off: SIP_SRTP=required"
+    gateway.outcomes = ["not_acceptable"]
+    with pytest.raises(RuntimeError, match="leg-1 ended before answer: not_acceptable"):
+        _call_out(gateway)
+    assert gateway.placed == 1
+    assert [body["srtp"] for body in legs(gateway)] == [True, False]
+    assert gateway.pending_attaches == {} and gateway._pending_outbound == {}
+
+
 def test_another_400_from_the_engine_is_not_tried_again(gateway, monkeypatch):
     async def call_api(method, path, body, *, raise_on_error=True):
         gateway.calls.append((method, path, dict(body)))
@@ -256,6 +268,14 @@ def test_a_consult_refusal_reported_before_the_request_returns_is_not_lost(gatew
     asyncio.run(_consult(gateway))
     assert [body["srtp"] for body in legs(gateway)] == [True, False]
     assert gateway.get_consult_call_id("s-a") == "leg-2"
+
+
+def test_a_refused_consult_leg_is_not_dialled_again_when_the_engine_requires_srtp(gateway):
+    gateway.engine_refuses = "srtp cannot be turned off: SIP_SRTP=required"
+    gateway.outcomes = ["not_acceptable"]
+    asyncio.run(_consult(gateway))
+    assert gateway.placed == 1
+    assert gateway.pending_attaches == {} and gateway._consult_payloads == {}
 
 
 # ---- the leg of a bridged transfer ---------------------------------------------------
