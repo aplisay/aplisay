@@ -69,7 +69,11 @@ def test_consult_and_dial_bridge_send_custom_data(gateway, monkeypatch):
     async def no_attach(leg_id, session_id):
         return None
 
+    async def answered(leg_id, *, timeout):
+        return None
+
     monkeypatch.setattr(gateway, "_connect_then_attach", no_attach)
+    monkeypatch.setattr(gateway, "_await_connected", answered)
     parent = _session(gateway, "leg-a", "s-a")
 
     async def run():
