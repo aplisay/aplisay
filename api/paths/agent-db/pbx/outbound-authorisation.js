@@ -13,8 +13,10 @@ import { lineOfEndpoint } from '../../../../lib/pbx/resolve.js';
  */
 export default function (logger) {
   const authorise = async (req, res) => {
-    const { fromEndpoint, calledId, presentNumber } = req.body || {};
+    const { fromEndpoint, calledId } = req.body || {};
     let { organisationId } = req.body || {};
+    // Cleaned once, so the trunk lookup and the rules on the number read the same thing.
+    const presentNumber = String(req.body?.presentNumber ?? '').trim() || null;
     try {
       if (!calledId || typeof calledId !== 'string') {
         return res.status(400).send({ error: 'calledId is required' });
@@ -29,12 +31,12 @@ export default function (logger) {
       // The leg goes out on the trunk of the number it shows.
       const shown = presentNumber
         ? await PhoneNumber.findOne({
-          where: { number: String(presentNumber).replace(/^\+/, ''), organisationId },
+          where: { number: presentNumber.replace(/^\+/, ''), organisationId },
           attributes: ['aplisayId'],
         })
         : null;
       const decision = await authoriseOutboundDestination({
-        calledId, organisationId, aplisayId: shown?.aplisayId || null, presentNumber: presentNumber || null,
+        calledId, organisationId, aplisayId: shown?.aplisayId || null, presentNumber,
       });
       if (decision.allowed && !decision.chargeable && decision.trunkId) {
         const trunk = await Trunk.findByPk(decision.trunkId, { attributes: ['id', 'flags'] });
@@ -70,7 +72,7 @@ export default function (logger) {
               presentNumber: {
                 type: 'string',
                 nullable: true,
-                description: 'The number the leg will show. A number the organisation does not hold is refused with `caller_id_not_owned`. A number whose emergency address record was rejected is refused with `emergency_record_rejected`.',
+                description: 'The number the leg is placed for: the number a line shows, or the extension\'s own number for an outside leg of a ring step. A number the organisation does not hold is refused with `caller_id_not_owned`. A number whose emergency address record was rejected is refused with `emergency_record_rejected`.',
               },
             },
           },
