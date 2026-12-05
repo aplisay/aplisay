@@ -152,6 +152,18 @@ child call record, because the sound cannot be added to a running pipeline.
 | Native Ultravox (`ultravox:` models) | No, the option is ignored |
 | Text models (`text:`) | No audio output |
 
+### Browser clients
+
+On LiveKit the sound is an audio track of its own, beside the agent's voice. A
+browser client must play every audio track the agent publishes, each through
+an element of its own. With `livekit-client`, `track.attach()` with no argument
+makes a new element. Attaching a second track to an element that already plays
+one replaces the first, so only the last track is heard.
+
+`@aplisay/react-widget` plays every track from version 0.1.15. Earlier versions
+used one shared element, so browser calls through the widget did not play the
+sound. The compose `test-page` profile plays every track.
+
 ### Recordings
 
 The two workers record differently:
@@ -244,8 +256,10 @@ suppression alone is not a guarantee that playback echo is removed; see LiveKit'
    the sound stops during a transfer and that the incoming agent's setting
    applies on handover. Make another new call after each configuration change.
 
-For local LiveKit calls, the browser test in the quickstart's web app plays
-both speech and background tracks. For Pipecat, use a phone route.
+For local LiveKit calls, the compose `test-page` profile plays both speech and
+background tracks. The web app does too once it uses `@aplisay/react-widget`
+0.1.15 or later (see [Browser clients](#browser-clients)). For Pipecat, use a
+phone route.
 
 ## Troubleshooting
 
@@ -253,7 +267,7 @@ both speech and background tracks. For Pipecat, use a phone route.
 |---|---|
 | The API accepted the option but there is no sound | Confirm the agent's model uses a supported runtime, the setting is in the agent's options, and you started a new call. Unsupported runtimes silently ignore it. |
 | `thinking` stays quiet | It plays only during a detected wait longer than `delayMs`. Let the agent finish speaking and exercise a slow reply or tool; idle silence alone does not trigger it. On Ultravox realtime models only a tool call that runs for longer than `delayMs` triggers it. |
-| A custom LiveKit client plays speech but no background | Play the separate `background-audio` track as well as the speech track. A client that subscribes to or plays only the microphone track will miss it. |
+| A LiveKit browser call plays speech but no background | Use `@aplisay/react-widget` 0.1.15 or later. In a custom client, play the separate `background-audio` track as well as the speech track, through an element of its own. A client that plays only the microphone track misses it, and so does one that attaches every track to one shared element. See [Browser clients](#browser-clients). |
 | Agent speech is harder to understand | Reduce `volume`, or switch from `always` to `thinking`. Compare live audio with the feature off. |
 | Caller recognition worsens or the agent interrupts itself | Playback echo from `silent` or `always` may be entering the caller's microphone. Switch to `thinking` at `low`, or disable the feature; caller-equipment changes are usually impractical. |
 | Sound starts after noise or in short bursts | A false caller turn can count as pending work. Check input audio and echo first; increasing `delayMs` can keep short false waits quiet. |
