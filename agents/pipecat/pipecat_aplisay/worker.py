@@ -85,6 +85,7 @@ from .invocation_log import flush_invocation_logs, install_capture
 from .join_metadata import open_join_metadata
 from .output_cushion import install as install_output_cushion
 from .output_underrun import install as install_underrun_stats
+from .quiet_socket import keep_quiet_socket_open
 from .serializers import DtmfProtobufFrameSerializer, FreeSwitchAudioStreamSerializer
 from .serializers.freeswitch_audio_stream import FreeSwitchAudioStreamStart
 from .sip_gateway import (
@@ -1720,6 +1721,15 @@ async def freeswitch_events(
 
 @app.websocket("/voiceblender/agent/{session_id}")
 async def voiceblender_agent(websocket: WebSocket, session_id: str) -> None:
+    # The engine closes a socket that sends it nothing: see quiet_socket.py.
+    keeper = asyncio.create_task(keep_quiet_socket_open(websocket), name="vb-quiet-socket")
+    try:
+        await _voiceblender_agent(websocket, session_id)
+    finally:
+        keeper.cancel()
+
+
+async def _voiceblender_agent(websocket: WebSocket, session_id: str) -> None:
     """WebSocket the voiceblender process opens after ``POST /v1/legs/{id}/agent``.
 
     Wire format is stock Pipecat protobuf at 16 kHz mono, so we use the
