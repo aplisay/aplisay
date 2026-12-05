@@ -133,6 +133,7 @@ class _Gateway:
         self.on_digit = None
         self.gone: dict = {}
         self.events: list = []
+        self.while_starting = None  # run while the engine starts the listener
 
     def register_bta_watcher(self, target_leg, caller_leg, on_digit, on_gone):
         self.on_digit = on_digit
@@ -147,6 +148,9 @@ class _Gateway:
             raise RuntimeError("404 room not found")
         self.events.append(("listen", room_id))
         self.listeners["vb-listen-1"] = sink
+        if self.while_starting:
+            self.while_starting()
+        await sink.append_pcm(bytes(640), 16000, 1)
         return "vb-listen-1"
 
     async def stop_room_listener(self, room_id):
@@ -163,11 +167,21 @@ class _Gateway:
 
 
 class _Recorder:
+    """Like the real one, it has nothing to upload when it was given no audio
+    or has been stopped before."""
+
     def __init__(self, events) -> None:
         self.events = events
+        self.audio = False
+
+    async def append_pcm(self, audio, sample_rate, num_channels) -> None:
+        self.audio = True
 
     async def stop_and_upload(self):
-        self.events.append(("upload",))
+        self.events.append(("upload",) if self.audio else ("nothing to upload",))
+        if not self.audio:
+            return None
+        self.audio = False
         return types.SimpleNamespace(gcs_object="recordings/bridge-1", server_generated_key="k")
 
 
@@ -210,8 +224,11 @@ def _bridge(**fields):
 def watch(monkeypatch):
     """Arms the watch with a recorder and the API calls that are made for it."""
     gateway = _Gateway()
+    gateway.while_opening = None  # run while the recorder is opened
 
     async def start_recorder(ctx):
+        if gateway.while_opening:
+            gateway.while_opening()
         return _Recorder(gateway.events) if ctx.recording_enabled else None
 
     async def end_call(call, reason="", ended_at=None):
@@ -232,6 +249,15 @@ async def _settled(gateway, last: str) -> None:
             return
         await asyncio.sleep(0.01)
     raise AssertionError(f"no {last!r} in {gateway.events}")
+
+
+async def _ended(gateway) -> None:
+    """The bridged record has been ended, and the recorder stopped after it."""
+    for _ in range(100):
+        if ("end", "bridge-1") in gateway.events:
+            return await _settled(gateway, "nothing to upload")
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"the bridged record was not ended: {gateway.events}")
 
 
 def test_the_bridge_rooms_audio_is_recorded_until_a_leg_ends(watch):
@@ -265,13 +291,39 @@ def test_a_hand_back_to_an_agent_ends_the_recording(watch, monkeypatch):
         await _settled(watch, "recording")
 
     asyncio.run(run())
-    # The hand-back empties the room, so the engine is not asked to stop.
     assert watch.events == [
         ("listen", "room-1"),
         ("end", "bridge-1"),
+        ("stop", "room-1"),
         ("upload",),
         ("recording", "bridge-1", "recordings/bridge-1"),
     ]
+    assert watch.listeners == {}
+
+
+def test_a_leg_that_ends_while_the_listener_starts_ends_the_recording(watch):
+    watch.while_starting = lambda: watch.gone.get("leg-target", lambda: None)()
+
+    async def run():
+        await arm_voiceblender_bta_watch(watch, _bridge(), _ctx(), platform="pipecat")
+        await _ended(watch)
+
+    asyncio.run(run())
+    assert ("stop", "room-1") in watch.events
+    assert watch.events.count(("upload",)) == 1
+    assert watch.events.count(("recording", "bridge-1", "recordings/bridge-1")) == 1
+    assert watch.listeners == {}
+
+
+def test_a_leg_that_ends_while_the_recorder_is_opened_leaves_no_listener(watch):
+    watch.while_opening = lambda: watch.gone.get("leg-target", lambda: None)()
+
+    async def run():
+        await arm_voiceblender_bta_watch(watch, _bridge(), _ctx(), platform="pipecat")
+        await _ended(watch)
+
+    asyncio.run(run())
+    assert not [event for event in watch.events if event[0] in ("listen", "recording")]
     assert watch.listeners == {}
 
 
@@ -294,11 +346,11 @@ def test_a_listener_the_engine_refuses_leaves_the_watch_armed(watch):
         await arm_voiceblender_bta_watch(watch, _bridge(), _ctx(), platform="pipecat")
         assert "leg-target" in watch.gone
         watch.gone["leg-target"]()
-        await _settled(watch, "recording")
+        await _settled(watch, "nothing to upload")
 
     asyncio.run(run())
-    assert ("stop", "room-1") not in watch.events
-    assert watch.events[0] == ("end", "bridge-1")
+    # A recorder that was given no audio stamps no recording on the call.
+    assert watch.events == [("end", "bridge-1"), ("nothing to upload",)]
 
 
 # ---- the switch in the transfer tool ------------------------------------------------

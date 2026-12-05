@@ -649,17 +649,14 @@ async def arm_voiceblender_bta_watch(
         )
         return
 
-    # The recording of the bridged part. Best-effort, like the transcript.
+    # The recording of the bridged part: started below, once the watch is armed.
     room = getattr(gw_session, "bridge_room_id", None)
-    recorder = await maybe_start_bridge_recorder(ctx) if room else None
+    recorder: Optional[Any] = None
     listener: Optional[str] = None
-    if recorder is not None:
-        try:
-            listener = await gateway.start_room_listener(room, recorder)
-        except Exception as e:  # noqa: BLE001
-            logger.warning(f"bridged transfer: recording did not start: {e}")
+    over = False  # a leg has gone, or the call has been handed back
 
     async def on_match(key: str) -> None:
+        nonlocal over
         target = ctx.targets[key]
         session_id = new_takeover_session_id("vb")
         logger.bind(key=key, agent_id=target.agent_id, session_id=session_id).info(
@@ -674,6 +671,7 @@ async def arm_voiceblender_bta_watch(
             gateway.clear_takeover_session(session_id)
             await _end_call_quiet(payload.call, "bridged transfer-to-agent takeover failed")
             raise
+        over = True
         ended_at = time.monotonic()
         if ctx.transcribe:
             await gateway.stop_leg_stt(caller_leg)
@@ -681,9 +679,11 @@ async def arm_voiceblender_bta_watch(
         await end_bridged_record(
             ctx, f"Transfer target handed call back to agent {target.agent_id}", ended_at
         )
-        # The room is empty now, so the engine has stopped sending its audio.
+        # The engine stops the listener of an empty room. It is asked to all
+        # the same: a caller it could not take out would keep the room in use.
         if listener is not None:
             gateway.clear_room_listener(listener)
+            await gateway.stop_room_listener(room)
         await finalise_bridge_recorder(recorder, ctx)
 
     matcher: Optional[DtmfSequenceMatcher] = None
@@ -701,6 +701,8 @@ async def arm_voiceblender_bta_watch(
         await finalise_bridge_recorder(recorder, ctx)
 
     def on_gone() -> None:
+        nonlocal over
+        over = True
         if matcher is not None:
             matcher.cancel()
         gateway.clear_bta_watcher(target_leg, caller_leg)
@@ -717,6 +719,22 @@ async def arm_voiceblender_bta_watch(
         matcher.feed if matcher is not None else _drop_digit,
         on_gone,
     )
+
+    # Best-effort, like the transcript. The watch is armed first, so that a
+    # leg that ends while the recording starts still ends it.
+    if room:
+        recorder = await maybe_start_bridge_recorder(ctx)
+    if recorder is not None and not over:
+        try:
+            listener = await gateway.start_room_listener(room, recorder)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"bridged transfer: recording did not start: {e}")
+    if over:
+        if listener is not None:
+            gateway.clear_room_listener(listener)
+            await gateway.stop_room_listener(room)
+        await finalise_bridge_recorder(recorder, ctx)
+        return
 
     # Native per-leg STT for the human↔human transcript. Best-effort: a
     # failed STT start must not break the bridge (or the DTMF watch).
