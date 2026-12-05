@@ -500,8 +500,9 @@ answered leg, the server writes a row for it (`technology: pbx`, `provider:
 pbx`, `detail` the call's model name, `unit: milliseconds`). A leg out to an
 outside number on a trunk flagged `chargeable` carries the destination charge
 from the card's `destination` line, as an agent's outside leg does. Every
-other row, a call between extensions, a call in, or a leg on a trunk that is
-not flagged, is written at nothing: `costMicros` 0 and `costStatus` `free`.
+other row, a call between extensions, a call in, a leg on a trunk that is
+not flagged, or a leg to a number the platform holds that stays inside it
+(`kind: inside`), is written at nothing: `costMicros` 0 and `costStatus` `free`.
 `GET /usage/records` shows those as `priceState: free`.
 
 **Platform trunks must be flagged.** A phone system leg is charged, and passes

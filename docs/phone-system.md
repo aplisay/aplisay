@@ -179,7 +179,7 @@ The plan applies what the directory knows: members, phones, lines, do-not-ring r
 
 Every plan for digits dialled on a line has a `from` block: the line, its phone, the extension it calls as, and `from.presentNumber`, the number that line shows on a call out. It is there for an internal call too, so call control can keep it for an emergency call it has to place with no plan. It is null when the line has no number to show.
 
-A call out that would show a number whose emergency address record was rejected is refused by the outbound authorisation with `emergency_record_rejected`, not by the plan. An emergency plan is never refused for it.
+A call out that would show a number the organisation does not hold is refused by the outbound authorisation with `caller_id_not_owned`, not by the plan. One that would show a number whose emergency address record was rejected is refused there too, with `emergency_record_rejected`. An emergency plan is never refused for either.
 
 A phone never rings for a call it places. When a line dials an extension that its own phone rings for, such as a team its user belongs to, the plan leaves that phone out and lists it in `skipped` with the reason `caller_phone`. The user's other phones still ring.
 
@@ -226,6 +226,18 @@ The four refusals below carry no `organisationId`. Call control records a refuse
 | `registration_not_routed` | No agent listens on the registration, or on the number called on it |
 
 A phone system call is one `calls` row with no agent, model name `telephony:pbx-call` and platform `pbx`. Every call and answered leg writes usage when it ends: a leg out to an outside number is charged, and the rest is written at nothing. Each extension but a `connection` has a monthly charge. See [billing](billing-calls-from-usage.md#the-phone-system).
+
+### A call to a number the platform holds
+
+Off unless the deployment sets `PBX_HELD_NUMBERS_STAY_INSIDE`.
+
+With it on, the outbound authorisation refuses a trunk leg to a number this platform holds, with `destination_held` and an `inside` block: `number` and `trunkId` ([outbound call authorisation](outbound-call-authorisation.md#a-number-the-platform-holds)). The plan itself does not change: digits dialled on a line still give `action: "outside"`, and a forward or an outside number of a person is given as it is with the setting off. Call control learns that the leg stays inside when it asks about the leg.
+
+Call control then delivers the call as a call in to that number. It asks `resolve` with `kind: "number"`, the `calledNumber` and `trunkId` of the `inside` block, the number the leg would have shown as `callerId`, and `hop`. The answer is the plan an outside caller would get: the extension's ring plan or the agent, in the organisation that has the number, with the caller shown as an outside caller. A number with no route is refused, as it is for a call from outside.
+
+`hop` is how many times the call has been handed over like this: 1 the first time. With the setting on, a `number` request with a `hop` above 5 is refused with `too_many_hops`, and redirects between extensions in the plan count on from it. This stops two numbers that forward to each other. With the setting off, `hop` on a `number` request is ignored.
+
+Each side has its own call record, in its own organisation. Call control records the leg on the caller's side with `kind: "inside"` and no `outboundTrunkId`. Such a leg is written at no charge.
 
 ### The list of lines
 

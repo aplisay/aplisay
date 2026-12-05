@@ -51,7 +51,7 @@ export default function (logger) {
                   extensionId: { type: 'string', description: 'kind extension.' },
                   lineNumber: { type: 'integer', description: 'kind line.' },
                   skip: { type: 'array', items: { type: 'string' }, description: 'kind extension: settings to pass over, such as "before".' },
-                  hop: { type: 'integer', minimum: 0, description: 'kind extension: how many destinations this call has followed.' },
+                  hop: { type: 'integer', minimum: 0, description: 'kind extension: how many destinations this call has followed. kind number, with `PBX_HELD_NUMBERS_STAY_INSIDE` set: how many times this call has been handed over inside the platform.' },
                 },
               },
             },

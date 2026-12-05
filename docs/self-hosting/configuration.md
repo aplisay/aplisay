@@ -263,6 +263,7 @@ Phone numbers, trunks and SIP registrations.
 | `PBX_REGISTRAR_DOMAIN` | API |  | Host name desk phones of the phone system register to. Unset means REGSERVER_REGISTRAR is used. Permanent once the first phone line exists. |
 | `PBX_RELEASE` | API |  | Which phone system features the API accepts: 1, 1c, 2, 3 or 4. Unset means 1. An organisation also needs the phoneSystem capability. |
 | `PBX_LINE_PASSWORD_RESET` | API |  | Set to true to let an admin reset the SIP password of a desk phone line and read the new one once, to set a phone up by hand. Unset means off. Leave it off where every phone is provisioned. |
+| `PBX_HELD_NUMBERS_STAY_INSIDE` | API |  | Set to true to keep a phone system call to a number this platform holds inside the platform. The outbound authorisation then refuses the trunk leg with destination_held and names the number, for call control to deliver as a call in. Unset means off. Turn it on only when call control handles that answer: until then such a call is refused. |
 | `PROV_PUBLIC_URL` | API |  | The https address desk phones fetch their settings from, for example https://prov.example.net. The API server puts it in each phone's settings address, and the provisioning service (provisioning.mjs) needs it to start. Unset means phones cannot be provisioned. |
 | `PROV_PORT` | API | `4010` | Provisioning service: listen port. |
 | `PROV_SNOM_CA_FILE` | API |  | Provisioning service: path of a PEM file with the Snom CA certificates (root and intermediate) that sign the factory certificates of Snom phones. |

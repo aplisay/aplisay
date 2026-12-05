@@ -1,6 +1,7 @@
 import { PhoneNumber, Trunk } from '../../../../lib/database.js';
 import { authoriseOutboundDestination, isRegistrationTrunk } from '../../../../lib/outbound-authorisation.js';
 import { lineOfEndpoint } from '../../../../lib/pbx/resolve.js';
+import { heldNumbersStayInside } from '../../../../lib/pbx/release.js';
 
 /**
  * POST /api/agent-db/pbx/outbound-authorisation: call control asks before it
@@ -35,6 +36,7 @@ export default function (logger) {
         : null;
       const decision = await authoriseOutboundDestination({
         calledId, organisationId, aplisayId: shown?.aplisayId || null, presentNumber: presentNumber || null,
+        keepHeldInside: heldNumbersStayInside(),
       });
       if (decision.allowed && !decision.chargeable && decision.trunkId) {
         const trunk = await Trunk.findByPk(decision.trunkId, { attributes: ['id', 'flags'] });
@@ -43,7 +45,9 @@ export default function (logger) {
             'phone system leg on a trunk not flagged chargeable: it is not charged and the outbound policy does not apply. Flag the trunk if it is a platform trunk');
         }
       }
-      if (!decision.allowed) {
+      if (decision.inside) {
+        logger.info({ calledId, organisationId, trunkId: decision.inside.trunkId }, 'phone system leg stays inside the platform');
+      } else if (!decision.allowed) {
         logger.info({ calledId, organisationId, code: decision.code, trunkId: decision.trunkId }, 'phone system outbound destination refused');
       }
       return res.send(decision);
@@ -70,7 +74,7 @@ export default function (logger) {
               presentNumber: {
                 type: 'string',
                 nullable: true,
-                description: 'The number the leg will show. A number whose emergency address record was rejected is refused with `emergency_record_rejected`.',
+                description: 'The number the leg will show. A number the organisation does not hold is refused with `caller_id_not_owned`. A number whose emergency address record was rejected is refused with `emergency_record_rejected`.',
               },
             },
           },
@@ -78,7 +82,7 @@ export default function (logger) {
       },
     },
     responses: {
-      200: { description: 'The decision: `allowed`, and when refused a `code` and a `reason`.', content: { 'application/json': { schema: { type: 'object' } } } },
+      200: { description: 'The decision: `allowed`, and when refused a `code` and a `reason`. With `PBX_HELD_NUMBERS_STAY_INSIDE` set, a destination the platform holds is refused with `destination_held` and an `inside` object (`number`, `trunkId`): place no trunk leg, and deliver the call as a call in to that number on that trunk.', content: { 'application/json': { schema: { type: 'object' } } } },
       default: { description: 'An error occurred', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
     },
   };

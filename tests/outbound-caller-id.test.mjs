@@ -1,0 +1,294 @@
+/**
+ * The caller ID rule: a call out shows only a number the organisation holds.
+ * Each way a caller ID reaches a call out, against the test database: the
+ * outbound authorisation itself, call control's route, and the originate
+ * route. No test places a call.
+ */
+import { randomUUID } from 'node:crypto';
+import {
+  setupRealDatabase, teardownRealDatabase, databaseStarted,
+  Organisation, User, Agent, Instance, Trunk, PhoneNumber, PhoneRegistration, RateCard, Tariff, TariffPrefix,
+} from './setup/database-test-wrapper.js';
+import { livekitApiCalls } from './mocks/livekit-server-sdk.js';
+
+const log = { info() {}, warn() {}, error() {}, debug() {}, child() { return this; } };
+const tag = randomUUID().slice(0, 8);
+const START = new Date('2020-01-01T00:00:00Z');
+const NO_ENV = { env: {} };
+const DESTINATION = '+442079460123';
+
+describe('a call out shows only a number the organisation holds', () => {
+  const stamp = String(Date.now()).slice(-6);
+  const ddi = (n) => `4420796${stamp.slice(0, 2)}${String(n).padStart(3, '0')}`;
+  const PAID = `caller-id-paid-${tag}`;
+  const OWN = `caller-id-own-${tag}`;
+  const cardName = `caller-id-card-${tag}`;
+  const tariffName = `caller-id-tariff-${tag}`;
+  const orgs = {};
+  let db;
+  let oa;
+
+  // Numbers 1 and 2 are ours, 3 is the other organisation's, 4 is in the pool, 9 is nobody's.
+  const OURS = ddi(1);
+  const OURS_PAID = ddi(2);
+  const THEIRS = ddi(3);
+  const POOL = ddi(4);
+  const NOBODYS = ddi(9);
+
+  const newOrg = async (name, fields = {}) => {
+    const id = randomUUID();
+    await Organisation.create({ id, name, ...fields });
+    return id;
+  };
+
+  beforeAll(async () => {
+    await setupRealDatabase();
+    await databaseStarted;
+    db = await import('../lib/database.js');
+    oa = await import('../lib/outbound-authorisation.js');
+
+    orgs.ours = await newOrg('Caller ID test, ours', { rateHistory: [{ name: cardName, startDate: START }] });
+    orgs.theirs = await newOrg('Caller ID test, theirs');
+
+    const tariff = await Tariff.create({ name: tariffName, startDate: START });
+    await TariffPrefix.create({ tariffId: tariff.id, prefix: '4420', connectMicros: 0, peakPerMinuteMicros: 100_000, offPeakPerMinuteMicros: 100_000 });
+    await RateCard.create({ name: cardName, startDate: START, currency: 'gbp', detail: { lines: [{ dim: 'destination', tariff: tariffName }] } });
+    await Trunk.create({ id: PAID, name: 'A trunk we pay for', outbound: true, chargeable: true });
+    await Trunk.create({ id: OWN, name: 'A trunk we do not pay for', outbound: true, chargeable: false });
+
+    await PhoneNumber.create({ number: OURS, handler: 'livekit', organisationId: orgs.ours, aplisayId: OWN, outbound: true });
+    await PhoneNumber.create({ number: OURS_PAID, handler: 'livekit', organisationId: orgs.ours, aplisayId: PAID, outbound: true });
+    await PhoneNumber.create({ number: THEIRS, handler: 'livekit', organisationId: orgs.theirs, aplisayId: OWN, outbound: true });
+    await PhoneNumber.create({ number: POOL, handler: 'livekit', organisationId: null, aplisayId: OWN, outbound: true });
+  }, 60000);
+
+  afterAll(async () => {
+    const ids = Object.values(orgs);
+    await db.Line.destroy({ where: { organisationId: ids } });
+    await db.Phone.destroy({ where: { organisationId: ids } });
+    await PhoneRegistration.destroy({ where: { organisationId: ids } });
+    await PhoneNumber.destroy({ where: { number: [OURS, OURS_PAID, THEIRS, POOL] } });
+    await Instance.destroy({ where: { organisationId: ids } });
+    await Agent.destroy({ where: { organisationId: ids } });
+    await User.destroy({ where: { organisationId: ids } });
+    await Trunk.destroy({ where: { id: [PAID, OWN] } });
+    await RateCard.destroy({ where: { name: cardName } });
+    const tariff = await Tariff.findOne({ where: { name: tariffName } });
+    if (tariff) {
+      await TariffPrefix.destroy({ where: { tariffId: tariff.id } });
+      await tariff.destroy();
+    }
+    await Organisation.destroy({ where: { id: ids } });
+    await teardownRealDatabase();
+  }, 60000);
+
+  describe('the authorisation, told the number a leg will show', () => {
+    const decide = (extra = {}) => oa.authoriseOutboundDestination(
+      { calledId: DESTINATION, organisationId: orgs.ours, aplisayId: OWN, ...extra }, NO_ENV,
+    );
+    const refused = { allowed: false, code: 'caller_id_not_owned', chargeable: false, trunkId: null, destination: null };
+
+    test('a number the organisation holds is allowed, with or without its plus', async () => {
+      expect(await decide({ presentNumber: `+${OURS}` })).toMatchObject({ allowed: true, code: 'ok', trunkId: OWN });
+      expect(await decide({ presentNumber: OURS })).toMatchObject({ allowed: true, code: 'ok', trunkId: OWN });
+      expect(await decide({ presentNumber: ` +${OURS} ` })).toMatchObject({ allowed: true, code: 'ok' });
+      expect(await decide({ aplisayId: PAID, presentNumber: `+${OURS_PAID}` }))
+        .toMatchObject({ allowed: true, code: 'ok', chargeable: true, trunkId: PAID });
+    });
+
+    test('a number nobody holds is refused, on a trunk we pay for and on one we do not', async () => {
+      const own = await decide({ presentNumber: `+${NOBODYS}` });
+      expect(own).toEqual({ ...refused, reason: expect.stringContaining(NOBODYS) });
+      expect(await decide({ aplisayId: PAID, presentNumber: `+${NOBODYS}` })).toMatchObject(refused);
+      // Not a number at all.
+      expect(await decide({ presentNumber: 'anonymous' })).toMatchObject(refused);
+    });
+
+    test('a number another organisation holds is refused', async () => {
+      expect(await decide({ presentNumber: `+${THEIRS}` })).toMatchObject(refused);
+      expect(await decide({ organisationId: orgs.theirs, presentNumber: `+${THEIRS}` })).toMatchObject({ allowed: true });
+      expect(await decide({ organisationId: orgs.theirs, presentNumber: `+${OURS}` })).toMatchObject(refused);
+    });
+
+    test('a number in the pool, which no organisation holds, is refused', async () => {
+      expect(await decide({ presentNumber: `+${POOL}` })).toMatchObject(refused);
+    });
+
+    test('a number is held from the moment its row exists, and no longer once it is gone', async () => {
+      const moving = ddi(5);
+      expect(await decide({ presentNumber: `+${moving}` })).toMatchObject(refused);
+      const row = await PhoneNumber.create({ number: moving, handler: 'livekit', organisationId: orgs.ours, aplisayId: OWN });
+      try {
+        expect(await decide({ presentNumber: `+${moving}` })).toMatchObject({ allowed: true });
+      } finally {
+        await row.destroy();
+      }
+      expect(await decide({ presentNumber: `+${moving}` })).toMatchObject(refused);
+    });
+
+    test('with no number named the rule does not apply', async () => {
+      const plain = await decide();
+      expect(plain).toMatchObject({ allowed: true, code: 'ok' });
+      for (const presentNumber of [undefined, null, '', '   ']) {
+        expect({ presentNumber, decision: await decide({ presentNumber }) }).toEqual({ presentNumber, decision: plain });
+      }
+    });
+
+    test('a number named with no organisation is refused', async () => {
+      expect(await decide({ organisationId: undefined, presentNumber: `+${OURS}` })).toMatchObject(refused);
+      expect(await decide({ organisationId: null, presentNumber: `+${POOL}` })).toMatchObject(refused);
+    });
+
+    test('the refusal comes before the destination is judged', async () => {
+      // 09 is refused by the default filter. The caller ID is refused first.
+      expect(await decide({ calledId: '+449098790123', presentNumber: `+${OURS}` })).toMatchObject({ allowed: false, code: 'default_filter' });
+      expect(await decide({ calledId: '+449098790123', presentNumber: `+${NOBODYS}` })).toMatchObject(refused);
+    });
+
+    test('an emergency number is never answered by this rule', async () => {
+      for (const calledId of ['999', '112', ' 999 ']) {
+        const held = await decide({ calledId, presentNumber: `+${OURS}` });
+        const notHeld = await decide({ calledId, presentNumber: `+${NOBODYS}` });
+        expect({ calledId, decision: notHeld }).toEqual({ calledId, decision: held });
+        expect(notHeld.code).not.toBe('caller_id_not_owned');
+      }
+    });
+
+    test('shownNumberNotHeld answers the number, or null', async () => {
+      const ask = (fields) => oa.shownNumberNotHeld({ organisationId: orgs.ours, calledId: DESTINATION, ...fields });
+      expect(await ask({ presentNumber: `+${OURS}` })).toBeNull();
+      expect(await ask({ presentNumber: null })).toBeNull();
+      expect(await ask({ presentNumber: `+${THEIRS}` })).toBe(THEIRS);
+      expect(await ask({ presentNumber: `+${NOBODYS}`, calledId: '999' })).toBeNull();
+    });
+  });
+
+  describe('call control asks about an outside leg', () => {
+    let route;
+    let username;
+    const ask = async (body) => {
+      const res = { code: 200, status(code) { this.code = code; return this; }, send(sent) { this.body = sent; return this; } };
+      await route.POST({ body }, res);
+      return { status: res.code, ...res.body };
+    };
+
+    beforeAll(async () => {
+      orgs.phones = await newOrg('Caller ID test, phones', { capabilities: ['phoneSystem'] });
+      await PhoneNumber.create({ number: ddi(11), handler: 'pbx', organisationId: orgs.phones, aplisayId: OWN });
+      const { default: handler } = await import('../api/paths/agent-db/pbx/outbound-authorisation.js');
+      route = handler(log);
+
+      // A desk phone line with its SIP account, as the reconciler makes it.
+      username = `l${tag}line`;
+      const account = await PhoneRegistration.create({
+        mode: 'registrar', kind: 'device', organisationId: orgs.phones, registrar: 'sip.phones.test.example', username,
+        password: '', handler: 'pbx', name: 'Desk', status: 'active', state: 'initial',
+      });
+      const phone = await db.Phone.create({ organisationId: orgs.phones, label: 'Desk', kind: 'deskphone' });
+      await db.Line.create({ organisationId: orgs.phones, phoneId: phone.id, position: 1, kind: 'other', endpointId: account.id });
+    }, 60000);
+
+    afterAll(() => PhoneNumber.destroy({ where: { number: ddi(11) } }));
+
+    const HELD = `+${ddi(11)}`;
+    const refused = { status: 200, allowed: false, code: 'caller_id_not_owned' };
+
+    test('a line that shows a number its organisation holds may call out, on that number\'s trunk', async () => {
+      expect(await ask({ calledId: DESTINATION, fromEndpoint: username, presentNumber: HELD }))
+        .toMatchObject({ status: 200, allowed: true, code: 'ok', trunkId: OWN });
+    });
+
+    test('a line that would show a number its organisation does not hold is refused', async () => {
+      for (const presentNumber of [`+${OURS}`, `+${POOL}`, `+${NOBODYS}`]) {
+        expect({ presentNumber, answer: await ask({ calledId: DESTINATION, fromEndpoint: username, presentNumber }) })
+          .toMatchObject({ presentNumber, answer: refused });
+      }
+    });
+
+    test('the organisation is the line\'s own, whatever the request says', async () => {
+      // The number is held by the organisation the request names, not by the line's.
+      expect(await ask({ calledId: DESTINATION, fromEndpoint: username, organisationId: orgs.ours, presentNumber: `+${OURS}` }))
+        .toMatchObject(refused);
+    });
+
+    test('a leg with no line is judged for the organisation it names', async () => {
+      expect(await ask({ calledId: DESTINATION, organisationId: orgs.phones, presentNumber: HELD }))
+        .toMatchObject({ status: 200, allowed: true, trunkId: OWN });
+      expect(await ask({ calledId: DESTINATION, organisationId: orgs.phones, presentNumber: `+${THEIRS}` })).toMatchObject(refused);
+      expect(await ask({ calledId: DESTINATION, organisationId: orgs.phones, presentNumber: `+${NOBODYS}` })).toMatchObject(refused);
+    });
+
+    test('a leg that names no number is decided without the rule', async () => {
+      const none = await ask({ calledId: DESTINATION, organisationId: orgs.phones });
+      expect(none).toMatchObject({ status: 200, allowed: true, code: 'ok' });
+      expect(await ask({ calledId: DESTINATION, organisationId: orgs.phones, presentNumber: null })).toEqual(none);
+      expect(await ask({ calledId: DESTINATION, fromEndpoint: username })).toEqual(none);
+    });
+  });
+
+  describe('the originate route', () => {
+    let originate;
+    let instance;
+    let user;
+    const call = async (body, as = user) => {
+      const res = {
+        code: 200, locals: { user: as }, status(code) { this.code = code; return this; }, send(sent) { this.body = sent; return this; },
+      };
+      await originate({ params: { listenerId: instance.id }, body, log }, res);
+      return { status: res.code, ...res.body };
+    };
+    const newRegistration = (organisationId) => PhoneRegistration.create({
+      name: 'A connection', registrar: 'sip:pbx.test.example.com:5060', username: `u${randomUUID().slice(0, 8)}`, password: 'p',
+      handler: 'livekit', organisationId, outbound: true, b2buaId: '127.0.0.1', status: 'active', state: 'registered',
+    });
+
+    beforeAll(async () => {
+      const userId = randomUUID();
+      await User.create({
+        id: userId, organisationId: orgs.ours, name: 'Agent owner', email: `caller-id-${userId}@test.example.com`, emailVerified: true,
+        phone: '+10000000000', phoneVerified: true, picture: 'https://example.com/p.png', role: 'owner',
+      });
+      user = { id: userId, organisationId: orgs.ours, role: 'owner' };
+      const agent = await Agent.create({
+        name: 'Caller ID test agent', description: 't', modelName: 'livekit:ultravox/ultravox-v0.7', prompt: 'You are a test agent.',
+        options: {}, functions: {}, keys: [], userId, organisationId: orgs.ours,
+      });
+      instance = await Instance.create({ agentId: agent.id, type: 'livekit', key: 'k', userId, organisationId: orgs.ours });
+      const { default: handler } = await import('../api/paths/listener/{listenerId}/originate.js');
+      originate = handler(log, {}, {}).POST;
+    }, 60000);
+
+    beforeEach(() => { livekitApiCalls.length = 0; });
+
+    test('a caller ID the organisation holds places the call', async () => {
+      const placed = await call({ calledId: DESTINATION, callerId: `+${OURS}` });
+      expect(placed).toMatchObject({ status: 200, success: true, data: { callerId: OURS, calledId: DESTINATION } });
+      expect(livekitApiCalls).toHaveLength(1);
+    });
+
+    test('a pool number assigned to one of the organisation\'s listeners places the call', async () => {
+      const assigned = ddi(6);
+      const row = await PhoneNumber.create({ number: assigned, handler: 'livekit', organisationId: null, aplisayId: OWN, outbound: true, instanceId: instance.id });
+      try {
+        expect(await call({ calledId: DESTINATION, callerId: `+${assigned}` })).toMatchObject({ status: 200, success: true });
+        expect(livekitApiCalls).toHaveLength(1);
+      } finally {
+        await row.destroy();
+      }
+    });
+
+    test('a caller ID the organisation does not hold is refused, and nothing is dispatched', async () => {
+      const theirConnection = await newRegistration(orgs.theirs);
+      for (const callerId of [`+${THEIRS}`, `+${POOL}`, `+${NOBODYS}`, theirConnection.id, randomUUID()]) {
+        expect({ callerId, answer: await call({ calledId: DESTINATION, callerId }) }).toMatchObject({ callerId, answer: { status: 404 } });
+      }
+      expect(livekitApiCalls).toHaveLength(0);
+    });
+
+    test('with no caller ID the request is refused', async () => {
+      expect(await call({ calledId: DESTINATION })).toMatchObject({ status: 400 });
+      expect(await call({ calledId: DESTINATION, callerId: '' })).toMatchObject({ status: 400 });
+      expect(livekitApiCalls).toHaveLength(0);
+    });
+  });
+});
