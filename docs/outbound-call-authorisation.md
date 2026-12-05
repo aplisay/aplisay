@@ -274,7 +274,7 @@ With it on, a phone system call to a number this platform holds stays inside the
 Which numbers are held:
 
 - A number on a trunk flagged `chargeable`, whichever organisation has it, and a pool number on such a trunk. Those are added with a carrier reservation or by an operator.
-- A number of the calling organisation on a trunk of its own. An organisation adds numbers to its own trunk without proof, so they count for its own calls only.
+- A number of the calling organisation on a trunk that is not flagged `chargeable`. Such a number is added without proof, so it counts for that organisation's own calls only.
 - Never a number on a registration trunk. Outside callers reach those through the customer's own phone system.
 - A number that is on two chargeable trunks is not held, and a warning is logged: the platform cannot tell which row an outside caller would reach.
 

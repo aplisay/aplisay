@@ -172,7 +172,7 @@ describe('a call to a number the platform holds', () => {
       }
     });
 
-    test('a number an organisation typed in on its own trunk is held for its own calls only', async () => {
+    test('a number on a trunk that is not chargeable is held only for the calls of the organisation that has it', async () => {
       expect(await find(`+${A_OWN}`, orgs.a)).toEqual({ number: A_OWN, trunkId: OWN_A });
       expect(await find(`+${A_OWN}`, orgs.b)).toBeNull();
       expect(await find(`+${B_OWN}`, orgs.a)).toBeNull();
@@ -373,7 +373,8 @@ describe('a call to a number the platform holds', () => {
       expect(await plan({ ...callIn, hop: 6 })).toMatchObject({ action: 'refuse', reason: 'too_many_hops', organisationId: orgs.b });
       const agentCall = { ...callIn, calledNumber: B_AGENT };
       expect(await plan({ ...agentCall, hop: 5 })).toMatchObject({ action: 'agent' });
-      expect(await plan({ ...agentCall, hop: 6 })).toMatchObject({ action: 'refuse', reason: 'too_many_hops' });
+      // No organisation is named for a number an agent listens on, as for the other agent refusals.
+      expect(await plan({ ...agentCall, hop: 6 })).toMatchObject({ action: 'refuse', reason: 'too_many_hops', organisationId: null });
       // A count that is not one is no count.
       for (const hop of [undefined, null, -3, 'x', 0.5]) {
         expect({ hop, plan: await plan({ ...callIn, hop }) }).toMatchObject({ hop, plan: { action: 'ring' } });

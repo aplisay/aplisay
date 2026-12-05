@@ -237,7 +237,9 @@ Call control then delivers the call as a call in to that number. It asks `resolv
 
 `hop` is how many times the call has been handed over like this: 1 the first time. With the setting on, a `number` request with a `hop` above 5 is refused with `too_many_hops`, and redirects between extensions in the plan count on from it. This stops two numbers that forward to each other. With the setting off, `hop` on a `number` request is ignored.
 
-Each side has its own call record, in its own organisation. Call control records the leg on the caller's side with `kind: "inside"` and no `outboundTrunkId`. Such a leg is written at no charge.
+The server does not keep the count. Call control carries it for the life of the call and sends one more on each hand-over. A request with no `hop`, or with one that is not a number, starts at 0. The plan does not say how many redirects it made. When the number is one an agent listens on, the `too_many_hops` refusal carries no `organisationId`, like the agent refusals above.
+
+Each side has its own call record, in its own organisation. Call control records the leg on the caller's side with `kind: "inside"` and no `outboundTrunkId`. A leg with no trunk is written at no charge. A leg that names a trunk flagged `chargeable` is charged, whatever its kind.
 
 ### The list of lines
 
