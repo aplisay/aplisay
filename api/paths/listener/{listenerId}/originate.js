@@ -7,6 +7,7 @@ import { userOwnsRow, userOwnsPhoneNumber } from '../../../../lib/scope.js';
 import { normalizeE164 } from '../../../../lib/validation.js';
 import { requirePermission } from '../../../../lib/auth/permissions.js';
 import { authoriseOutboundDestination } from '../../../../lib/outbound-authorisation.js';
+import { referAllowedOnTrunk } from '../../../../lib/transfer-refer.js';
 
 let appParameters, log;
 
@@ -156,8 +157,16 @@ const originateCall = (async (req, res) => {
       });
     }
 
+    // Whether a transfer on this call may use SIP REFER, decided for the trunk
+    // the call leaves by. A call through a registration has no such trunk.
+    const viaRegistration = !!callerPhoneRegistration || !!registrationEgress;
+    const referAllowed = !viaRegistration && !!decision.trunkId && await referAllowedOnTrunk(
+      await Trunk.findByPk(decision.trunkId, { attributes: ['id', 'flags', 'chargeable'] }),
+      instance.organisationId || agent.organisationId,
+    );
+
     const { callId } = await handler.outbound({
-      instance, callerId, calledId, metadata, aplisayId, srtp: decision.srtp, trunkFlags,
+      instance, callerId, calledId, metadata, aplisayId, srtp: decision.srtp, trunkFlags, referAllowed,
       ...(registrationEgress || {}),
     });
 

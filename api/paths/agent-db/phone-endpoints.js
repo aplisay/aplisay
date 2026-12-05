@@ -2,6 +2,7 @@ import { PhoneNumber, PhoneRegistration, Trunk, Instance, Sequelize, Op } from '
 import { notADeviceLine, isDeviceLine } from '../../../lib/pbx/line-accounts.js';
 import { normalizeE164 } from '../../../lib/validation.js';
 import { inboundNumberWhere } from '../../../lib/inbound-number.js';
+import { referAllowedOnTrunk } from '../../../lib/transfer-refer.js';
 
 let appParameters, log;
 
@@ -55,7 +56,7 @@ const phoneEndpointsList = (async (req, res) => {
               model: Trunk,
               as: 'Trunk',
               required: false,
-              attributes: ['id', 'outbound', 'flags']
+              attributes: ['id', 'outbound', 'flags', 'chargeable']
             },
             {
               model: Instance,
@@ -111,6 +112,11 @@ const phoneEndpointsList = (async (req, res) => {
           // Remove the Sequelize include key (toJSON includes associated models)
           delete phoneNumberJson.Trunk;
         }
+        // The workers read this, and not the trunk's flags, to know whether a
+        // transfer on the call may use SIP REFER.
+        phoneNumberJson.referAllowed = await referAllowedOnTrunk(
+          phoneNumber.Trunk, phoneNumber.Instance?.organisationId,
+        );
         if (phoneNumber.Instance) {
           phoneNumberJson.Instance = {
             id: phoneNumber.Instance.id,
@@ -378,6 +384,10 @@ phoneEndpointsList.apiDoc = {
                               additionalProperties: true
                             }
                           }
+                        },
+                        referAllowed: {
+                          type: 'boolean',
+                          description: 'Whether a transfer on a call in to this number may be completed with SIP REFER (included when looking up by number). True when the trunk has `canRefer` or `forceReferTransfer` set in its flags, is not chargeable, and is assigned to the organisation of the listener on the number.'
                         },
                         createdAt: { type: 'string', format: 'date-time' },
                         updatedAt: { type: 'string', format: 'date-time' }
