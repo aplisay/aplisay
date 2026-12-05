@@ -473,10 +473,24 @@ async def a_hand_back_to_an_agent(http: httpx.AsyncClient, engine: Events, far: 
             await asyncio.sleep(0.1)
         check(health["live_calls"] == 0, "the first agent's session has ended")
         check(await leg_state(http, ENGINE, leg_id) == "connected", "and the caller's leg is still up")
+        asked: list[tuple[str, str]] = []
+        call_api = gateway._call_api
+
+        async def noted_call_api(method, path, body, **kwargs):
+            asked.append((method, path))
+            return await call_api(method, path, body, **kwargs)
+
+        gateway._call_api = noted_call_api
         try:
             await gateway_session.takeover_to_agent(agent_ws_session_id=session_id)
         except RuntimeError as e:
             raise AssertionError(f"the second agent was refused: {e}") from None
+        finally:
+            gateway._call_api = call_api
+        check(
+            ("DELETE", f"/v1/legs/{leg_id}/agent") in asked,
+            "the engine still held the first agent, and was asked to stop it",
+        )
         for _ in range(50):
             if record.id in worker.app.state.live_calls:
                 break

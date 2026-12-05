@@ -493,6 +493,9 @@ class _VbGatewaySession(GatewaySession):
                 raise
             # The engine drops an agent whose socket has closed only when the
             # leg's next audio arrives. Stop that agent, then attach once more.
+            # Safe only while no live agent can be on the leg here, and on an
+            # engine newer than v0.16.0: an older one lets the stopped agent's
+            # clean-up remove the new one.
             await self._gateway._call_api(
                 "DELETE", f"/v1/legs/{self.leg_id}/agent", None, raise_on_error=False
             )
