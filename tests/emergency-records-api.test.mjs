@@ -870,9 +870,9 @@ describe('emergency address records', () => {
       expect(await decide({ presentNumber: `+${other}` })).toMatchObject({ allowed: true });
       // No number named: the rule does not apply.
       expect(await decide()).toMatchObject({ allowed: true });
-      // The same digits, held by another organisation on a trunk of its own.
+      // The same digits, held by another organisation on a trunk of its own, which its leg leaves by.
       await PhoneNumber.create({ number: rejected, handler: 'livekit', organisationId: orgs.second, aplisayId: OWN_TRUNK });
-      expect(await decide({ organisationId: orgs.second, presentNumber: `+${rejected}` })).toMatchObject({ allowed: true });
+      expect(await decide({ organisationId: orgs.second, aplisayId: OWN_TRUNK, presentNumber: `+${rejected}` })).toMatchObject({ allowed: true });
       expect(await decide({ presentNumber: `+${rejected}` })).toMatchObject({ allowed: false, code: 'emergency_record_rejected' });
     });
 
