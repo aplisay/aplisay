@@ -426,7 +426,7 @@ On an inbound INVITE from the SBC, the contract is:
 - Request-URI — supplies the called number.
 - From header — supplies the caller number.
 
-Lookup chain: (called number, `aplisayId`) → PhoneEndpoint → Instance → Agent. The PhoneEndpoint record carries any per-trunk flags, notably `canRefer` (see 6.7).
+Lookup chain: (called number, `aplisayId`) → PhoneEndpoint → Instance → Agent. The PhoneEndpoint record carries the trunk's flags, and `referAllowed`: the API server's answer on whether a transfer on the call may use SIP REFER (see 6.7).
 
 **Registration trunks (outbound).** A leg whose caller id is a number on a registration trunk (`trunk.flags.provider = "registration"`) egresses through that registration's B2BUA exactly as a registration-originated leg does: the originate route resolves `flags.registrationId` to the registration and hands the worker `registrationEndpointId`, `b2buaGatewayIp` and `b2buaGatewayTransport`; the transfer handlers resolve the same from the number's trunk. The From user is the number, `X-Aplisay-PhoneRegistration` names the registration and `X-Aplisay-Trunk` the trunk, and `resolveEgressTrunk` treats such a trunk as non-chargeable regardless of the platform default trunk.
 
@@ -482,8 +482,8 @@ REFER capability (`canRefer`) is determined in this order:
 
 1. WebRTC participant — `canRefer = false` (WebRTC has no SIP REFER semantics).
 2. Registration-originated SIP — `canRefer = true` by default.
-3. Trunk-based SIP — `canRefer = trunk.flags.canRefer` (per-trunk flag from PhoneEndpoint).
-4. Trunk info missing — `canRefer = false` (conservative default).
+3. Trunk-based SIP — `canRefer = referAllowed`, the API server's answer on the PhoneEndpoint. The agent does not read the trunk's flags for it. See [SIP REFER on a trunk call](./call-transfers.md#sip-refer-on-a-trunk-call).
+4. No answer from the server — `canRefer = false` (conservative default).
 
 `forceBridged` overrides `canRefer`. It is set either on the PhoneRegistration's options (forcing all transfers from that endpoint to use blind-bridge) or as a per-call argument on the `transfer` function. When set, the transfer is always blind-bridge regardless of REFER capability.
 
@@ -543,7 +543,7 @@ A re-implementer must honor:
 
 **Transfer**
 
-- `canRefer` precedence: WebRTC=false → registration=true → `trunk.flags.canRefer` → false (missing).
+- `canRefer` precedence: WebRTC=false → registration=true → `referAllowed` from the API server → false (missing).
 - `forceBridged` (endpoint-level or per-call) overrides `canRefer`.
 - REFER carries `Refer-Sub: false` and `Supported: norefersub`; agent does not consume NOTIFY.
 - REFER URI: `tel:<number>` (SBC) or `sip:<number>@<registrar>;transport=...` (B2BUA).
