@@ -69,7 +69,7 @@ _PENDING_MAX_AGE_SECS = 120.0
 # VOICEBLENDER_INBOUND: who acts on a ringing call in.
 INBOUND_EVENTS = "events"  # this gateway, on leg.ringing
 INBOUND_DISPATCH = "dispatch"  # call control, which then hands the leg over
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Awaitable, Callable, Optional
 
 import httpx
@@ -259,11 +259,15 @@ class _VbGatewaySession(GatewaySession):
         auth = self._gateway._sip_auth()
         if auth:
             body["auth"] = auth
+        # No SRTP offer of our own here: this leg's answer is not waited for,
+        # so a far end that refuses SRTP could not be dialled again.
+        if req.srtp is False:
+            body["srtp"] = False
         logger.bind(
             original_leg_id=self.leg_id, target=req.destination, mode="dial_bridge"
         ).info("voiceblender transfer (native dial+bridge): dialing target")
 
-        resp = await self._gateway._call_api("POST", "/v1/legs", body)
+        resp = await self._gateway._post_leg(body)
         new_leg_id = (resp or {}).get("id") or (resp or {}).get("leg_id")
         if not new_leg_id:
             raise RuntimeError(
@@ -306,6 +310,7 @@ class _VbGatewaySession(GatewaySession):
         auth = self._gateway._sip_auth()
         if auth:
             body["auth"] = auth
+        body["srtp"] = req.srtp is not False
         logger.bind(
             original_leg_id=self.leg_id,
             consult_session_id=consult_session_id,
@@ -313,7 +318,7 @@ class _VbGatewaySession(GatewaySession):
         ).info("voiceblender consultative: dialing third party")
 
         try:
-            resp = await self._gateway._call_api("POST", "/v1/legs", body)
+            resp = await self._gateway._post_leg(body)
         except Exception:
             self._gateway.clear_consult_session(consult_session_id)
             raise
@@ -349,12 +354,35 @@ class _VbGatewaySession(GatewaySession):
             ),
             created_at=asyncio.get_running_loop().time(),
         )
+        # Made here, not by the wait, so that the reason a leg ended with can
+        # be read once the wait is over.
+        answer = self._gateway._pending_connected.setdefault(
+            consult_leg_id, asyncio.get_running_loop().create_future()
+        )
+
+        async def connect() -> None:
+            await self._gateway._connect_then_attach(consult_leg_id, consult_session_id)
+            refusal = answer.exception() if answer.done() and not answer.cancelled() else None
+            if (
+                body.get("srtp")
+                and _srtp_refused(refusal)
+                # The parent call is still there and this is still its consult.
+                and self._gateway.get_consult_call_id(self.session_id) == consult_leg_id
+            ):
+                # What sipbridge does: dial once more with plain RTP.
+                logger.bind(consult_leg_id=consult_leg_id).info(
+                    "voiceblender consultative: SRTP refused, dialling again with plain RTP"
+                )
+                try:
+                    await self._do_consultative(replace(req, srtp=False))
+                except Exception as e:  # noqa: BLE001
+                    logger.bind(target=req.destination).warning(
+                        f"voiceblender consultative: plain RTP dial failed: {e}"
+                    )
+
         # Fire-and-forget: wait for the third party to answer, then attach our
         # worker as the leg's Pipecat agent so VB dials the consult WS.
-        asyncio.create_task(
-            self._gateway._connect_then_attach(consult_leg_id, consult_session_id),
-            name=f"vb-consult-attach-{consult_session_id}",
-        )
+        asyncio.create_task(connect(), name=f"vb-consult-attach-{consult_session_id}")
         logger.bind(
             consult_leg_id=consult_leg_id,
             consult_session_id=consult_session_id,
@@ -828,10 +856,12 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
         auth = self._sip_auth()
         if auth:
             body["auth"] = auth
+        # SRTP unless the trunk forbids it, as sipbridge offers it.
+        body["srtp"] = params.srtp is not False
 
         leg_id: Optional[str] = None
         try:
-            resp = await self._call_api("POST", "/v1/legs", body)
+            resp = await self._post_leg(body)
             leg_id = (resp or {}).get("id") or (resp or {}).get("leg_id")
             if not leg_id:
                 raise RuntimeError(
@@ -856,11 +886,17 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
             # VB opens the audio WS back to us.
             await self._await_connected(leg_id, timeout=45.0)
             await self._attach_pipecat(leg_id, session_id)
-        except Exception:
+        except Exception as e:
             self._pending_outbound.pop(session_id, None)
             self.pending_attaches.pop(session_id, None)
             if leg_id is not None:
                 self._pending_connected.pop(leg_id, None)
+            if body.get("srtp") and _srtp_refused(e):
+                # What sipbridge does: place the call once more with plain RTP.
+                logger.bind(leg_id=leg_id, session_id=session_id).info(
+                    "voiceblender originate: SRTP refused, calling again with plain RTP"
+                )
+                return await self.originate(replace(params, srtp=False), session_params)
             raise
 
         try:
@@ -934,6 +970,18 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
                 await self._call_api(
                     "DELETE", f"/v1/legs/{leg_id}", None, raise_on_error=False
                 )
+
+    async def _post_leg(self, body: dict[str, Any]) -> Any:
+        """``POST /v1/legs``. The engine answers 400 to an ``srtp`` that its
+        own SRTP setting rules out. The leg then goes with no ``srtp``, which
+        follows that setting."""
+        try:
+            return await self._call_api("POST", "/v1/legs", body)
+        except RuntimeError as e:
+            if "srtp" not in body or "-> 400" not in str(e) or "srtp" not in str(e):
+                raise
+            del body["srtp"]
+            return await self._call_api("POST", "/v1/legs", body)
 
     def _sip_auth(self) -> Optional[dict[str, str]]:
         """Digest credentials for the outbound INVITE (401/407 challenge from
@@ -1555,6 +1603,15 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+# The engine's reasons for a leg whose SRTP offer the far end refused: a 488
+# or an answer with no SRTP in it, a 415, a 606. sipbridge retries on the same.
+_SRTP_REFUSALS = ("not_acceptable", "sip_415", "sip_606")
+
+
+def _srtp_refused(error: Optional[BaseException]) -> bool:
+    return str(error).rpartition("ended before answer: ")[2] in _SRTP_REFUSALS
 
 
 def _custom_headers_for(params: OutboundCallParams) -> dict[str, str]:

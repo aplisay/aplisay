@@ -285,6 +285,106 @@ def incoming_level(path: str) -> int:
 # ---- the calls ----------------------------------------------------------------------
 
 
+async def placed_and_answered(http: httpx.AsyncClient, engine: Events, far: Events) -> tuple[str, str]:
+    """The worker places a call and the far end answers. Returns the far end's leg and the engine's."""
+    rung = {leg_of(e) for e in far.seen if e.get("type") == "leg.ringing"}
+    answered = {leg_of(e) for e in engine.seen if e.get("type") == "leg.connected"}
+    placing = asyncio.create_task(
+        dispatch(
+            http,
+            {
+                "kind": "outbound",
+                "sessionId": f"out-{uuid.uuid4()}",
+                "callId": str(uuid.uuid4()),
+                "instanceId": INSTANCE_ID,
+                "callerId": NUMBER,
+                "calledId": CALLER,
+                "aplisayId": TRUNK,
+            },
+        )
+    )
+    ringing = await far.wait_for(
+        lambda e: e.get("type") == "leg.ringing"
+        and "outbound" not in (e.get("leg_type") or "")
+        and leg_of(e) not in rung,
+        "the far end rings",
+    )
+    far_leg = leg_of(ringing)
+    await http.post(f"{FAR}/v1/legs/{far_leg}/answer", json={})
+    response = await asyncio.wait_for(placing, 30)
+    check(response.status_code == 200 and response.json().get("ok") is True, "the worker's call is answered")
+    connected = await engine.wait_for(
+        lambda e: e.get("type") == "leg.connected" and leg_of(e) not in answered, "the engine's leg is answered"
+    )
+    return far_leg, leg_of(connected)
+
+
+async def on_srtp(http: httpx.AsyncClient, base: str, leg_id: str) -> bool:
+    streams = (await http.get(f"{base}/v1/legs/{leg_id}/streams")).json()
+    return bool(streams) and all(stream.get("srtp") for stream in streams)
+
+
+async def echoed_level(http: httpx.AsyncClient, far: Events, far_leg: str) -> int:
+    """The far end plays a tone. Returns the peak of what the agent played back to it."""
+    await http.post(f"{FAR}/v1/legs/{far_leg}/record", json={"storage": "file"})
+    await http.post(f"{FAR}/v1/legs/{far_leg}/play", json={"tone": "dial", "repeat": 0})
+    await asyncio.sleep(3)
+    await http.delete(f"{FAR}/v1/legs/{far_leg}/record")
+    done = await far.wait_for(
+        lambda e: e.get("type") == "recording.finished" and leg_of(e) == far_leg, "the recording is finished"
+    )
+    return incoming_level(os.path.join(RECORDINGS, os.path.basename(done["file"])))
+
+
+async def calls_out_with_srtp(http: httpx.AsyncClient, engine: Events, far: Events) -> None:
+    print("calls out: on SRTP, and to a far end that refuses SRTP", flush=True)
+
+    async def hang_up(far_leg: str, leg_id: str) -> None:
+        await http.request("DELETE", f"{FAR}/v1/legs/{far_leg}", json={"reason": "normal_clearing"})
+        await engine.wait_for(lambda e: e.get("type") == "leg.disconnected" and leg_of(e) == leg_id, "the leg ended")
+        for _ in range(50):
+            if (await worker_health(http))["live_calls"] == 0:
+                break
+            await asyncio.sleep(0.1)
+
+    def refused() -> list[dict]:
+        return [
+            e
+            for e in engine.seen
+            if e.get("type") == "leg.disconnected" and (e.get("cdr") or {}).get("reason") == "not_acceptable"
+        ]
+
+    far_leg, leg_id = await placed_and_answered(http, engine, far)
+    check(await on_srtp(http, ENGINE, leg_id) and await on_srtp(http, FAR, far_leg), "the call is on SRTP at both ends")
+    level = await echoed_level(http, far, far_leg)
+    check(level > 500, f"audio comes back from the agent over SRTP (peak {level})")
+    await hang_up(far_leg, leg_id)
+    check(not refused(), "no leg was refused")
+
+    # A far end that takes no SRTP from the engine's address.
+    made = await http.post(
+        f"{FAR}/v1/sip/trunks",
+        json={
+            "type": "ip_ip",
+            "srtp": "disabled",
+            "ip_ip": {"peer_uri": f"sip:{ENGINE_SIP}", "inbound_sources": [ENGINE_SIP.split(":")[0]]},
+        },
+    )
+    far_leg, leg_id = await placed_and_answered(http, engine, far)
+    check(len(refused()) == 1, "the far end refuses the SRTP call: the engine's reason is not_acceptable")
+    check(not await on_srtp(http, ENGINE, leg_id), "the worker's second call, on plain RTP, is the one answered")
+    level = await echoed_level(http, far, far_leg)
+    check(level > 500, f"audio comes back from the agent (peak {level})")
+    await hang_up(far_leg, leg_id)
+    await http.delete(f"{FAR}/v1/sip/trunks/{made.json()['id']}")
+    health = await worker_health(http)
+    check(health["live_calls"] == 0 and sum(health["gateway_maps"].values()) == 0, "and the worker holds nothing for either call")
+    # The calls below count requests and events from the start of the run.
+    api_seen.clear()
+    engine.seen.clear()
+    far.seen.clear()
+
+
 async def a_call_in(http: httpx.AsyncClient, engine: Events, far: Events) -> None:
     print("a call in, handed over by call control", flush=True)
     far_leg, leg_id, ringing = await call_in(http, engine)
@@ -462,6 +562,7 @@ async def main() -> int:
         async with httpx.AsyncClient(timeout=15) as http:
             check(worker.app.state.sip_gateway.inbound_mode == "dispatch", "the worker runs in dispatch mode")
             check("app_id" not in worker.app.state.sip_gateway._vsi_url(), "and listens to the engine with no app id filter")
+            await calls_out_with_srtp(http, engine, far)
             await a_call_in(http, engine, far)
             await a_call_call_control_keeps(http, engine, far)
             await a_call_out(http, engine, far)
