@@ -28,6 +28,7 @@ FAR_SIP = "172.31.78.20:5060"
 WORKER_PORT = int(os.environ.get("WORKER_PORT", "18082"))
 API_PORT = int(os.environ.get("API_PORT", "18083"))
 WORKER = f"http://127.0.0.1:{WORKER_PORT}"
+PLAIN_SIP_PORT = int(os.environ.get("PLAIN_SIP_PORT", "18084"))
 RECORDINGS = os.environ["RECORDINGS_DIR"]
 TOKEN = "integration-dispatch-token"
 APP_ID = "aplisay-pipecat"
@@ -376,13 +377,126 @@ async def calls_out_with_srtp(http: httpx.AsyncClient, engine: Events, far: Even
     level = await echoed_level(http, far, far_leg)
     check(level > 500, f"audio comes back from the agent (peak {level})")
     await hang_up(far_leg, leg_id)
+    far_leg, leg_id = await placed_and_answered(http, engine, far)
+    check(
+        len(refused()) == 1 and not await on_srtp(http, ENGINE, leg_id),
+        "the next call on that route is on plain RTP at once: the far end refuses nothing more",
+    )
+    await hang_up(far_leg, leg_id)
     await http.delete(f"{FAR}/v1/sip/trunks/{made.json()['id']}")
     health = await worker_health(http)
-    check(health["live_calls"] == 0 and sum(health["gateway_maps"].values()) == 0, "and the worker holds nothing for either call")
+    check(health["live_calls"] == 0 and sum(health["gateway_maps"].values()) == 0, "and the worker holds nothing for any of the calls")
+    # The calls below are offered SRTP like the first one.
+    worker.app.state.sip_gateway._srtp_refusals.clear()
     # The calls below count requests and events from the start of the run.
     api_seen.clear()
     engine.seen.clear()
     far.seen.clear()
+
+
+class _AnswersPlain(asyncio.DatagramProtocol):
+    """A SIP far end, on this host, that answers every call with plain RTP,
+    whatever it was offered. ``offers`` says, for each call, if SRTP was offered."""
+
+    def __init__(self) -> None:
+        self.offers: list[bool] = []
+        self._calls: set[str] = set()
+
+    def connection_made(self, transport) -> None:
+        self.transport = transport
+
+    def datagram_received(self, data: bytes, addr) -> None:
+        head, _, offer = data.decode(errors="replace").partition("\r\n\r\n")
+        request, *headers = head.split("\r\n")
+        method = request.split(" ", 1)[0]
+        if method not in ("INVITE", "BYE"):
+            return
+        kept = []
+        for header in headers:
+            name = header.split(":", 1)[0].strip().lower()
+            if name == "call-id" and method == "INVITE" and header not in self._calls:
+                self._calls.add(header)
+                self.offers.append("RTP/SAVP" in offer)
+            if name == "to" and "tag=" not in header:
+                header += ";tag=plain"
+            if name in ("via", "from", "to", "call-id", "cseq"):
+                kept.append(header)
+        answer = ""
+        if method == "INVITE":
+            # The audio goes to a port of the other engine that nothing listens on.
+            answer = (
+                f"v=0\r\no=- 1 1 IN IP4 {FAR_SIP.split(':')[0]}\r\ns=-\r\n"
+                f"c=IN IP4 {FAR_SIP.split(':')[0]}\r\nt=0 0\r\n"
+                "m=audio 40000 RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\n"
+            )
+            kept.append(f"Contact: <sip:plain@host.docker.internal:{PLAIN_SIP_PORT}>")
+            kept.append("Content-Type: application/sdp")
+        kept.append(f"Content-Length: {len(answer)}")
+        self.transport.sendto(("\r\n".join(["SIP/2.0 200 OK", *kept]) + "\r\n\r\n" + answer).encode(), addr)
+
+
+async def a_far_end_that_answers_with_plain_rtp(http: httpx.AsyncClient, engine: Events) -> None:
+    print("calls out: to a far end that answers an SRTP offer with plain RTP", flush=True)
+    transport, plain = await asyncio.get_running_loop().create_datagram_endpoint(
+        _AnswersPlain, local_addr=("0.0.0.0", PLAIN_SIP_PORT)
+    )
+
+    def refused() -> list[dict]:
+        return [
+            e
+            for e in engine.seen
+            if e.get("type") == "leg.disconnected" and (e.get("cdr") or {}).get("reason") == "not_acceptable"
+        ]
+
+    async def placed() -> str:
+        answered = {leg_of(e) for e in engine.seen if e.get("type") == "leg.connected"}
+        response = await dispatch(
+            http,
+            {
+                "kind": "outbound",
+                "sessionId": f"out-{uuid.uuid4()}",
+                "callId": str(uuid.uuid4()),
+                "instanceId": INSTANCE_ID,
+                "callerId": NUMBER,
+                "calledId": f"sip:plain@host.docker.internal:{PLAIN_SIP_PORT}",
+                "aplisayId": "tk-answers-plain",
+            },
+        )
+        check(response.status_code == 200 and response.json().get("ok") is True, "the worker's call is answered")
+        connected = await engine.wait_for(
+            lambda e: e.get("type") == "leg.connected" and leg_of(e) not in answered, "the engine's leg is answered"
+        )
+        return leg_of(connected)
+
+    async def hang_up(leg_id: str) -> None:
+        await http.request("DELETE", f"{ENGINE}/v1/legs/{leg_id}", json={"reason": "normal_clearing"})
+        for _ in range(50):
+            if (await worker_health(http))["live_calls"] == 0:
+                break
+            await asyncio.sleep(0.1)
+
+    before = len(refused())
+    try:
+        leg_id = await placed()
+        check(plain.offers == [True, False], "the far end is called with SRTP, then once more with plain RTP")
+        ended = refused()[before:]
+        check(
+            len(ended) == 1 and not ended[0]["cdr"].get("duration_answered"),
+            "the engine ends the answered SRTP call as it ends a refused one: not_acceptable, no answered time",
+        )
+        check(not await on_srtp(http, ENGINE, leg_id), "the call that stays up is on plain RTP")
+        await hang_up(leg_id)
+        leg_id = await placed()
+        check(plain.offers == [True, False, False], "the next call on that route calls the far end once, with plain RTP")
+        await hang_up(leg_id)
+        health = await worker_health(http)
+        check(health["live_calls"] == 0 and sum(health["gateway_maps"].values()) == 0, "and the worker holds nothing for these calls")
+    finally:
+        transport.close()
+        worker.app.state.sip_gateway._srtp_refusals.clear()
+    # The calls below count requests and events from the start of the run.
+    api_seen.clear()
+    engine.seen.clear()
 
 
 async def a_call_in(http: httpx.AsyncClient, engine: Events, far: Events) -> None:
@@ -563,6 +677,7 @@ async def main() -> int:
             check(worker.app.state.sip_gateway.inbound_mode == "dispatch", "the worker runs in dispatch mode")
             check("app_id" not in worker.app.state.sip_gateway._vsi_url(), "and listens to the engine with no app id filter")
             await calls_out_with_srtp(http, engine, far)
+            await a_far_end_that_answers_with_plain_rtp(http, engine)
             await a_call_in(http, engine, far)
             await a_call_call_control_keeps(http, engine, far)
             await a_call_out(http, engine, far)
