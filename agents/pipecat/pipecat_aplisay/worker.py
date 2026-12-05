@@ -1806,7 +1806,9 @@ async def voiceblender_agent(websocket: WebSocket, session_id: str) -> None:
     # The recording of a bridged part: the engine sends a room's audio here.
     sink = sip_gateway.room_listener(session_id)
     if sink is not None:
-        await run_room_listener(websocket, sink)
+        await run_room_listener(
+            websocket, sink, lambda: sip_gateway.room_listener(session_id) is not None
+        )
         return
 
     pending = sip_gateway.pending_attaches.get(session_id)

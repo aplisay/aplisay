@@ -7,6 +7,7 @@ import asyncio
 import types
 
 import pytest
+from loguru import logger
 from pipecat.frames.frames import OutputAudioRawFrame
 from pipecat.serializers.protobuf import ProtobufFrameSerializer
 from starlette.websockets import WebSocketDisconnect
@@ -112,6 +113,17 @@ def test_the_listener_writes_the_engines_audio_to_the_recorder():
     asyncio.run(run_room_listener(socket, sink))
     assert sink.written == [(first, 16000, 1), (second, 16000, 1)]
     assert socket.sent == []
+
+
+@pytest.mark.parametrize("bridge_up", [True, False])
+def test_a_socket_that_closes_with_the_bridge_still_up_is_logged(bridge_up):
+    lines: list = []
+    log = logger.add(lines.append, format="{message}", level="WARNING")
+    try:
+        asyncio.run(run_room_listener(_Socket([]), _Sink(), lambda: bridge_up))
+    finally:
+        logger.remove(log)
+    assert [("not recorded" in line) for line in lines] == ([True] if bridge_up else [])
 
 
 def test_the_listener_sends_silence_so_the_engine_keeps_its_socket(monkeypatch):
@@ -266,6 +278,8 @@ def test_the_bridge_rooms_audio_is_recorded_until_a_leg_ends(watch):
         assert watch.events == [("listen", "room-1")]
         assert isinstance(watch.listeners["vb-listen-1"], _Recorder)
         watch.gone["leg-target"]()
+        # At once: the close of the listener's socket is expected from here on.
+        assert watch.listeners == {}
         await _settled(watch, "recording")
 
     asyncio.run(run())
@@ -285,8 +299,13 @@ def test_a_hand_back_to_an_agent_ends_the_recording(watch, monkeypatch):
     monkeypatch.setattr(bridged_transfer, "prepare_takeover", prepare_takeover)
     ctx = _ctx(targets={"1": BtaTarget(key="1", agent_id="agent-2")})
 
+    async def takeover_to_agent(*, agent_ws_session_id):
+        # The close of the listener's socket is expected from here on.
+        assert watch.listeners == {}
+
     async def run():
-        await arm_voiceblender_bta_watch(watch, _bridge(), ctx, platform="pipecat")
+        bridge = _bridge(takeover_to_agent=takeover_to_agent)
+        await arm_voiceblender_bta_watch(watch, bridge, ctx, platform="pipecat")
         await watch.on_digit("1")
         await _settled(watch, "recording")
 

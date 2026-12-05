@@ -665,6 +665,10 @@ async def arm_voiceblender_bta_watch(
         payload = await prepare_takeover(ctx, target, platform=platform, session_id=session_id)
         payload.extra["leg_id"] = caller_leg
         gateway.register_takeover_session(session_id, payload)
+        if listener is not None:
+            # The hand-back empties the room, and the engine then closes the
+            # listener's socket.
+            gateway.clear_room_listener(listener)
         try:
             await gw_session.takeover_to_agent(agent_ws_session_id=session_id)
         except Exception:
@@ -682,7 +686,6 @@ async def arm_voiceblender_bta_watch(
         # The engine stops the listener of an empty room. It is asked to all
         # the same: a caller it could not take out would keep the room in use.
         if listener is not None:
-            gateway.clear_room_listener(listener)
             await gateway.stop_room_listener(room)
         await finalise_bridge_recorder(recorder, ctx)
 
@@ -696,7 +699,6 @@ async def arm_voiceblender_bta_watch(
         if listener is not None:
             # One leg may still be in the room.
             await gateway.stop_room_listener(room)
-            gateway.clear_room_listener(listener)
         await end_bridged_record(ctx, "Bridged call ended")
         await finalise_bridge_recorder(recorder, ctx)
 
@@ -706,6 +708,9 @@ async def arm_voiceblender_bta_watch(
         if matcher is not None:
             matcher.cancel()
         gateway.clear_bta_watcher(target_leg, caller_leg)
+        if listener is not None:
+            # Here, not in the task: the listener's socket may close before it runs.
+            gateway.clear_room_listener(listener)
         # End the bridged-segment record from a detached task (this
         # callback runs synchronously inside the VSI event loop).
         _detach(bridge_ended())
@@ -774,9 +779,12 @@ async def arm_voiceblender_bta_watch(
 _ROOM_LISTENER_KEEPALIVE_S = 20.0
 
 
-async def run_room_listener(websocket: Any, sink: Any) -> None:
+async def run_room_listener(
+    websocket: Any, sink: Any, wanted: Callable[[], bool] = lambda: False
+) -> None:
     """Pass the audio the engine sends on a room listener's socket to
-    ``sink.append_pcm`` until the socket closes. See
+    ``sink.append_pcm`` until the socket closes. ``wanted`` says whether the
+    bridge is still up at that time. See
     ``VoiceblenderSipGateway.start_room_listener``."""
     from pipecat.frames.frames import AudioRawFrame, OutputAudioRawFrame
     from pipecat.serializers.protobuf import ProtobufFrameSerializer
@@ -807,7 +815,11 @@ async def run_room_listener(websocket: Any, sink: Any) -> None:
             if isinstance(frame, AudioRawFrame):
                 await sink.append_pcm(frame.audio, frame.sample_rate, frame.num_channels)
     except WebSocketDisconnect:
-        pass
+        if wanted():
+            logger.warning(
+                "bridged transfer: the room listener's socket closed with the bridge "
+                "still up; the rest of it is not recorded"
+            )
     except asyncio.CancelledError:
         raise
     except Exception as e:  # noqa: BLE001
