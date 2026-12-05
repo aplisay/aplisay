@@ -286,8 +286,6 @@ class _VbGatewaySession(GatewaySession):
         self.bridged = True
         self.bridge_room_id = room_id
         self.bridge_peer_leg_id = new_leg_id
-        self._gateway._bridge_rooms[self.leg_id] = room_id
-        self._gateway._bridge_rooms[new_leg_id] = room_id
         logger.bind(
             original_leg=self.leg_id, target_leg=new_leg_id, room=room_id
         ).info("voiceblender dial_bridge: caller bridged to target leg")
@@ -394,8 +392,8 @@ class _VbGatewaySession(GatewaySession):
         removed when the legs leave the agent-attached state.
 
         ``POST /v1/rooms`` to create, then ``POST /v1/rooms/{room}/legs``
-        with each leg id. The room is reaped automatically when the
-        last leg leaves.
+        with each leg id. The engine keeps the room: the gateway deletes
+        it when either leg ends, which hangs up the other.
 
         ``monitor_dtmf`` records the bridge topology (room + peer leg) on
         this session so a human-to-agent takeover watcher can be armed —
@@ -455,7 +453,13 @@ class _VbGatewaySession(GatewaySession):
         engine keeps the room until it is deleted. ``leg_a``
         is joined first. Both legs must be answered: the engine refuses
         a ringing one.
+
+        On return both legs are in the gateway's ``_bridge_rooms``, so the
+        room goes when either leg ends. On a failure, or when a leg ends
+        while the legs join, the room is removed and the error is raised.
         """
+        gw = self._gateway
+        legs = (leg_a, leg_b)
         room_id = f"bridge-{uuid.uuid4()}"
         # Create the temporary bridge room. Voiceblender's
         # ``POST /v1/rooms`` body is documented to accept ``id`` for
@@ -474,12 +478,46 @@ class _VbGatewaySession(GatewaySession):
                 f"voiceblender _bridge_legs: room create failed: {e}"
             ) from e
 
-        for leg_id in (leg_a, leg_b):
-            await self._gateway._call_api(
-                "POST",
-                f"/v1/rooms/{room_id}/legs",
-                {"leg_id": leg_id},
-            )
+        for leg_id in legs:
+            gw._bridging[leg_id] = False
+        try:
+            for leg_id in legs:
+                await gw._call_api(
+                    "POST",
+                    f"/v1/rooms/{room_id}/legs",
+                    {"leg_id": leg_id},
+                )
+            if any(gw._bridging.get(leg_id) for leg_id in legs):
+                raise RuntimeError(
+                    "voiceblender _bridge_legs: a leg ended while the bridge was set up"
+                )
+        except BaseException:
+            # BaseException: a cancelled transfer must not leave the room either.
+            # Deleting a room hangs up the legs in it, so they are taken out
+            # first. If one cannot be, the room is left rather than end a call.
+            safe = True
+            for leg_id in legs:
+                if gw._bridging.get(leg_id):
+                    continue  # This leg has ended.
+                try:
+                    await gw._call_api(
+                        "DELETE", f"/v1/rooms/{room_id}/legs/{leg_id}", None
+                    )
+                except Exception as e:  # noqa: BLE001
+                    safe = False
+                    logger.bind(leg_id=leg_id, room=room_id).warning(
+                        f"voiceblender _bridge_legs: room kept, leg not taken out: {e}"
+                    )
+            if safe:
+                await gw._call_api(
+                    "DELETE", f"/v1/rooms/{room_id}", None, raise_on_error=False
+                )
+            raise
+        finally:
+            for leg_id in legs:
+                gw._bridging.pop(leg_id, None)
+        for leg_id in legs:
+            gw._bridge_rooms[leg_id] = room_id
         return room_id
 
     async def takeover_to_agent(self, *, agent_ws_session_id: str) -> None:
@@ -502,12 +540,20 @@ class _VbGatewaySession(GatewaySession):
                 raise_on_error=False,
             )
         if room:
-            await self._gateway._call_api(
-                "DELETE",
-                f"/v1/rooms/{room}/legs/{self.leg_id}",
-                None,
-                raise_on_error=False,
-            )
+            try:
+                await self._gateway._call_api(
+                    "DELETE", f"/v1/rooms/{room}/legs/{self.leg_id}", None
+                )
+            except Exception as e:  # noqa: BLE001
+                # Deleting the room now would hang this leg up.
+                logger.bind(leg_id=self.leg_id, room=room).warning(
+                    f"voiceblender takeover: room kept, leg not taken out: {e}"
+                )
+            else:
+                # The engine keeps an empty room.
+                await self._gateway._call_api(
+                    "DELETE", f"/v1/rooms/{room}", None, raise_on_error=False
+                )
         self.bridged = False
         self.bridge_room_id = None
         self.bridge_peer_leg_id = None
@@ -631,6 +677,8 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
         self._consult_targets: dict[str, str] = {}
         # leg id -> room id, for both legs of a bridged transfer.
         self._bridge_rooms: dict[str, str] = {}
+        # Legs whose bridge is being set up. True once such a leg has ended.
+        self._bridging: dict[str, bool] = {}
 
         # Human-to-agent transfer watchers (``options.bridgedTransferToAgent``):
         # async callbacks keyed by the TRANSFER-TARGET leg id. While a
@@ -1471,6 +1519,8 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
                 logger.bind(leg_id=leg_id).warning(
                     f"VSI: bridged-transfer gone-watcher failed: {e}"
                 )
+        if leg_id in self._bridging:
+            self._bridging[leg_id] = True
         room_id = self._bridge_rooms.pop(leg_id, None)
         if room_id is not None:
             for other in [k for k, v in self._bridge_rooms.items() if v == room_id]:

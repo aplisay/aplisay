@@ -21,12 +21,16 @@ def gateway(monkeypatch):
     gw = VoiceblenderSipGateway()
     gw.calls = []
     gw.refuses = lambda method, path, body: False
+    gw.refusal = "400 refused"
+    gw.during = None  # awaited while a request is in flight
 
     async def call_api(method, path, body, *, raise_on_error=True):
         gw.calls.append((method, path, body))
+        if gw.during is not None:
+            await gw.during(method, path, body)
         if gw.refuses(method, path, body):
             if raise_on_error:
-                raise RuntimeError(f"voiceblender {method} {path} -> 400 refused")
+                raise RuntimeError(f"voiceblender {method} {path} -> {gw.refusal}")
             return None
         if (method, path) == ("POST", "/v1/legs"):
             return {"id": "leg-target"}
@@ -100,18 +104,116 @@ def test_a_target_that_does_not_answer_fails_the_transfer(gateway):
     assert caller.bridge_room_id is None
 
 
-def test_the_target_is_dropped_when_the_caller_cannot_join_the_room(gateway):
+def _room(gw) -> str:
+    return gw.calls[1][2]["id"]
+
+
+def _answered_transfer(gw, session) -> None:
+    async def run():
+        moving = await _dialled(gw, session, _bridged())
+        await _answer(gw)
+        await moving
+
+    asyncio.run(run())
+
+
+def test_the_room_and_the_target_go_when_the_caller_cannot_join_the_room(gateway):
     caller = _caller(gateway)
     gateway.refuses = lambda method, path, body: body == {"leg_id": "leg-caller"}
 
+    with pytest.raises(RuntimeError, match="400"):
+        _answered_transfer(gateway, caller)
+    room = _room(gateway)
+    # Both legs are out of the room before it is deleted.
+    assert gateway.calls[4:] == [
+        ("DELETE", f"/v1/rooms/{room}/legs/leg-target", None),
+        ("DELETE", f"/v1/rooms/{room}/legs/leg-caller", None),
+        ("DELETE", f"/v1/rooms/{room}", None),
+        ("DELETE", "/v1/legs/leg-target", None),
+    ]
+    assert not caller.bridged
+    assert gateway._bridge_rooms == {} and gateway._bridging == {}
+
+
+def test_the_room_is_kept_when_a_leg_cannot_be_taken_out_of_it(gateway):
+    # Deleting a room hangs up the legs that are in it.
+    caller = _caller(gateway)
+    gateway.refuses = lambda method, path, body: (
+        body == {"leg_id": "leg-caller"}
+        or (method == "DELETE" and path.endswith("/legs/leg-caller"))
+    )
+
+    with pytest.raises(RuntimeError, match="400"):
+        _answered_transfer(gateway, caller)
+    assert ("DELETE", f"/v1/rooms/{_room(gateway)}", None) not in gateway.calls
+    assert gateway.calls[-1] == ("DELETE", "/v1/legs/leg-target", None)
+
+
+def _ends_while_the_caller_joins(gw, leg_id: str) -> None:
+    async def during(method, path, body):
+        if method == "POST" and body == {"leg_id": "leg-caller"}:
+            gw.during = None
+            await gw._on_leg_disconnected({"type": "leg.disconnected", "leg_id": leg_id})
+
+    gw.during = during
+
+
+def test_a_target_that_ends_while_the_legs_join_leaves_the_caller_with_the_agent(gateway):
+    caller = _caller(gateway)
+    _ends_while_the_caller_joins(gateway, "leg-target")
+
+    with pytest.raises(RuntimeError, match="a leg ended"):
+        _answered_transfer(gateway, caller)
+    room = _room(gateway)
+    assert gateway.calls[4:] == [
+        ("DELETE", f"/v1/rooms/{room}/legs/leg-caller", None),
+        ("DELETE", f"/v1/rooms/{room}", None),
+        ("DELETE", "/v1/legs/leg-target", None),
+    ]
+    assert not caller.bridged
+    assert gateway._bridge_rooms == {} and gateway._bridging == {}
+
+
+def test_a_caller_who_ends_while_the_legs_join_does_not_leave_the_target_in_the_room(gateway):
+    caller = _caller(gateway)
+    _ends_while_the_caller_joins(gateway, "leg-caller")
+
+    with pytest.raises(RuntimeError, match="a leg ended"):
+        _answered_transfer(gateway, caller)
+    room = _room(gateway)
+    assert gateway.calls[4:] == [
+        ("DELETE", f"/v1/rooms/{room}/legs/leg-target", None),
+        ("DELETE", f"/v1/rooms/{room}", None),
+        ("DELETE", "/v1/legs/leg-target", None),
+    ]
+    assert gateway._bridge_rooms == {} and gateway._bridging == {}
+
+
+def test_a_transfer_cancelled_while_the_legs_join_removes_the_room(gateway):
+    caller = _caller(gateway)
+
     async def run():
         moving = await _dialled(gateway, caller, _bridged())
+
+        async def during(method, path, body):
+            if body == {"leg_id": "leg-caller"}:
+                gateway.during = None
+                moving.cancel()
+                await asyncio.sleep(0)
+
+        gateway.during = during
         await _answer(gateway)
         await moving
 
-    with pytest.raises(RuntimeError, match="400"):
+    with pytest.raises(asyncio.CancelledError):
         asyncio.run(run())
-    assert gateway.calls[-1] == ("DELETE", "/v1/legs/leg-target", None)
+    room = _room(gateway)
+    assert gateway.calls[4:] == [
+        ("DELETE", f"/v1/rooms/{room}/legs/leg-target", None),
+        ("DELETE", f"/v1/rooms/{room}/legs/leg-caller", None),
+        ("DELETE", f"/v1/rooms/{room}", None),
+        ("DELETE", "/v1/legs/leg-target", None),
+    ]
     assert not caller.bridged
 
 
@@ -186,8 +288,39 @@ def test_a_hand_back_to_an_agent_does_not_end_the_callers_leg(gateway):
 
     asyncio.run(caller.takeover_to_agent(agent_ws_session_id="s-next"))
     assert gateway._bridge_rooms == {}
+    sent = [(method, path) for method, path, _ in gateway.calls]
+    # The room goes only once the caller's leg is out of it.
+    out = sent.index(("DELETE", f"/v1/rooms/{room}/legs/leg-caller"))
+    assert sent.index(("DELETE", f"/v1/rooms/{room}")) > out
     _leg_ends(gateway, "leg-target")
+    assert len(gateway.calls) == len(sent)
+
+
+def test_a_hand_back_keeps_the_room_when_the_caller_cannot_be_taken_out(gateway):
+    caller = _caller(gateway)
+    _transfer_to_an_answering_target(gateway, caller, _bridged(monitor_dtmf=True))
+    room = caller.bridge_room_id
+    gateway.refuses = lambda method, path, body: (
+        method == "DELETE" and path.endswith("/legs/leg-caller")
+    )
+
+    asyncio.run(caller.takeover_to_agent(agent_ws_session_id="s-next"))
     assert ("DELETE", f"/v1/rooms/{room}", None) not in gateway.calls
+
+
+@pytest.mark.parametrize("first", ["leg-caller", "leg-consult"])
+def test_a_consult_bridge_ends_when_either_of_its_legs_ends(gateway, first):
+    caller = _caller(gateway)
+    consult = _VbGatewaySession(
+        transport=None, session_id="s-consult", leg_id="leg-consult", _gateway=gateway
+    )
+    asyncio.run(caller.bridge_with(consult))
+    room = caller.bridge_room_id
+    sent = len(gateway.calls)
+
+    _leg_ends(gateway, first)
+    assert gateway.calls[sent:] == [("DELETE", f"/v1/rooms/{room}", None)]
+    assert gateway._bridge_rooms == {}
 
 
 def _target_leg_request(gw, req) -> dict:
