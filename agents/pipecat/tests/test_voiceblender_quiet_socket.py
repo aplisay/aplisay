@@ -9,7 +9,7 @@ import pytest
 from pipecat.serializers.protobuf import ProtobufFrameSerializer
 from starlette.websockets import WebSocket
 
-from pipecat_aplisay import worker
+from pipecat_aplisay import quiet_socket, worker
 from pipecat_aplisay.quiet_socket import QUIET_SECS, keep_quiet_socket_open
 
 
@@ -98,6 +98,21 @@ def test_the_keeper_ends_when_the_socket_has_closed():
         await websocket.close()
         clock = _Clock(websocket, [False, False])
         await keep_quiet_socket_open(websocket, sleep=clock.sleep, now=clock.now)
+        return out
+
+    assert asyncio.run(run()) == []
+
+
+def test_the_keeper_ends_quietly_when_its_silence_cannot_be_made(monkeypatch):
+    class _NoSerializer:
+        async def serialize(self, frame):
+            raise ValueError("no frame")
+
+    monkeypatch.setattr(quiet_socket, "ProtobufFrameSerializer", _NoSerializer)
+
+    async def run() -> list[bytes]:
+        websocket, out = await _socket()
+        await keep_quiet_socket_open(websocket)
         return out
 
     assert asyncio.run(run()) == []

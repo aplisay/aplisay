@@ -324,7 +324,9 @@ async def a_call_with_a_quiet_agent(http: httpx.AsyncClient, engine: Events, far
     done = await far.wait_for(
         lambda e: e.get("type") == "recording.finished" and leg_of(e) == far_leg, "the recording is finished"
     )
-    level = incoming_level(os.path.join(RECORDINGS, os.path.basename(done["file"])))
+    name = os.path.basename(str(done.get("file") or done.get("path") or done.get("filename") or ""))
+    check(bool(name), "the far end names its recording")
+    level = incoming_level(os.path.join(RECORDINGS, name))
     check(level > 500, f"audio comes back from the agent after the quiet time (peak {level})")
 
     await http.request("DELETE", f"{FAR}/v1/legs/{far_leg}", json={"reason": "normal_clearing"})

@@ -12,6 +12,7 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from loguru import logger
 from pipecat.frames.frames import OutputAudioRawFrame
 from pipecat.serializers.protobuf import ProtobufFrameSerializer
 
@@ -42,13 +43,14 @@ async def keep_quiet_socket_open(
     # Starlette's send_bytes, send_text and close all go through send, so this
     # sees what the transport sends as well.
     websocket.send = send
-    silence = await ProtobufFrameSerializer().serialize(
-        OutputAudioRawFrame(audio=bytes(640), sample_rate=16000, num_channels=1)
-    )
     try:
+        silence = await ProtobufFrameSerializer().serialize(
+            OutputAudioRawFrame(audio=bytes(640), sample_rate=16000, num_channels=1)
+        )
         while True:
             await sleep(quiet_secs)
             if now() - sent_at >= quiet_secs:
                 await websocket.send_bytes(silence)
-    except Exception:  # noqa: BLE001
-        return  # The socket has closed.
+    except Exception as e:  # noqa: BLE001
+        # Nearly always: the socket has closed.
+        logger.debug(f"voiceblender quiet socket: keeper ended: {e}")
