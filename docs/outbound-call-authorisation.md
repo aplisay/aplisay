@@ -235,7 +235,14 @@ deploy.
 Each call out names a number, and the organisation must hold that number. The rule is applied where the number is chosen.
 
 - **A call an agent places.** `callerId` on `POST /listener/{id}/originate` is a number of the caller's organisation, a pool number assigned to one of its listeners, or the id of one of its registrations. Anything else is answered `404`, before the destination is judged. The number or registration must also be enabled for outbound calling (`outbound`), or the answer is `400`.
-- **A phone system call.** Call control names a number on each outside leg (`presentNumber` on `POST /agent-db/pbx/outbound-authorisation`). Unless the organisation has a phone number row for that number, the leg is refused with `caller_id_not_owned`, on any trunk and before the destination is judged. The row's `outbound` flag is not read: which number a line shows is set in the phone system. A pool number is not the organisation's. For a leg placed from a line, the organisation is the line's own, whatever the request names.
+- **A phone system call.** Call control names a number on each outside leg (`presentNumber` on `POST /agent-db/pbx/outbound-authorisation`). The organisation must have a phone number row for that number, and the row must be on the trunk the leg leaves by or on a trunk flagged `chargeable`. Otherwise the leg is refused with `caller_id_not_owned`, before the destination is judged. The row's `outbound` flag is not read: which number a line shows is set in the phone system. A pool number is not the organisation's. For a leg placed from a line, the organisation is the line's own, whatever the request names.
+
+Which trunk the row must be on:
+
+- **A trunk flagged `chargeable`.** The number may be shown on any leg.
+- **A registration trunk.** A leg that names the number leaves by that trunk, so the number is shown.
+- **Any other trunk.** The number is shown only on a leg that leaves by that trunk. A leg leaves by the default trunk (`APLISAY_OUTBOUND_TRUNK_ID`) when one is set, so where the default is another trunk the leg is refused. With no default trunk the leg leaves by the number's own trunk.
+- **No trunk.** The number is not shown.
 
 Which number call control names for a leg:
 
@@ -273,7 +280,7 @@ The decision returns `{ allowed, code, reason, chargeable, trunkId, destination 
 | `not_rateable` | We hold no rate/tariff that prices this destination for this organisation |
 | `invalid_destination` | Not a dialable number at all |
 | `internal_extension_not_reachable` | The digits are the number of one of the organisation's phone system extensions, which only a phone system call can ring ([phone-system.md](phone-system.md)). Not checked until the database has the phone system schema |
-| `caller_id_not_owned` | The leg names a number the organisation does not hold ([the number a call shows](#the-number-a-call-shows)). Only for a caller that names one, which call control does. Never given for 999 or 112 |
+| `caller_id_not_owned` | The leg names a number the organisation does not hold, or one on a trunk that is neither the trunk the leg leaves by nor flagged `chargeable` ([the number a call shows](#the-number-a-call-shows)). Only for a caller that names one, which call control does. Never given for 999 or 112 |
 | `emergency_record_rejected` | The leg would show a number whose emergency address record was rejected ([emergency-records.md](emergency-records.md)). Only for a caller that names the number shown, which call control does. Never given for 999 or 112 |
 | `destination_class` | The organisation's outbound policy does not allow the destination's class. `destinationClass` names it, or is null for a UK number in no class |
 | `outside_hours` | Outside the hours of the organisation's outbound policy |
