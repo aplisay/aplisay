@@ -659,6 +659,7 @@ _GATEWAY_MAP_ATTRS = (
     "_pending_outbound",
     "pending_attaches",
     "_handed_legs",
+    "_bridge_rooms",
 )
 
 
