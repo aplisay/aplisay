@@ -22,15 +22,17 @@ describe('a call out shows only a number the organisation holds', () => {
   const ddi = (n) => `4420796${stamp.slice(0, 2)}${String(n).padStart(3, '0')}`;
   const PAID = `caller-id-paid-${tag}`;
   const OWN = `caller-id-own-${tag}`;
+  const REG = `caller-id-registration-${tag}`;
   const cardName = `caller-id-card-${tag}`;
   const tariffName = `caller-id-tariff-${tag}`;
   const orgs = {};
   let db;
   let oa;
 
-  // Numbers 1 and 2 are ours, 3 is the other organisation's, 4 is in the pool, 9 is nobody's.
+  // Numbers 1, 2 and 7 are ours, 3 is the other organisation's, 4 is in the pool, 9 is nobody's.
   const OURS = ddi(1);
   const OURS_PAID = ddi(2);
+  const OURS_REG = ddi(7);
   const THEIRS = ddi(3);
   const POOL = ddi(4);
   const NOBODYS = ddi(9);
@@ -55,9 +57,11 @@ describe('a call out shows only a number the organisation holds', () => {
     await RateCard.create({ name: cardName, startDate: START, currency: 'gbp', detail: { lines: [{ dim: 'destination', tariff: tariffName }] } });
     await Trunk.create({ id: PAID, name: 'A trunk we pay for', outbound: true, chargeable: true });
     await Trunk.create({ id: OWN, name: 'A trunk we do not pay for', outbound: true, chargeable: false });
+    await Trunk.create({ id: REG, name: 'A registration trunk', outbound: true, flags: { provider: 'registration', registrationId: randomUUID() } });
 
     await PhoneNumber.create({ number: OURS, handler: 'livekit', organisationId: orgs.ours, aplisayId: OWN, outbound: true });
     await PhoneNumber.create({ number: OURS_PAID, handler: 'livekit', organisationId: orgs.ours, aplisayId: PAID, outbound: true });
+    await PhoneNumber.create({ number: OURS_REG, handler: 'livekit', organisationId: orgs.ours, aplisayId: REG, outbound: true });
     await PhoneNumber.create({ number: THEIRS, handler: 'livekit', organisationId: orgs.theirs, aplisayId: OWN, outbound: true });
     await PhoneNumber.create({ number: POOL, handler: 'livekit', organisationId: null, aplisayId: OWN, outbound: true });
   }, 60000);
@@ -67,11 +71,11 @@ describe('a call out shows only a number the organisation holds', () => {
     await db.Line.destroy({ where: { organisationId: ids } });
     await db.Phone.destroy({ where: { organisationId: ids } });
     await PhoneRegistration.destroy({ where: { organisationId: ids } });
-    await PhoneNumber.destroy({ where: { number: [OURS, OURS_PAID, THEIRS, POOL] } });
+    await PhoneNumber.destroy({ where: { number: [OURS, OURS_PAID, OURS_REG, THEIRS, POOL] } });
     await Instance.destroy({ where: { organisationId: ids } });
     await Agent.destroy({ where: { organisationId: ids } });
     await User.destroy({ where: { organisationId: ids } });
-    await Trunk.destroy({ where: { id: [PAID, OWN] } });
+    await Trunk.destroy({ where: { id: [PAID, OWN, REG] } });
     await RateCard.destroy({ where: { name: cardName } });
     const tariff = await Tariff.findOne({ where: { name: tariffName } });
     if (tariff) {
@@ -126,6 +130,42 @@ describe('a call out shows only a number the organisation holds', () => {
       expect(await decide({ presentNumber: `+${moving}` })).toMatchObject(refused);
     });
 
+    test('the outbound flag of the number\'s row is not read', async () => {
+      const unflagged = ddi(8);
+      const row = await PhoneNumber.create({ number: unflagged, handler: 'pbx', organisationId: orgs.ours, aplisayId: OWN, outbound: false });
+      try {
+        expect(await decide({ presentNumber: `+${unflagged}` })).toMatchObject({ allowed: true, code: 'ok', trunkId: OWN });
+      } finally {
+        await row.destroy();
+      }
+    });
+
+    describe('with a default trunk that we pay for', () => {
+      const decideWithDefault = (extra = {}) => oa.authoriseOutboundDestination(
+        { calledId: DESTINATION, organisationId: orgs.ours, ...extra }, { env: { APLISAY_OUTBOUND_TRUNK_ID: PAID } },
+      );
+
+      test('a number on that trunk goes out on it', async () => {
+        expect(await decideWithDefault({ aplisayId: PAID, presentNumber: `+${OURS_PAID}` }))
+          .toMatchObject({ allowed: true, code: 'ok', chargeable: true, trunkId: PAID });
+      });
+
+      test('a number on a trunk of the organisation\'s own counts, and the leg goes out on the default trunk', async () => {
+        expect(await decideWithDefault({ aplisayId: OWN, presentNumber: `+${OURS}` }))
+          .toMatchObject({ allowed: true, code: 'ok', chargeable: true, trunkId: PAID });
+      });
+
+      test('a number on a registration trunk goes out on its own trunk', async () => {
+        expect(await decideWithDefault({ aplisayId: REG, presentNumber: `+${OURS_REG}` }))
+          .toMatchObject({ allowed: true, code: 'ok', chargeable: false, trunkId: REG });
+      });
+
+      test('a number the organisation does not hold is refused', async () => {
+        expect(await decideWithDefault({ presentNumber: `+${THEIRS}` })).toMatchObject(refused);
+        expect(await decideWithDefault({ aplisayId: OWN, presentNumber: `+${NOBODYS}` })).toMatchObject(refused);
+      });
+    });
+
     test('with no number named the rule does not apply', async () => {
       const plain = await decide();
       expect(plain).toMatchObject({ allowed: true, code: 'ok' });
@@ -175,6 +215,7 @@ describe('a call out shows only a number the organisation holds', () => {
     beforeAll(async () => {
       orgs.phones = await newOrg('Caller ID test, phones', { capabilities: ['phoneSystem'] });
       await PhoneNumber.create({ number: ddi(11), handler: 'pbx', organisationId: orgs.phones, aplisayId: OWN });
+      await PhoneNumber.create({ number: ddi(12), handler: 'pbx', organisationId: orgs.phones, aplisayId: REG });
       const { default: handler } = await import('../api/paths/agent-db/pbx/outbound-authorisation.js');
       route = handler(log);
 
@@ -188,7 +229,7 @@ describe('a call out shows only a number the organisation holds', () => {
       await db.Line.create({ organisationId: orgs.phones, phoneId: phone.id, position: 1, kind: 'other', endpointId: account.id });
     }, 60000);
 
-    afterAll(() => PhoneNumber.destroy({ where: { number: ddi(11) } }));
+    afterAll(() => PhoneNumber.destroy({ where: { number: [ddi(11), ddi(12)] } }));
 
     const HELD = `+${ddi(11)}`;
     const refused = { status: 200, allowed: false, code: 'caller_id_not_owned' };
@@ -218,10 +259,35 @@ describe('a call out shows only a number the organisation holds', () => {
       expect(await ask({ calledId: DESTINATION, organisationId: orgs.phones, presentNumber: `+${NOBODYS}` })).toMatchObject(refused);
     });
 
+    test('a number with spaces round it is read as the number, for the rule and for the trunk', async () => {
+      const onRegistration = { status: 200, allowed: true, code: 'ok', chargeable: false, trunkId: REG };
+      const before = process.env.APLISAY_OUTBOUND_TRUNK_ID;
+      process.env.APLISAY_OUTBOUND_TRUNK_ID = PAID;
+      try {
+        expect(await ask({ calledId: DESTINATION, fromEndpoint: username, presentNumber: `+${ddi(12)}` })).toMatchObject(onRegistration);
+        expect(await ask({ calledId: DESTINATION, fromEndpoint: username, presentNumber: `  +${ddi(12)} ` })).toMatchObject(onRegistration);
+      } finally {
+        if (before === undefined) delete process.env.APLISAY_OUTBOUND_TRUNK_ID;
+        else process.env.APLISAY_OUTBOUND_TRUNK_ID = before;
+      }
+      expect(await ask({ calledId: DESTINATION, fromEndpoint: username, presentNumber: ` ${HELD} ` }))
+        .toMatchObject({ status: 200, allowed: true, trunkId: OWN });
+      expect(await ask({ calledId: DESTINATION, fromEndpoint: username, presentNumber: ` +${NOBODYS} ` })).toMatchObject(refused);
+    });
+
+    test('a ring leg for an extension with no number to show names the caller\'s number, and is refused', async () => {
+      // Call control names the extension's number, or the number the leg shows when the extension has none.
+      const leg = { number: '+447700900310', presentNumber: '+447700900123', fallbackPresentNumber: null };
+      expect(await ask({ calledId: leg.number, organisationId: orgs.phones, presentNumber: leg.fallbackPresentNumber || leg.presentNumber }))
+        .toMatchObject(refused);
+      expect(await ask({ calledId: leg.number, organisationId: orgs.phones, presentNumber: HELD })).toMatchObject({ status: 200, allowed: true });
+    });
+
     test('a leg that names no number is decided without the rule', async () => {
       const none = await ask({ calledId: DESTINATION, organisationId: orgs.phones });
       expect(none).toMatchObject({ status: 200, allowed: true, code: 'ok' });
       expect(await ask({ calledId: DESTINATION, organisationId: orgs.phones, presentNumber: null })).toEqual(none);
+      expect(await ask({ calledId: DESTINATION, organisationId: orgs.phones, presentNumber: '  ' })).toEqual(none);
       expect(await ask({ calledId: DESTINATION, fromEndpoint: username })).toEqual(none);
     });
   });
