@@ -55,8 +55,9 @@ class InboundCallContext:
     registration_originated: bool = False
 
     # Resolved origin transfer-mode overrides, read from the phone endpoint's
-    # options (registration) or trunk flags (number) at inbound lookup time.
-    #   - force_refer_transfer: trunk option to default this trunk to REFER.
+    # options (registration) or the number lookup's answer at inbound lookup time.
+    #   - force_refer_transfer: the server allows REFER on this trunk call,
+    #     which then defaults to it.
     #   - force_bridged_transfer: registration option to default to bridged.
     # Per-transfer params still take precedence over these. ``None`` means the
     # gateway couldn't determine the option (degrade to origin default).

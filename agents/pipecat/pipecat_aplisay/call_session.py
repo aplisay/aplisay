@@ -241,6 +241,10 @@ class CallSession:
     registration_originated: bool = False
     force_refer_transfer: Optional[bool] = None
     force_bridged_transfer: Optional[bool] = None
+    # The server's answer for a trunk call the platform placed: whether a
+    # transfer may use SIP REFER. Such a call still defaults to a bridge. A
+    # call in carries the answer as ``force_refer_transfer``.
+    refer_allowed: bool = False
     # Registration trunk username (e.g. "8092"); presented as the calling
     # number toward the gateway on transfer legs so PBXs that reject an unknown
     # CLI (e.g. Wildix -> 603 Decline) accept the call. Mirrors LiveKit's
@@ -2394,15 +2398,26 @@ class CallSession:
         ``agents/livekit/lib/transfer-handler.ts``.
 
         Precedence (highest first):
-          1. per-transfer ``forceRefer`` arg → REFER
+          1. per-transfer ``forceRefer`` arg → REFER, where the call may use it
           2. per-transfer ``forceBridged`` arg → bridged
-          3. trunk option ``forceReferTransfer`` → REFER
+          3. the server allows REFER on this trunk call in → REFER
           4. registration option ``bridged_transfer`` (snake_case in
              API/storage; held here as ``force_bridged_transfer``) → bridged
           5. origin default: registration → REFER, trunk/other → bridged
+
+        A call may use REFER when it is a registration call, or a trunk call
+        the server allows it on. No transfer argument changes that.
         """
         if args.get("forceRefer") is True:
-            return True
+            if (
+                self.registration_originated is True
+                or self.force_refer_transfer is True
+                or self.refer_allowed is True
+            ):
+                return True
+            logger.bind(call_id=self.call.id).warning(
+                "transfer: forceRefer was asked for on a call that may not use SIP REFER, bridging"
+            )
         if args.get("forceBridged") is True:
             return False
         if self.force_refer_transfer is True:
@@ -3959,6 +3974,7 @@ async def setup_outbound_call(
     registration_endpoint_id: Optional[str] = None,
     b2bua_gateway_ip: Optional[str] = None,
     b2bua_gateway_transport: Optional[str] = None,
+    refer_allowed: bool = False,
     extra_session_params: Optional[dict] = None,
 ) -> CallSession:
     """Note: the originate side reserves the concurrency slot at the JS layer.
@@ -4021,6 +4037,7 @@ async def setup_outbound_call(
         # ...and its egress: a transfer off a registration-trunk call goes
         # back through the same B2BUA, presenting the same number.
         registration_originated=via_registration,
+        refer_allowed=refer_allowed,
         registration_endpoint_id=registration_endpoint_id if via_registration else None,
         b2bua_gateway_ip=b2bua_gateway_ip if via_registration else None,
         b2bua_gateway_transport=(b2bua_gateway_transport or "tcp") if via_registration else None,

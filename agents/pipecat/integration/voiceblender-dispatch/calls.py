@@ -127,7 +127,7 @@ async def _instance(instanceId: str):
 @api.get("/api/agent-db/phone-endpoints")
 async def _endpoints(number: str = "", trunkId: str = "", id: str = ""):
     if number.lstrip("+") == NUMBER.lstrip("+") and trunkId == TRUNK:
-        return {"items": [{"number": number, "instanceId": INSTANCE_ID, "trunk": {"flags": {"canRefer": True}}}]}
+        return {"items": [{"number": number, "instanceId": INSTANCE_ID, "referAllowed": True}]}
     return JSONResponse({"error": "Phone endpoint not found"}, status_code=404)
 
 
