@@ -321,7 +321,8 @@ class _VbGatewaySession(GatewaySession):
         auth = self._gateway._sip_auth()
         if auth:
             body["auth"] = auth
-        body["srtp"] = req.srtp is not False
+        route = _srtp_route(req.aplisay_id, req.registration_endpoint_id, body["to"])
+        body["srtp"] = self._gateway._offers_srtp(req.srtp, route)
         logger.bind(
             original_leg_id=self.leg_id,
             consult_session_id=consult_session_id,
@@ -386,9 +387,7 @@ class _VbGatewaySession(GatewaySession):
                 and self._gateway.get_consult_call_id(self.session_id) == consult_leg_id
             ):
                 # What sipbridge does: dial once more with plain RTP.
-                logger.bind(consult_leg_id=consult_leg_id).info(
-                    "voiceblender consultative: SRTP refused, dialling again with plain RTP"
-                )
+                self._gateway._note_srtp_refused(route, body["to"], refusal)
                 try:
                     await self._do_consultative(
                         replace(req, srtp=False), retry_of=consult_leg_id, refused=refusal
@@ -641,6 +640,8 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
         # the time. The engine can end a leg before it has answered the request
         # that placed it.
         self._early_ends: dict[str, tuple[str, float]] = {}
+        # Routes that refused SRTP, and when: see ``_offers_srtp``.
+        self._srtp_refusals: dict[str, float] = {}
 
         # Per-session leg-disconnected signals — set by the VSI subscriber
         # when ``leg.disconnected`` fires. The /voiceblender/agent WS
@@ -886,7 +887,8 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
         if auth:
             body["auth"] = auth
         # SRTP unless the trunk forbids it, as sipbridge offers it.
-        body["srtp"] = params.srtp is not False
+        route = _srtp_route(params.aplisay_id, params.registration_endpoint_id, to_uri)
+        body["srtp"] = self._offers_srtp(params.srtp, route)
 
         leg_id: Optional[str] = None
         try:
@@ -922,9 +924,7 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
                 self._pending_connected.pop(leg_id, None)
             if body.get("srtp") and _srtp_refused(e):
                 # What sipbridge does: place the call once more with plain RTP.
-                logger.bind(leg_id=leg_id, session_id=session_id).info(
-                    "voiceblender originate: SRTP refused, calling again with plain RTP"
-                )
+                self._note_srtp_refused(route, to_uri, e)
                 return await self.originate(
                     replace(params, srtp=False), session_params, refused=e
                 )
@@ -1001,6 +1001,37 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
                 await self._call_api(
                     "DELETE", f"/v1/legs/{leg_id}", None, raise_on_error=False
                 )
+
+    def _offers_srtp(self, wanted: Optional[bool], route: str) -> bool:
+        """Whether a leg on ``route`` offers SRTP: not when its trunk forbids
+        it, and not for an hour after the route refused it, as on sipbridge."""
+        if wanted is False:
+            return False
+        at = self._srtp_refusals.get(route)
+        if at is None:
+            return True
+        if asyncio.get_running_loop().time() - at > _SRTP_REFUSED_SECS:
+            del self._srtp_refusals[route]
+            return True
+        logger.bind(route=route).debug(
+            "voiceblender: the route refused SRTP lately, offering plain RTP"
+        )
+        return False
+
+    def _note_srtp_refused(self, route: str, target: str, refusal: Optional[BaseException]) -> None:
+        """Remember that ``route`` refused SRTP, and warn. The call that
+        follows works, so nothing else says that its SRTP flag should be off."""
+        now = asyncio.get_running_loop().time()
+        # Swept here: a route named by its destination may never be read again.
+        self._srtp_refusals = {
+            r: at for r, at in self._srtp_refusals.items() if now - at <= _SRTP_REFUSED_SECS
+        }
+        self._srtp_refusals[route] = now
+        reason = str(refusal).rpartition("ended before answer: ")[2]
+        logger.bind(route=route, target=target, reason=reason).warning(
+            f"voiceblender: {route} did not take SRTP on a call to {target} ({reason}): "
+            "calling again with plain RTP, and with plain RTP first for the next hour"
+        )
 
     async def _post_leg(
         self, body: dict[str, Any], *, refused: Optional[BaseException] = None
@@ -1661,6 +1692,10 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
 # or an answer with no SRTP in it, a 415, a 606. sipbridge retries on the same.
 _SRTP_REFUSALS = ("not_acceptable", "sip_415", "sip_606")
 
+# How long a route that refused SRTP is called with plain RTP first. After it
+# SRTP is offered again, so a route that gains SRTP is found.
+_SRTP_REFUSED_SECS = 3600.0
+
 
 def _ended_before_answer(leg_id: str, reason: str) -> RuntimeError:
     return RuntimeError(f"voiceblender leg {leg_id} ended before answer: {reason}")
@@ -1668,6 +1703,16 @@ def _ended_before_answer(leg_id: str, reason: str) -> RuntimeError:
 
 def _srtp_refused(error: Optional[BaseException]) -> bool:
     return str(error).rpartition("ended before answer: ")[2] in _SRTP_REFUSALS
+
+
+def _srtp_route(trunk: Optional[str], registration: Optional[str], target: str) -> str:
+    """The route a leg goes out on, named as sipbridge names it. Every trunk
+    call goes to the same SBC, so the target alone does not tell routes apart."""
+    if trunk:
+        return f"trunk:{trunk}"
+    if registration:
+        return f"reg:{registration}"
+    return f"dest:{target}"
 
 
 def _custom_headers_for(params: OutboundCallParams) -> dict[str, str]:

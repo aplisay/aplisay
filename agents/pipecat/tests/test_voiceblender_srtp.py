@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 
 import pytest
+from loguru import logger
 
 from pipecat_aplisay.sip_gateway.base import (
     GatewaySessionParams,
@@ -24,7 +25,8 @@ ANSWERED = "answered"
 @pytest.fixture
 def gateway(monkeypatch):
     """A gateway whose engine is a list: ``outcomes`` says how each leg it
-    places ends up, in order (answered when the list runs out)."""
+    places ends up, in order (answered when the list runs out). An outcome is
+    the reason the leg ended with, or the whole record of its end."""
     monkeypatch.setenv("PIPECAT_SIP_OUTBOUND", "sbc.example:5060")
     monkeypatch.delenv("PIPECAT_SIP_PASSWORD", raising=False)
     gw = VoiceblenderSipGateway()
@@ -39,9 +41,8 @@ def gateway(monkeypatch):
         if outcome == ANSWERED:
             await gw._on_leg_connected({"type": "leg.connected", "leg_id": leg_id})
         else:
-            await gw._on_leg_disconnected(
-                {"type": "leg.disconnected", "leg_id": leg_id, "cdr": {"reason": outcome}}
-            )
+            cdr = outcome if isinstance(outcome, dict) else {"reason": outcome}
+            await gw._on_leg_disconnected({"type": "leg.disconnected", "leg_id": leg_id, "cdr": cdr})
 
     async def call_api(method, path, body, *, raise_on_error=True):
         gw.calls.append((method, path, dict(body) if body else body))
@@ -156,6 +157,76 @@ def test_the_end_of_a_leg_that_nothing_waits_for_is_not_kept_for_long(gateway, m
 
     asyncio.run(two_ends())
     assert list(gateway._early_ends) == ["leg-y"]
+
+
+# ---- a route that refused SRTP is remembered --------------------------------------
+
+
+def test_a_route_that_refused_srtp_is_called_with_plain_rtp_first_the_next_time(gateway):
+    gateway.outcomes = ["sip_415"]
+    _call_out(gateway, aplisay_id="tk-1")
+    assert _call_out(gateway, aplisay_id="tk-1") == "leg-3"
+    assert [body["srtp"] for body in legs(gateway)] == [True, False, False]
+
+
+def test_a_far_end_that_answers_with_plain_rtp_is_called_twice_on_the_first_call_only(gateway):
+    # The engine ends such a leg with the reason it gives for a 488. Nothing in
+    # the record says that the far end had answered.
+    answered_plain = {"reason": "not_acceptable", "duration_total": 7.4, "duration_answered": 0}
+    gateway.outcomes = [answered_plain]
+    assert _call_out(gateway, aplisay_id="tk-1") == "leg-2"
+    assert _call_out(gateway, aplisay_id="tk-1") == "leg-3"
+    assert [body["srtp"] for body in legs(gateway)] == [True, False, False]
+
+
+def test_another_route_is_still_offered_srtp(gateway):
+    gateway.outcomes = ["not_acceptable"]
+    _call_out(gateway, aplisay_id="tk-1")
+    _call_out(gateway, aplisay_id="tk-2")
+    assert [body["srtp"] for body in legs(gateway)] == [True, False, True]
+
+
+def test_a_route_is_offered_srtp_again_after_an_hour(gateway):
+    gateway.outcomes = ["not_acceptable"]
+    _call_out(gateway, aplisay_id="tk-1")
+    gateway._srtp_refusals["trunk:tk-1"] -= 3601
+    _call_out(gateway, aplisay_id="tk-1")
+    assert [body["srtp"] for body in legs(gateway)] == [True, False, True]
+    assert gateway._srtp_refusals == {}
+
+
+def test_an_old_refusal_is_dropped_when_another_route_refuses(gateway):
+    gateway.outcomes = ["not_acceptable", ANSWERED, "not_acceptable"]
+    _call_out(gateway, aplisay_id="tk-1")
+    gateway._srtp_refusals["trunk:tk-1"] -= 3601
+    _call_out(gateway, aplisay_id="tk-2")
+    assert list(gateway._srtp_refusals) == ["trunk:tk-2"]
+
+
+@pytest.mark.parametrize(
+    "params, route",
+    [
+        ({"aplisay_id": "tk-1", "registration_endpoint_id": "reg-1"}, "trunk:tk-1"),
+        ({"registration_endpoint_id": "reg-1"}, "reg:reg-1"),
+        ({}, None),
+    ],
+)
+def test_a_route_is_its_trunk_or_else_its_registration_or_else_its_target(gateway, params, route):
+    gateway.outcomes = ["not_acceptable"]
+    _call_out(gateway, **params)
+    assert list(gateway._srtp_refusals) == [route or f"dest:{legs(gateway)[0]['to']}"]
+
+
+def test_a_refusal_is_a_warning_that_names_the_route_the_target_and_the_reason(gateway):
+    lines: list[str] = []
+    sink = logger.add(lines.append, format="{message}", level="WARNING")
+    try:
+        gateway.outcomes = ["sip_606"]
+        _call_out(gateway, aplisay_id="tk-1")
+    finally:
+        logger.remove(sink)
+    (line,) = lines
+    assert "trunk:tk-1" in line and legs(gateway)[0]["to"] in line and "sip_606" in line
 
 
 # ---- an engine whose own setting rules the request out --------------------------
@@ -288,6 +359,21 @@ def test_a_consult_leg_dialled_again_is_hung_up_when_the_parent_call_ends_meanwh
     assert ("DELETE", "/v1/legs/leg-2", None) in gateway.calls
     assert gateway.get_consult_call_id("s-a") is None
     assert gateway.pending_attaches == {} and gateway._consult_payloads == {}
+
+
+def test_a_consult_leg_on_a_route_that_refused_a_call_out_is_plain_at_once(gateway):
+    gateway.outcomes = ["not_acceptable"]
+    _call_out(gateway, aplisay_id="tk-1")
+    asyncio.run(_consult(gateway, aplisay_id="tk-1"))
+    assert [body["srtp"] for body in legs(gateway)] == [True, False, False]
+
+
+def test_a_route_that_refused_a_consult_leg_is_remembered(gateway):
+    gateway.outcomes = ["not_acceptable"]
+    asyncio.run(_consult(gateway, registration_endpoint_id="reg-1"))
+    assert list(gateway._srtp_refusals) == ["reg:reg-1"]
+    _call_out(gateway, registration_endpoint_id="reg-1")
+    assert [body["srtp"] for body in legs(gateway)] == [True, False, False]
 
 
 # ---- the leg of a bridged transfer ---------------------------------------------------
