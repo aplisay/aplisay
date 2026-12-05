@@ -489,20 +489,27 @@ describe('billing for the phone system', () => {
       await expect(outboundSpendSince({ organisationId: orgs.phone, since: new Date(Date.now() - DAY) })).resolves.toBe(100_000);
     });
 
-    test('a leg that stays inside the platform is written at nothing, whatever trunk it names', async () => {
+    test('a leg of kind inside is charged by its trunk, like any other leg', async () => {
       const before = await balanceOf(orgs.phone);
       const call = await pbxCall(orgs.phone, { calledId: '+442079460123' });
       const plain = await leg(orgs.phone, call.id, { calledId: '+442079460123', metadata: { kind: 'inside' } });
       const stamped = await leg(orgs.phone, call.id, { calledId: '+442079460123', outboundTrunkId: CARRIER, metadata: { kind: 'inside' } });
-      for (const row of [plain, stamped]) await records.endCall(row.id, { endedAt: ONE_MINUTE_LATER, answered: true });
+      const unflagged = await leg(orgs.phone, call.id, { calledId: '+442079460123', outboundTrunkId: PLATFORM, metadata: { kind: 'inside' } });
+      for (const row of [plain, stamped, unflagged]) await records.endCall(row.id, { endedAt: ONE_MINUTE_LATER, answered: true });
       await records.endCall(call.id, { endedAt: ONE_MINUTE_LATER });
-      for (const id of [plain.id, stamped.id]) {
+
+      // No trunk, as call control records a leg that stays inside the platform, or a trunk that is not flagged.
+      for (const id of [plain.id, unflagged.id]) {
         const [row] = await rowsOf(id);
         expect(row).toMatchObject({ technology: 'pbx', costStatus: 'free', finalised: true });
         expect(Number(row.costMicros)).toBe(0);
         expect(row.metadata?.destinationRaw).toBeUndefined();
       }
-      expect(await balanceOf(orgs.phone)).toBe(before);
+      const [priced] = await rowsOf(stamped.id);
+      expect(priced).toMatchObject({ technology: 'pbx', costStatus: 'matched' });
+      expect(Number(priced.costMicros)).toBe(100_000);
+      expect(priced.metadata.destinationRaw).toBe('+442079460123');
+      expect(await balanceOf(orgs.phone)).toBe(before - 100_000);
     });
 
     test('a call that is ended twice writes its usage once', async () => {
