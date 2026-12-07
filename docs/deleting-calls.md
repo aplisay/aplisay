@@ -17,7 +17,8 @@ lists every leg it deleted:
 
 For each leg it removes:
 
-- the caller and called numbers;
+- the caller and called numbers, and the platform call ID (a LiveKit room
+  name, which for an inbound call holds the caller number);
 - the call metadata (SIP headers, caller name) and the copy of the agent
   options;
 - the transcript, call events and invocation log;

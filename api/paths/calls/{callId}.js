@@ -125,10 +125,11 @@ export default function (logger) {
     summary: 'Deletes a call',
     description:
       'Deletes the caller data and content of a call and of every call linked to it (transfer, handover and bridged '
-      + 'legs of the same conversation): caller and called numbers, metadata, agent options, transcripts, call events, '
-      + 'invocation logs and the recording. A billing record of each leg is kept: its ID, organisation, user, agent, '
-      + 'model, trunk, start and end times, duration and status, with its usage and cost records, which hold the '
-      + 'billed destination number of a chargeable outbound leg. A deleted call is left out of call reads; '
+      + 'legs of the same conversation): caller and called numbers, the platform call ID, metadata, agent options, '
+      + 'transcripts, call events, invocation logs and the recording. A billing record of each leg is kept: its ID, '
+      + 'organisation, user, agent, model, trunk, start and end times, duration and status, with its usage and cost '
+      + 'records, which hold the billed destination number of a chargeable outbound leg. A deleted call is left out '
+      + 'of call reads; '
       + '`GET /calls?redacted=include` lists it with its billing fields and `redactedAt`. A leg that is still in '
       + 'progress, or ended less than 15 minutes ago, makes the request fail with 409 so that late writes cannot '
       + 'bring data back. A leg with no end after 24 hours counts as stuck and does not block.',
