@@ -17,7 +17,8 @@ lists every leg it deleted:
 
 For each leg it removes:
 
-- the caller and called numbers;
+- the caller and called numbers, and the platform call ID (a LiveKit room
+  name, which for an inbound call holds the caller number);
 - the call metadata (SIP headers, caller name) and the copy of the agent
   options;
 - the transcript, call events and invocation log;
@@ -59,3 +60,20 @@ worker has already uploaded is deleted.
   there. `node tools/agent-admin.js purge-ultravox-calls` deletes Ultravox
   calls older than a cutoff.
 - Server logs and database backups. They expire on their own schedules.
+
+## From the command line
+
+`scripts/redact-calls.mjs` does the same to a list of call ids, straight in the
+database. Use it when the API server is older than schema 78, or when you have
+many calls to delete.
+
+```shell
+node scripts/redact-calls.mjs -p <env file> --org <organisationId> --ids <file>
+```
+
+This is a dry run. It reads only, and shows what each conversation would lose
+and keep. Add `--execute` to redact, and `--limit 1` to do one conversation
+first. Calls with recordings also need `--recordings <store url>` (or
+`--recordings-by-hand`). Without the schema 78 columns, the redaction time and
+`--actor` go in the call's `metadata`. The comment at the top of the script
+lists every check it makes.
