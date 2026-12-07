@@ -76,7 +76,7 @@ export default function (logger) {
               presentNumber: {
                 type: 'string',
                 nullable: true,
-                description: 'The number the leg is placed for: the number a line shows, or the extension\'s own number for an outside leg of a ring step. A number the organisation does not hold, or holds on a trunk that is neither the trunk the leg leaves by nor flagged `chargeable`, is refused with `caller_id_not_owned`. A number whose emergency address record was rejected is refused with `emergency_record_rejected`.',
+                description: 'The number the leg is placed for: the number a line shows, or the extension\'s own number for an outside leg of a ring step. A number the organisation does not hold, or holds on a trunk that is neither the trunk the leg leaves by nor flagged `chargeable`, is refused with `caller_id_not_owned`. With `PBX_HELD_NUMBERS_STAY_INSIDE` set, a leg to a number the platform holds is never refused with that code. A number whose emergency address record was rejected is refused with `emergency_record_rejected`.',
               },
             },
           },

@@ -237,7 +237,7 @@ Each call out names a number, and the organisation must hold that number. The ru
 - **A call an agent places.** `callerId` on `POST /listener/{id}/originate` is a number of the caller's organisation, a pool number assigned to one of its listeners, or the id of one of its registrations. Anything else is answered `404`, before the destination is judged. The number or registration must also be enabled for outbound calling (`outbound`), or the answer is `400`.
 - **A phone system call.** Call control names a number on each outside leg (`presentNumber` on `POST /agent-db/pbx/outbound-authorisation`). The organisation must have a phone number row for that number, and the row must be on the trunk the leg leaves by or on a trunk flagged `chargeable`. Otherwise the leg is refused with `caller_id_not_owned`, before the destination is judged. The row's `outbound` flag is not read: which number a line shows is set in the phone system. A pool number is not the organisation's. For a leg placed from a line, the organisation is the line's own, whatever the request names.
 
-Which trunk the row must be on:
+Which trunk the row must be on, for a leg that leaves by a trunk:
 
 - **A trunk flagged `chargeable`.** The number may be shown on any leg.
 - **A registration trunk.** A leg that names the number leaves by that trunk, so the number is shown.
