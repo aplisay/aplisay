@@ -440,12 +440,68 @@ describe('a call out shows only a number the organisation holds', () => {
       });
     });
 
-    test('a ring leg for an extension with no number to show names the caller\'s number, and is refused', async () => {
-      // Call control names the extension's number, or the number the leg shows when the extension has none.
+    test('a ring leg that names an outside caller\'s number is refused', async () => {
+      // Call control names the plan's fallbackPresentNumber, or the number the leg shows when the plan gives none.
       const leg = { number: '+447700900310', presentNumber: '+447700900123', fallbackPresentNumber: null };
       expect(await ask({ calledId: leg.number, organisationId: orgs.phones, presentNumber: leg.fallbackPresentNumber || leg.presentNumber }))
         .toMatchObject(refused);
       expect(await ask({ calledId: leg.number, organisationId: orgs.phones, presentNumber: HELD })).toMatchObject({ status: 200, allowed: true });
+    });
+
+    describe('a mobile of an extension with no number to show, rung for a call in', () => {
+      const CALLER = '+447700900123';
+      const MOBILE = '+447700900310';
+      let resolve;
+      let extension;
+      const made = [];
+      // The plan for a call in on `calledNumber`, and what call control then asks about its mobile leg.
+      const callIn = async (calledNumber) => {
+        const res = { send(sent) { this.body = sent; return this; }, status() { return this; } };
+        await resolve.POST({ body: { request: { kind: 'number', calledNumber, trunkId: OWN, callerId: CALLER } } }, res);
+        const plan = res.body;
+        const leg = plan.ring.steps[0].legs.find((candidate) => candidate.kind === 'external');
+        const answer = await ask({ calledId: leg.number, organisationId: plan.organisationId, presentNumber: leg.fallbackPresentNumber || leg.presentNumber });
+        return { leg, answer };
+      };
+
+      beforeAll(async () => {
+        resolve = (await import('../api/paths/agent-db/pbx/resolve.js')).default(log);
+        const organisationId = orgs.phones;
+        const entry = await db.DirectoryEntry.create({ organisationId, kind: 'person', name: 'Rob' });
+        extension = await db.Extension.create({ organisationId, entryId: entry.id, number: '100', type: 'ring_all' });
+        const member = await db.ExtensionMember.create({ organisationId, extensionId: extension.id, entryId: entry.id, huntPosition: 1 });
+        const phone = await db.Phone.create({ organisationId, label: 'Rob mobile', kind: 'external', number: MOBILE, ringDelay: 0 });
+        const person = await db.PhonePerson.create({ organisationId, phoneId: phone.id, entryId: entry.id, position: 1 });
+        made.push(person, phone, member, extension, entry);
+        // Two numbers routed to the extension and no main number: it has none to show.
+        await PhoneNumber.update({ extensionId: extension.id }, { where: { number: [ddi(11), ddi(17)], organisationId } });
+      }, 60000);
+
+      afterAll(async () => {
+        await PhoneNumber.update({ extensionId: null }, { where: { number: [ddi(11), ddi(17)], organisationId: orgs.phones } });
+        for (const row of made) await row.destroy({ force: true });
+      });
+
+      test('the leg is placed for the number the call came in on, and goes out', async () => {
+        const { leg, answer } = await callIn(ddi(11));
+        expect(leg).toMatchObject({ number: MOBILE, presentNumber: CALLER, fallbackPresentNumber: HELD });
+        expect(answer).toMatchObject({ status: 200, allowed: true, code: 'ok', trunkId: OWN });
+      });
+
+      test('that number is judged like any other the organisation shows: on its outbound flag', async () => {
+        const { leg, answer } = await callIn(ddi(17));
+        expect(leg).toMatchObject({ presentNumber: CALLER, fallbackPresentNumber: `+${ddi(17)}` });
+        expect(answer).toMatchObject({ status: 200, allowed: false, code: 'caller_id_outbound_off' });
+      });
+
+      test('an extension with a number to show keeps it', async () => {
+        await extension.update({ outboundNumber: HELD });
+        try {
+          expect((await callIn(ddi(17))).leg).toMatchObject({ presentNumber: CALLER, fallbackPresentNumber: HELD });
+        } finally {
+          await extension.update({ outboundNumber: null });
+        }
+      });
     });
 
     describe('a number whose outbound flag is off', () => {

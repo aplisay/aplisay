@@ -160,7 +160,7 @@ A call out that would show a number whose record is `rejected` is stopped. Calls
 The rule is in the [outbound authorisation](outbound-call-authorisation.md), for a caller that names the number a leg will show. Call control names it on every outside leg of a phone system call (`presentNumber` on `POST /agent-db/pbx/outbound-authorisation`). The refusal is `emergency_record_rejected`.
 
 - A rejected main number therefore stops outside calls from every extension that has no number of its own.
-- For a mobile that is rung for a call in, call control names the extension's own number, which the leg shows if the carrier refuses the caller's. So such a leg is stopped too.
+- For a mobile that is rung for a call in, call control names the extension's own number, which the leg shows if the carrier refuses the caller's. So such a leg is stopped too. When the extension has no number to show, that number is the one the call came in on.
 - Calls that an agent places or transfers are not covered: the workers do not name the number they show.
 
 **This rule never stops an emergency call.** A call to 999 or 112 from a line the platform knows gets a plan with `action: "emergency"` and the number the line shows, whatever the state of that number's record, and even when the organisation's phone system is switched off. Call control places the call from that plan, and does not ask the outbound authorisation. The plan reports the record's state in `emergency.addressState`, for the call record.

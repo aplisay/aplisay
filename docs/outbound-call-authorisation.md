@@ -284,7 +284,8 @@ Which number call control names for a leg:
 
 - **A call a line places.** The number the line shows (`from.presentNumber` in the plan). The leg shows that number.
 - **An outside leg of a ring step, such as a person's mobile.** The extension's own number (`fallbackPresentNumber` in the plan). The leg itself may show another number: a call in from outside shows its caller. This rule does not check that number.
-- **The same leg, when the extension has no number to show.** The number the plan shows for the leg. For a call in from outside that is the caller's number, which the organisation does not hold, so the leg is refused. An extension has a number to show when it has an outbound number or exactly one number routed to it, or when the organisation has a main number.
+- **The same leg, when the extension has no number to show.** For a call in from outside, the number the call came in on: the plan gives it as `fallbackPresentNumber`. The organisation holds that number, so the leg is judged as it is for an extension's own number, on the number's trunk and its `outbound` flag. An extension has a number to show when it has an outbound number or exactly one number routed to it, or when the organisation has a main number.
+- **The same leg, when the plan gives no number of the organisation's.** A call from another extension came in on no number. For an extension with no number to show the plan then gives none, call control names none, and the leg is decided without this rule. A follow-up request (`kind: "extension"`) does not say which number a call came in on. For a call from outside to such an extension the plan then gives only the caller's number. Call control names that, and the leg is refused.
 
 The `outbound` flag of the number's row is read on both kinds of leg, and only once the number is found to be the organisation's on a trunk it may be shown on. So while the flag of an extension's own number is off:
 

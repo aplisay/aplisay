@@ -270,12 +270,76 @@ describe('mobiles', () => {
     expect(leg.fallbackPresentNumber).toBe('+442079460825');
   });
 
-  test('with no number for the extension to show, an outside leg has the caller\'s number and no fallback', () => {
+  describe('an extension with no number to show', () => {
+    const SECOND = '+442079460821';
+    const FORWARD_SECOND = '+442079460861';
+    const SALES = '+442079460810';
+    // No main number, and two numbers routed to Rob's extension and to the forward: neither has one to show.
+    const noNumber = () => {
+      const s = baseSnapshot();
+      s.organisation.mainNumber = null;
+      s.numbers.push({ number: SECOND, extensionId: 'x-100', trunkId: 't-1' }, { number: FORWARD_SECOND, extensionId: 'x-260', trunkId: 't-1' });
+      return s;
+    };
+    const mobileLeg = (snapshot, extra) => legFor(plan(snapshot, toExtension('x-100', extra), WED_NOON), 'p-rob-mobile');
+
+    test('an outside leg falls back to the number the call came in on', () => {
+      const s = noNumber();
+      expect(shownNumber(build(s), ext(s, 'x-100')).number).toBeNull();
+      expect(mobileLeg(s, { calledNumber: SECOND })).toMatchObject({ presentNumber: CALLER, fallbackPresentNumber: SECOND });
+      expect(plan(s, toExtension('x-260', { calledNumber: FORWARD_SECOND })).forward)
+        .toEqual({ number: '+442079460999', presentNumber: CALLER, fallbackPresentNumber: FORWARD_SECOND, outside: true });
+    });
+
+    test('the number called is read with or without its plus', () => {
+      expect(mobileLeg(noNumber(), { calledNumber: SECOND.slice(1) }).fallbackPresentNumber).toBe(SECOND);
+    });
+
+    test('a phone that shows the extension\'s number shows the number called', () => {
+      const s = noNumber();
+      s.phones.find((p) => p.id === 'p-rob-mobile').shows = 'extension';
+      expect(mobileLeg(s, { calledNumber: SECOND })).toMatchObject({ presentNumber: SECOND, fallbackPresentNumber: SECOND });
+    });
+
+    test('a caller with no number is not shown: the leg shows the number called', () => {
+      for (const callerId of [null, '', 'anonymous']) {
+        expect({ callerId, leg: mobileLeg(noNumber(), { callerId, calledNumber: SECOND }) })
+          .toMatchObject({ callerId, leg: { presentNumber: SECOND, fallbackPresentNumber: SECOND } });
+      }
+    });
+
+    test('a redirect to another extension keeps the number the call came in on', () => {
+      const s = noNumber();
+      ext(s, 'x-200').params = { before: { kind: 'extension', extensionId: 'x-100' } };
+      const result = plan(s, toExtension('x-200', { calledNumber: SALES }), WED_NOON);
+      expect(result.target.extensionId).toBe('x-100');
+      expect(legFor(result, 'p-rob-mobile')).toMatchObject({ presentNumber: CALLER, fallbackPresentNumber: SALES });
+    });
+
+    test('a number that is not the organisation\'s is not used', () => {
+      expect(mobileLeg(noNumber(), { calledNumber: '+442079469999' })).toMatchObject({ presentNumber: CALLER, fallbackPresentNumber: null });
+    });
+
+    test('with no number called, an outside leg has the caller\'s number and no fallback', () => {
+      const s = noNumber();
+      expect(mobileLeg(s)).toMatchObject({ presentNumber: CALLER, fallbackPresentNumber: null });
+      expect(plan(s, toExtension('x-260')).forward).toMatchObject({ presentNumber: CALLER, fallbackPresentNumber: null });
+    });
+
+    test('a call from another extension came in on no number: the outside leg has none', () => {
+      const result = plan(noNumber(), { kind: 'dialled', lineId: 'ln-p-priya-desk-1', digits: '100' }, WED_NOON);
+      expect(result.caller.internal).toBe(true);
+      expect(legFor(result, 'p-rob-mobile')).toMatchObject({ presentNumber: null, fallbackPresentNumber: null });
+    });
+  });
+
+  test('an extension with a number to show keeps it, whatever number the call came in on', () => {
     const s = baseSnapshot();
-    s.organisation.mainNumber = null;
-    s.numbers = s.numbers.filter((n) => !['x-100', 'x-260'].includes(n.extensionId));
-    expect(legFor(plan(s, toExtension('x-100')), 'p-rob-mobile')).toMatchObject({ presentNumber: CALLER, fallbackPresentNumber: null });
-    expect(plan(s, toExtension('x-260')).forward).toMatchObject({ presentNumber: CALLER, fallbackPresentNumber: null });
+    const called = { calledNumber: '+442079460810' };
+    expect(legFor(plan(s, toExtension('x-100', called)), 'p-rob-mobile')).toMatchObject({ presentNumber: CALLER, fallbackPresentNumber: '+442079460820' });
+    // The main number, for an extension with two routed numbers.
+    s.numbers.push({ number: '+442079460821', extensionId: 'x-100', trunkId: 't-1' });
+    expect(legFor(plan(s, toExtension('x-100', { calledNumber: '+442079460821' })), 'p-rob-mobile').fallbackPresentNumber).toBe('+442079460801');
   });
 
   test('keyToAnswer false is kept', () => {
