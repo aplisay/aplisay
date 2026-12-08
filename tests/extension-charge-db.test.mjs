@@ -634,9 +634,9 @@ describe('billing for the phone system', () => {
 
     test('the trunks phone system numbers use that are not flagged are listed, and a leg on one is logged', async () => {
       const ddi = (n) => `4420795${stamp.slice(0, 3)}${n}`;
-      await PhoneNumber.create({ number: ddi(1), handler: 'pbx', organisationId: orgs.phone, aplisayId: PLATFORM });
-      await PhoneNumber.create({ number: ddi(2), handler: 'pbx', organisationId: orgs.phone, aplisayId: CARRIER });
-      await PhoneNumber.create({ number: ddi(3), handler: 'pbx', organisationId: orgs.phone, aplisayId: REGISTRATION });
+      await PhoneNumber.create({ number: ddi(1), handler: 'pbx', organisationId: orgs.phone, aplisayId: PLATFORM, outbound: true });
+      await PhoneNumber.create({ number: ddi(2), handler: 'pbx', organisationId: orgs.phone, aplisayId: CARRIER, outbound: true });
+      await PhoneNumber.create({ number: ddi(3), handler: 'pbx', organisationId: orgs.phone, aplisayId: REGISTRATION, outbound: true });
       const { unflaggedPhoneSystemTrunks } = await import('../lib/outbound-trunk-check.js');
       const query = (sql, replacements) => db.Trunk.sequelize.query(sql, { replacements, type: db.Trunk.sequelize.QueryTypes.SELECT });
       const listed = await unflaggedPhoneSystemTrunks(query, { env: {} });
