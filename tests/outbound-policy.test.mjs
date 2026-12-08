@@ -257,4 +257,16 @@ describe('the limits', () => {
     expect(checkLimits(effective, { ...under, callsInProgress: NaN })).toMatchObject({ code: POLICY_CODES.unavailable });
     expect(checkLimits(effective, null)).toMatchObject({ code: POLICY_CODES.unavailable });
   });
+
+  test('asked for one limit, only that one is checked', () => {
+    const only = ['callsPerMinute'];
+    // The others are over, or were not read.
+    const others = { callsInProgress: 99, spendToday: 9e9, spendMonth: undefined };
+    expect(checkLimits(effective, { ...others, callsLastMinute: 2 }, only)).toBeNull();
+    expect(checkLimits(effective, { callsLastMinute: 2 }, only)).toBeNull();
+    expect(checkLimits(effective, { ...others, callsLastMinute: 3 }, only))
+      .toMatchObject({ code: 'calls_per_minute_limit', limit: 'callsPerMinute', value: 3, current: 3 });
+    expect(checkLimits(effective, { ...under, callsLastMinute: NaN }, only)).toMatchObject({ code: POLICY_CODES.unavailable });
+    expect(checkLimits(effective, null, only)).toMatchObject({ code: POLICY_CODES.unavailable });
+  });
 });

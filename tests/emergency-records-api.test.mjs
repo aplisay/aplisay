@@ -829,7 +829,7 @@ describe('emergency address records', () => {
 
     beforeAll(async () => {
       oa = await import('../lib/outbound-authorisation.js');
-      number = await newNumber();
+      number = await newNumber({ outbound: true });
     });
 
     test('a call that would show a number with a rejected record is stopped, and goes again once it is sent again', async () => {
@@ -851,7 +851,7 @@ describe('emergency address records', () => {
     });
 
     test('no other state of the record stops a call', async () => {
-      const shown = await newNumber();
+      const shown = await newNumber({ outbound: true });
       const allowed = await decide({ presentNumber: `+${shown}` });
       expect(allowed.allowed).toBe(true);
       for (const state of [null, 'not_entered', 'draft', 'invalid', 'submitted', 'accepted', 'carrier', 'mismatch']) {
@@ -864,14 +864,15 @@ describe('emergency address records', () => {
 
     test('only the number the call shows counts, and only the organisation\'s own row for it', async () => {
       const rejected = await newNumber();
-      const other = await newNumber();
+      const other = await newNumber({ outbound: true });
       await reject(rejected);
       // Another of the organisation's numbers is shown: not stopped.
       expect(await decide({ presentNumber: `+${other}` })).toMatchObject({ allowed: true });
       // No number named: the rule does not apply.
       expect(await decide()).toMatchObject({ allowed: true });
-      // The same digits asked about for another organisation.
-      expect(await decide({ organisationId: orgs.second, presentNumber: `+${rejected}` })).toMatchObject({ allowed: true });
+      // The same digits, held by another organisation on a trunk of its own, which its leg leaves by.
+      await PhoneNumber.create({ number: rejected, handler: 'livekit', organisationId: orgs.second, aplisayId: OWN_TRUNK, outbound: true });
+      expect(await decide({ organisationId: orgs.second, aplisayId: OWN_TRUNK, presentNumber: `+${rejected}` })).toMatchObject({ allowed: true });
       expect(await decide({ presentNumber: `+${rejected}` })).toMatchObject({ allowed: false, code: 'emergency_record_rejected' });
     });
 

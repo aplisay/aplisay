@@ -270,6 +270,14 @@ describe('mobiles', () => {
     expect(leg.fallbackPresentNumber).toBe('+442079460825');
   });
 
+  test('with no number for the extension to show, an outside leg has the caller\'s number and no fallback', () => {
+    const s = baseSnapshot();
+    s.organisation.mainNumber = null;
+    s.numbers = s.numbers.filter((n) => !['x-100', 'x-260'].includes(n.extensionId));
+    expect(legFor(plan(s, toExtension('x-100')), 'p-rob-mobile')).toMatchObject({ presentNumber: CALLER, fallbackPresentNumber: null });
+    expect(plan(s, toExtension('x-260')).forward).toMatchObject({ presentNumber: CALLER, fallbackPresentNumber: null });
+  });
+
   test('keyToAnswer false is kept', () => {
     const s = baseSnapshot();
     s.phones.find((p) => p.id === 'p-rob-mobile').keyToAnswer = false;

@@ -4104,7 +4104,7 @@ components:
       properties:
         classes: { $ref: '#/components/schemas/OutboundClasses' }
         callsInProgress: { type: integer, minimum: 0, description: "Outside calls in progress at once." }
-        callsPerMinute: { type: integer, minimum: 0, description: "Outside calls started in any minute." }
+        callsPerMinute: { type: integer, minimum: 0, description: "Outside calls started in any minute. With `PBX_HELD_NUMBERS_STAY_INSIDE` set, a phone system call to a number the platform holds counts too." }
         spendPerDayMicros: { type: integer, minimum: 0 }
         spendPerMonthMicros: { type: integer, minimum: 0 }
     OutboundHours:

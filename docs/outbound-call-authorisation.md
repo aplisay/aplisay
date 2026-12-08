@@ -95,12 +95,15 @@ An organisation with the phone system capability has its own outbound policy
 (`lib/outbound-policy.js`). It is gate (d), so it applies to every outside leg on
 our chargeable trunks: phones, agent transfers and the originate API. It does not
 apply on a trunk we do not pay for, or to an organisation without the phone system.
+One limit reaches one more kind of leg. With `PBX_HELD_NUMBERS_STAY_INSIDE` set,
+a phone system leg that stays inside the platform counts in `callsPerMinute`
+([a number the platform holds](#a-number-the-platform-holds)).
 
 | Part | Default |
 |---|---|
 | Destination classes, below | The first three open, the rest closed. A UK number in no class, such as 05, is refused |
 | `callsInProgress`: outside calls in progress at once. Calls inside the organisation do not count | The ceiling |
-| `callsPerMinute`: outside calls started in any 60 seconds | The ceiling |
+| `callsPerMinute`: outside calls started in any 60 seconds. With `PBX_HELD_NUMBERS_STAY_INSIDE` set, a phone system call to a number the platform holds counts too | The ceiling |
 | `spendPerDayMicros`, `spendPerMonthMicros`: what outside calls cost, in micros of a pound, by the local day and month. See "Spend" below: they do not yet move for phone system calls | The ceiling |
 | `hours`: the days and times outside calls may be made, in a time zone | None: any time |
 
@@ -216,7 +219,9 @@ number holds its own place.
 After that the live call row, on a chargeable trunk, holds the place until the
 call ends. A row older than four hours is not counted, so a call record left
 open by a lost write does not hold a place for good. Calls a minute counts the
-allowed decisions of the last 60 seconds, answered or not.
+allowed decisions of the last 60 seconds, answered or not. A leg kept inside
+the platform has an allowed decision too ([below](#a-number-the-platform-holds)), so it
+counts here. It never holds a place among the calls in progress.
 
 **Spend.** Spend is read through `lib/outbound-spend.js`. It counts the costed
 usage rows of finished calls that carry a destination charge: an agent's leg
@@ -233,7 +238,9 @@ emergency calls go on. An organisation whose balance is not tracked is never
 refused for it.
 
 **Phone system legs and the trunk.** A leg that call control places passes
-this policy only on a trunk flagged `chargeable`, like any other leg. A
+this policy only on a trunk flagged `chargeable`, like any other leg. The one
+exception is a leg that stays inside the platform: it names no trunk, and it
+counts in the calls a minute. A
 platform trunk that is not flagged lets phone system legs out with no charge
 and no policy; `yarn doctor` lists such trunks, and the server logs them.
 
@@ -259,11 +266,101 @@ chargeable trunks of an organisation with the phone system is refused with
 policy route answers 503. Run the upgrade and the restart together with the
 deploy.
 
+## The number a call shows
+
+Each call out names a number, and the organisation must hold that number. The rule is applied where the number is chosen.
+
+- **A call an agent places.** `callerId` on `POST /listener/{id}/originate` is a number of the caller's organisation, a pool number assigned to one of its listeners, or the id of one of its registrations. Anything else is answered `404`, before the destination is judged. The number or registration must also be enabled for outbound calling (`outbound`), or the answer is `400`.
+- **A phone system call.** Call control names a number on each outside leg (`presentNumber` on `POST /agent-db/pbx/outbound-authorisation`). The organisation must have a phone number row for that number, and the row must be on the trunk the leg leaves by or on a trunk flagged `chargeable`. Otherwise the leg is refused with `caller_id_not_owned`, before the destination is judged. The row must also be enabled for outbound calling (`outbound`), or the leg is refused with `caller_id_outbound_off`. A pool number is not the organisation's. For a leg placed from a line, the organisation is the line's own, whatever the request names.
+
+Which trunk the row must be on, for a leg that leaves by a trunk:
+
+- **A trunk flagged `chargeable`.** The number may be shown on any leg.
+- **A registration trunk.** A leg that names the number leaves by that trunk, so the number is shown.
+- **Any other trunk.** The number is shown only on a leg that leaves by that trunk. A leg leaves by the default trunk (`APLISAY_OUTBOUND_TRUNK_ID`) when one is set, so where the default is another trunk the leg is refused. With no default trunk the leg leaves by the number's own trunk.
+- **No trunk.** The number is not shown.
+
+Which number call control names for a leg:
+
+- **A call a line places.** The number the line shows (`from.presentNumber` in the plan). The leg shows that number.
+- **An outside leg of a ring step, such as a person's mobile.** The extension's own number (`fallbackPresentNumber` in the plan). The leg itself may show another number: a call in from outside shows its caller. This rule does not check that number.
+- **The same leg, when the extension has no number to show.** The number the plan shows for the leg. For a call in from outside that is the caller's number, which the organisation does not hold, so the leg is refused. An extension has a number to show when it has an outbound number or exactly one number routed to it, or when the organisation has a main number.
+
+The `outbound` flag of the number's row is read on both kinds of leg, and only once the number is found to be the organisation's on a trunk it may be shown on. So while the flag of an extension's own number is off:
+
+- a line of that extension cannot place a call to an outside number, apart from 999 and 112;
+- an outside leg of a ring step for that extension, such as a person's mobile, is refused.
+
+The flag is off on a number added with `POST /phone-endpoints` unless the request sets `outbound: true`. Turn it on with `PUT /phone-endpoints/{number}` and `outbound: true` ([phone endpoints](phone-endpoints-api.md#put-apiphone-endpointsidentifier)). Only the flag of the number's row is read, not the `outbound` flag of its trunk.
+
+A leg that names no number is decided without this rule. So is a leg that stays inside the platform ([a number the platform holds](#a-number-the-platform-holds)). The workers do not name the number a transfer shows, so the rule is not applied to an agent's transfers. It is not applied to 999 or 112 either.
+
 ## A number whose emergency address record was rejected
 
-One rule comes before both cases above. A caller may say which number a leg will show (`presentNumber`). If that number is one of the organisation's own and the state of its [emergency address record](emergency-records.md) is `rejected`, the leg is refused with `emergency_record_rejected`, on any trunk. Calls go again as soon as the record is sent again.
+A second rule comes before both cases above. A caller may say which number a leg will show (`presentNumber`). If that number is one of the organisation's own and the state of its [emergency address record](emergency-records.md) is `rejected`, the leg is refused with `emergency_record_rejected`, on any trunk. Calls go again as soon as the record is sent again.
 
 Call control names the number on every outside leg of a phone system call. The workers do not, so an agent's calls are not covered. The rule is not applied to 999 or 112, so it is never the reason one is refused. Call control places those calls from the plan, without asking here. Asked about one all the same, the authorisation answers as it does without this rule: on a platform trunk it refuses the destination with `invalid_destination`.
+
+## A number the platform holds
+
+Off unless the deployment sets `PBX_HELD_NUMBERS_STAY_INSIDE`. With it off, nothing in this section applies.
+
+With it on, a phone system call to a number this platform holds stays inside the platform. No leg is placed on a trunk. Asked about such a leg, the authorisation answers:
+
+```json
+{
+  "allowed": false,
+  "code": "destination_held",
+  "chargeable": false,
+  "trunkId": null,
+  "destination": "+442079460123",
+  "inside": { "number": "442079460123", "trunkId": "carrier-1" },
+  "reason": "the platform holds 442079460123, so the call stays inside the platform"
+}
+```
+
+`allowed: false` means that no trunk leg may be placed. `inside` says where the call goes instead: call control delivers it as a call in to that number on that trunk ([phone-system.md](phone-system.md#a-call-to-a-number-the-platform-holds)). A caller that does not know `inside` treats the answer as a refusal, so turn the setting on only when call control handles it. Call control must also send the hand-over count: see "What the limit does not stop" below.
+
+Which numbers are held:
+
+- A number on a trunk flagged `chargeable`, whichever organisation has it, and a pool number on such a trunk. Those are added with a carrier reservation or by an operator.
+- A number of the calling organisation on a trunk that is not flagged `chargeable`. Such a number is added without proof, so it counts for that organisation's own calls only.
+- Never a number on a registration trunk. Outside callers reach those through the customer's own phone system.
+- A number that is on two chargeable trunks is not held, and a warning is logged: the platform cannot tell which row an outside caller would reach.
+
+The number is compared in its full international form, so it matches however it was dialled. 999 and 112 are never looked up.
+
+The rule comes after the rule on a rejected emergency address record. It comes before the trunk is chosen, so before [the rule on the number a leg names](#the-number-a-call-shows) and both cases above. A leg that stays inside is not judged on whose number it names, or on that number's `outbound` flag: it is never refused with `caller_id_not_owned` or `caller_id_outbound_off`, and the server does not check the number the holder's side is shown. The trunk's pattern and the pricing check are not applied to it either. Of the organisation's outbound policy it meets one limit, the calls a minute, described next. It holds no place among the organisation's outside calls in progress. Its usage is written at nothing ([billing](billing-calls-from-usage.md#the-phone-system)).
+
+**The calls a minute limit.** A leg that stays inside has no carrier, no charge and no trunk rule to bound it. So each one counts as a call started by the organisation that places it, in the same count as its outside calls and against the same `callsPerMinute` ([the organisation's outbound policy](#the-organisations-outbound-policy)). An outside call and a leg that stays inside each use one of the organisation's calls a minute.
+
+When the organisation has started that many in the last 60 seconds, the leg is refused with `calls_per_minute_limit`, as an outside call is. The answer has no `inside` object, so the call is not delivered:
+
+```json
+{
+  "allowed": false,
+  "code": "calls_per_minute_limit",
+  "chargeable": false,
+  "trunkId": null,
+  "destination": "+442079460123",
+  "limit": "callsPerMinute",
+  "value": 10,
+  "current": 10,
+  "reason": "the organisation has started 10 outside calls in the last minute, its limit"
+}
+```
+
+The count and the write of the decision are one step under the organisation's lock, as for an outside call, so legs asked for at the same moment cannot all pass. It fails closed in the same way: `outbound_policy_unavailable` when the count cannot be made or written, or the lock is not had within a second, and `outbound_policy_not_ready` without the schema 77 upgrade. The first refusal by the limit on a day sends the organisation's notice.
+
+No other part of the policy is put to the leg: not the destination classes, the hours, the calls in progress, the spend or the empty balance. The leg is counted whatever trunk it would have left by with the setting off. So an organisation whose outside calls leave by a trunk that is not flagged `chargeable`, and are not counted, still has its legs that stay inside counted and held to `callsPerMinute`. An organisation without the phone system has no outbound policy, and its legs are not counted.
+
+Each leg that stays inside is written to `outbound_events` for the organisation that places it: an allowed decision with the code `destination_held`, the destination and no trunk, marked as given back from the start. So it counts in `usage.callsLastMinute`, never holds a place among the calls in progress, and is never matched to a call record or to a leg that call control reports as not answered. It is not listed among the day's refusals (`notices`), and it holds nothing of the organisation that has the number. A leg refused at the limit is written and listed as any refusal by that limit. `GET /api/organisations/{id}/outbound-policy/now` reports the limit as reached whichever kind of leg filled it. Its message, and the `reason` of a refusal, say "outside calls" for both kinds.
+
+**What the limit does not stop.** It is the server's backstop for a chain of hand-overs that call control's own count did not end ([phone-system.md](phone-system.md#a-call-to-a-number-the-platform-holds)), such as two numbers that forward to each other. It ends a chain only when one organisation in it places more legs in a minute than its limit. Each leg is counted for the organisation that places it, so a chain through two organisations uses each one's count for every second leg. A slower chain is not ended: one that hands over once every 20 seconds never reaches a limit of 3 or more. The limit is the organisation's own `callsPerMinute`, no wider than its brand's ceiling: 10 unless the brand sets another, and a brand may set up to 10,000. A wide ceiling makes the backstop weak. There is no fixed limit for legs that stay inside.
+
+So turn the setting on only where call control sends the hand-over count (`hop`) on each hand-over. The count ends a chain however slow it is. This limit cuts a fast one only.
+
+Only call control asks for this. The workers' route and the originate API answer as they do with the setting off, so an agent's transfer or call to a held number still goes out on a trunk.
 
 ## Narrowings
 
@@ -287,10 +384,13 @@ The decision returns `{ allowed, code, reason, chargeable, trunkId, destination 
 | `not_rateable` | We hold no rate/tariff that prices this destination for this organisation |
 | `invalid_destination` | Not a dialable number at all |
 | `internal_extension_not_reachable` | The digits are the number of one of the organisation's phone system extensions, which only a phone system call can ring ([phone-system.md](phone-system.md)). Not checked until the database has the phone system schema |
+| `caller_id_not_owned` | The leg names a number the organisation does not hold, or one on a trunk that is neither the trunk the leg leaves by nor flagged `chargeable` ([the number a call shows](#the-number-a-call-shows)). Only for a caller that names one, which call control does. Never given for 999 or 112 |
+| `caller_id_outbound_off` | The leg names a number of the organisation that is not enabled for outbound calling: the `outbound` flag of its phone number row is off ([the number a call shows](#the-number-a-call-shows)). Only for a caller that names one, which call control does. Never given for 999 or 112 |
 | `emergency_record_rejected` | The leg would show a number whose emergency address record was rejected ([emergency-records.md](emergency-records.md)). Only for a caller that names the number shown, which call control does. Never given for 999 or 112 |
+| `destination_held` | The platform holds the destination, so no trunk leg is placed. `inside` names the number and its trunk, for call control to deliver the call. Only with `PBX_HELD_NUMBERS_STAY_INSIDE` set, and only for call control |
 | `destination_class` | The organisation's outbound policy does not allow the destination's class. `destinationClass` names it, or is null for a UK number in no class |
 | `outside_hours` | Outside the hours of the organisation's outbound policy |
-| `calls_in_progress_limit`, `calls_per_minute_limit`, `daily_spend_limit`, `monthly_spend_limit` | A limit of the organisation's outbound policy is reached. `limit`, `value` and `current` say which and by how much |
+| `calls_in_progress_limit`, `calls_per_minute_limit`, `daily_spend_limit`, `monthly_spend_limit` | A limit of the organisation's outbound policy is reached. `limit`, `value` and `current` say which and by how much. With `PBX_HELD_NUMBERS_STAY_INSIDE` set, `calls_per_minute_limit` is also the answer for a leg to a number the platform holds, in place of `destination_held` |
 | `balance_empty` | The organisation's credit balance is at zero or below |
 | `outbound_policy_unavailable` | The policy could not decide, or waited more than a second for the organisation's lock, so the call is refused |
 | `outbound_policy_not_ready` | The database lacks the schema 77 upgrade |
