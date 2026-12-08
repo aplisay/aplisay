@@ -260,6 +260,21 @@ describe('a call to a number the platform holds', () => {
       }
     });
 
+    test('a leg that stays inside is not judged on the outbound flag of the number it names', async () => {
+      const flagOff = { allowed: false, code: 'caller_id_outbound_off' };
+      const setFlag = (outbound) => PhoneNumber.update({ outbound }, { where: { number: A_SHOWN, organisationId: orgs.a } });
+      await setFlag(false);
+      try {
+        expect(await decide({ calledId: `+${B_CARRIED}`, keepHeldInside: true })).toEqual(inside(B_CARRIED));
+        // A leg to a number that is not held is judged on it, asked to keep calls inside or not.
+        expect(await decide({ keepHeldInside: true })).toMatchObject(flagOff);
+        expect(await decide({ calledId: `+${B_CARRIED}` })).toMatchObject(flagOff);
+      } finally {
+        await setFlag(true);
+      }
+      expect(await decide({ keepHeldInside: true })).toMatchObject({ allowed: true, code: 'ok' });
+    });
+
     test('the rule on a rejected emergency address record comes before it', async () => {
       const setState = (emergencyRecordState) => PhoneNumber.update({ emergencyRecordState }, { where: { number: A_SHOWN, organisationId: orgs.a } });
       await setState('rejected');
@@ -346,6 +361,27 @@ describe('a call to a number the platform holds', () => {
       off();
       expect(await authorise({ calledId: `+${B_CARRIED}`, organisationId: orgs.a, presentNumber: '+447700900123' }))
         .toMatchObject({ status: 200, allowed: false, code: 'caller_id_not_owned' });
+    });
+
+    test('with the setting on, a leg to a held number stays inside whatever the outbound flag of the number it names', async () => {
+      const expected = { status: 200, allowed: false, code: 'destination_held', inside: { number: B_CARRIED, trunkId: CARRIER } };
+      const flagOff = { status: 200, allowed: false, code: 'caller_id_outbound_off' };
+      const setFlag = (outbound) => PhoneNumber.update({ outbound }, { where: { number: A_SHOWN, organisationId: orgs.a } });
+      await setFlag(false);
+      try {
+        on();
+        // A call a line places, and a leg with no line, such as an outside leg of a ring step.
+        expect(await authorise(leg(`+${B_CARRIED}`))).toMatchObject(expected);
+        expect(await authorise({ calledId: `+${B_CARRIED}`, organisationId: orgs.a, presentNumber: `+${A_SHOWN}` })).toMatchObject(expected);
+        // A leg to a number that is not held goes to a trunk, so the flag is read.
+        expect(await authorise(leg(OUTSIDE))).toMatchObject(flagOff);
+        off();
+        expect(await authorise(leg(`+${B_CARRIED}`))).toMatchObject(flagOff);
+        expect(await authorise({ calledId: `+${B_CARRIED}`, organisationId: orgs.a, presentNumber: `+${A_SHOWN}` })).toMatchObject(flagOff);
+      } finally {
+        off();
+        await setFlag(true);
+      }
     });
 
     test('with the setting on, a leg to any other number is authorised as with it off', async () => {
