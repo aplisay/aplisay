@@ -16,7 +16,7 @@ import {
 import logger, { captureSdkLogs } from "./logger.js";
 import { agentForLog, instanceForLog, scenarioForLog } from "./log-fields.js";
 import { invocationLogs, trimIdleLines } from "./invocation-log-buffer.js";
-import { bridgeParticipant, chargeableOutboundTrunkId } from "./telephony.js";
+import { bridgeParticipant, carryingTrunkId } from "./telephony.js";
 import { pickSipIdentityFlags } from "./sip-identity.js";
 import {
   createCall,
@@ -1589,9 +1589,8 @@ async function setupCallAndUtilities({
     calledId,
     callerId,
     modelName,
-    // Destination billing (D3): only an org-originated OUTBOUND leg carried on our
-    // public trunk is chargeable — inbound legs and registration egress are not.
-    outboundTrunkId: outbound ? chargeableOutboundTrunkId(registrationOriginated) : undefined,
+    // Only a call out names a trunk: the one it is dialled on (see carryingTrunkId).
+    outboundTrunkId: outbound ? carryingTrunkId(aplisayId, registrationOriginated) : undefined,
     options,
     metadata: mergeCallMetadata(instance.metadata, callMetadata, {
       callerId,

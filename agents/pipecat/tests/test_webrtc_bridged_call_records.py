@@ -41,7 +41,9 @@ AGENT_MODEL = "pipecat:openai/gpt-4o"
 REALTIME_MODEL = "pipecat:ultravox/ultravox-v0.6"
 CLI = "+442080996945"
 TARGET = "+447700900123"
-CHARGEABLE_TRUNK = "trunk-public"
+# The trunk of the number the transfer shows. The leg names it to the SBC.
+NUMBER_TRUNK = "trunk-of-the-number"
+DEFAULT_TRUNK = "trunk-set-as-default"
 BROWSER_CALL_ID = "browser-call-1"
 
 
@@ -142,10 +144,10 @@ class _AgentDb:
             return {"id": len(self.logs)}
         if endpoint == "/api/agent-db/outbound-authorisation":
             return {"allowed": True, "code": "allowed", "chargeable": True,
-                    "trunkId": CHARGEABLE_TRUNK, "destination": TARGET}
+                    "trunkId": NUMBER_TRUNK, "destination": TARGET}
         if endpoint == "/api/agent-db/phone-endpoints":
             return {"items": [{"number": CLI, "outbound": True, "organisationId": "org-1",
-                               "aplisayId": "aplisay-trunk-1", "trunk": {"flags": {}}}]}
+                               "aplisayId": NUMBER_TRUNK, "trunk": {"flags": {}}}]}
         if method == "POST" and endpoint == "/api/agent-db/call":
             if body["modelName"] == self.fail_create_for_model:
                 raise api_client.ApiRequestError(500, {"error": "boom"}, "API request failed: 500")
@@ -189,10 +191,15 @@ def _record_pipelines(monkeypatch, model_cls: type = _RealtimeModel) -> list[dic
     return builds
 
 
-def _install(monkeypatch, model_cls: type = _RealtimeModel) -> tuple[_AgentDb, list[dict]]:
+def _install(
+    monkeypatch, model_cls: type = _RealtimeModel, default_trunk: Optional[str] = None,
+) -> tuple[_AgentDb, list[dict]]:
     db = _AgentDb()
     monkeypatch.setattr(api_client, "_request", db.request)
-    monkeypatch.setenv("APLISAY_OUTBOUND_TRUNK_ID", CHARGEABLE_TRUNK)
+    if default_trunk:
+        monkeypatch.setenv("APLISAY_OUTBOUND_TRUNK_ID", default_trunk)
+    else:
+        monkeypatch.delenv("APLISAY_OUTBOUND_TRUNK_ID", raising=False)
     return db, _record_pipelines(monkeypatch, model_cls)
 
 
@@ -295,8 +302,9 @@ async def _consult_leg_up(browser: CallSession, builds: list[dict]) -> CallSessi
     return browser._consult_session
 
 
-def test_blind_transfer_records_the_relay_leg_as_a_bridged_call(monkeypatch):
-    db, builds = _install(monkeypatch)
+@pytest.mark.parametrize("default_trunk", [None, DEFAULT_TRUNK])
+def test_blind_transfer_records_the_relay_leg_as_a_bridged_call(monkeypatch, default_trunk):
+    db, builds = _install(monkeypatch, default_trunk=default_trunk)
     browser = _browser_session("blind")
 
     async def body() -> None:
@@ -321,14 +329,15 @@ def test_blind_transfer_records_the_relay_leg_as_a_bridged_call(monkeypatch):
     assert leg["metadata"]["aplisay"]["model"] == BRIDGED
     assert leg["parentId"] == BROWSER_CALL_ID
     assert (leg["callerId"], leg["calledId"]) == (CLI, TARGET)
-    # Still destination-billed: the leg is carried out on our public trunk.
-    assert leg["outboundTrunkId"] == CHARGEABLE_TRUNK
+    # The record names the trunk that carries the leg, whatever the default trunk is.
+    assert leg["outboundTrunkId"] == NUMBER_TRUNK
     assert db.lifecycle(leg_id) == ["create", "start", "end"]
     assert db.lifecycle(BROWSER_CALL_ID) == ["end"]
 
 
-def test_accepted_consult_moves_the_human_segment_onto_a_bridged_call(monkeypatch):
-    db, builds = _install(monkeypatch)
+@pytest.mark.parametrize("default_trunk", [None, DEFAULT_TRUNK])
+def test_accepted_consult_moves_the_human_segment_onto_a_bridged_call(monkeypatch, default_trunk):
+    db, builds = _install(monkeypatch, default_trunk=default_trunk)
     browser = _browser_session("consultative")
 
     async def body() -> None:
@@ -364,13 +373,28 @@ def test_accepted_consult_moves_the_human_segment_onto_a_bridged_call(monkeypatc
     assert "transferConsultation" not in bridged["metadata"]["aplisay"]
     assert bridged["parentId"] == BROWSER_CALL_ID
     assert (bridged["callerId"], bridged["calledId"]) == (CLI, TARGET)
-    assert bridged["outboundTrunkId"] == CHARGEABLE_TRUNK
+    assert db.created[consult_id]["outboundTrunkId"] == NUMBER_TRUNK
+    assert bridged["outboundTrunkId"] == NUMBER_TRUNK
     assert bridged["platformCallId"] == db.created[consult_id]["platformCallId"]
     # Each record ends exactly once: a second end would re-stamp endedAt and
     # bill the bridged minutes to the consultation record again.
     assert db.lifecycle(consult_id) == ["create", "start", "end"]
     assert db.lifecycle(bridged_id) == ["create", "start", "end"]
     assert db.lifecycle(BROWSER_CALL_ID) == ["end"]
+
+
+def test_a_leg_through_a_registration_records_no_trunk(monkeypatch):
+    monkeypatch.setenv("APLISAY_OUTBOUND_TRUNK_ID", DEFAULT_TRUNK)
+    through_registration = cs._WebrtcEgress(
+        caller_id="441632960001", aplisay_id=NUMBER_TRUNK, registration_endpoint_id="reg-1",
+    )
+    assert cs._carrying_trunk_id(through_registration) is None
+    assert cs._carrying_trunk_id(cs._WebrtcEgress(caller_id="8092", registration_endpoint_id="reg-1")) is None
+
+
+def test_a_leg_that_names_no_trunk_records_none(monkeypatch):
+    monkeypatch.setenv("APLISAY_OUTBOUND_TRUNK_ID", DEFAULT_TRUNK)
+    assert cs._carrying_trunk_id(cs._WebrtcEgress(caller_id="441632960001")) is None
 
 
 def test_a_leg_that_drops_mid_hand_over_still_ends_its_bridged_record(monkeypatch):
