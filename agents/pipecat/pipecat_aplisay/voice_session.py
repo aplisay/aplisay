@@ -1622,6 +1622,7 @@ async def _build_realtime(
         # external vendor's voice, which the Live API would refuse.
         llm = build_gpt_live_service(
             api_key=_require_env("OPENAI_API_KEY"),
+            model=model_id.split("/", 1)[1],
             voice=None if requested_tts_vendor else (options.get("tts") or {}).get("voice"),
             session=gpt_live,
         )

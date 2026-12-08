@@ -131,6 +131,7 @@ test("model ids: only the GPT-Live rows, on the livekit handler", () => {
   assert.equal(isGptLiveModelId("OpenAI/GPT-Live-2"), true);
   assert.equal(isGptLiveModelId("openai/gpt-realtime"), false);
   assert.equal(isGptLiveModelName("livekit:openai/gpt-live-1"), true);
+  assert.equal(isGptLiveModelName("livekit:openai/gpt-live-1.1"), true);
   assert.equal(isGptLiveModelName("livekit:openai/gpt-realtime"), false);
   assert.equal(isGptLiveModelName("pipecat:openai/gpt-live-1"), false);
   assert.equal(isGptLiveModelName(undefined), false);

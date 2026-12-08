@@ -7,16 +7,18 @@ import { applySipIdentity, type SipIdentity } from "./sip-identity.js";
 const { LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET, LIVEKIT_SIP_USERNAME, LIVEKIT_SIP_PASSWORD } = process.env;
 
 /**
- * The DB `Trunk.id` of our chargeable public outbound trunk — stamped onto
- * `Call.outboundTrunkId` for CARRIED (non-registration) outbound legs so the
- * server's destination-billing gate (`Trunk.chargeable`) fires. A
- * registration-originated leg egresses the customer's own B2BUA (their PBX, never
- * our carrier), so it is NOT stamped. If `APLISAY_OUTBOUND_TRUNK_ID` is unset the
- * helper returns undefined → nothing is destination-charged (fail-safe).
+ * The trunk id to record on an outbound leg's call (`Call.outboundTrunkId`): the
+ * trunk the leg names to the SBC in `X-Aplisay-Trunk`, which is the trunk that
+ * carries it. The server charges the leg by destination only when that trunk is
+ * flagged chargeable. A leg through a registration leaves by the customer's own
+ * PBX, so it records none.
  */
-export function chargeableOutboundTrunkId(registrationOriginated?: boolean): string | undefined {
+export function carryingTrunkId(
+  aplisayId: string | null | undefined,
+  registrationOriginated?: boolean,
+): string | undefined {
   if (registrationOriginated) return undefined;
-  return process.env.APLISAY_OUTBOUND_TRUNK_ID || undefined;
+  return aplisayId || undefined;
 }
 
 function sipIdentityFor(

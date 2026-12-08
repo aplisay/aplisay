@@ -128,15 +128,14 @@ class _WebrtcEgress:
     srtp: Optional[bool] = None
 
 
-def _chargeable_outbound_trunk_id(egress: "_WebrtcEgress") -> Optional[str]:
-    """The DB ``Trunk.id`` of our chargeable public outbound trunk, for the
-    server's destination-billing gate (``Trunk.chargeable``). Set only when the
-    leg egresses our public SBC (a trunk), NOT a registration B2BUA (the
-    customer's own PBX, never our carrier). Unset ``APLISAY_OUTBOUND_TRUNK_ID`` env
-    → ``None`` (fail-safe: nothing is destination-charged)."""
-    if egress.registration_endpoint_id or not egress.aplisay_id:
+def _carrying_trunk_id(egress: "_WebrtcEgress") -> Optional[str]:
+    """The trunk id to record on the leg's call: the trunk the leg names to the
+    SBC in ``X-Aplisay-Trunk``, which is the trunk that carries it. The server
+    charges the leg by destination only when that trunk is flagged chargeable.
+    A leg through a registration leaves by the customer's own PBX: none."""
+    if egress.registration_endpoint_id:
         return None
-    return os.environ.get("APLISAY_OUTBOUND_TRUNK_ID") or None
+    return egress.aplisay_id or None
 
 
 @dataclass
@@ -2452,11 +2451,14 @@ class CallSession:
         # the discriminator _resolve_webrtc_egress uses. Ownership of the
         # registration is validated there; here it only decides whose minutes are
         # at risk, so a bogus UUID buys nothing: egress resolution still fails.
+        # That holds on a browser call only. On a phone call the leg leaves by
+        # the call's own egress whatever callerId says, so callerId does not
+        # change how the leg is judged.
         caller_id_arg = str(args.get("callerId") or "")
         egress_is_registration = (
             bool(self.registration_endpoint_id)
             or self.registration_originated
-            or bool(_UUID_RE.match(caller_id_arg))
+            or (self.is_webrtc_origin and bool(_UUID_RE.match(caller_id_arg)))
         )
         decision = await authorise_destination(
             number=str(args.get("number") or ""),
@@ -2971,7 +2973,7 @@ class CallSession:
         try:
             leg_call, leg_session_id = await self._create_bridge_call(
                 caller_id=egress.caller_id, destination=destination, consult=False,
-                outbound_trunk_id=_chargeable_outbound_trunk_id(egress),
+                outbound_trunk_id=_carrying_trunk_id(egress),
             )
         except Exception as e:  # noqa: BLE001
             await self._background_transfer_failed(
@@ -3118,7 +3120,7 @@ class CallSession:
             await self._background_transfer_failed(TRANSFER_NOT_PLACED, f"egress resolution failed: {e}")
             return
 
-        outbound_trunk_id = _chargeable_outbound_trunk_id(egress)
+        outbound_trunk_id = _carrying_trunk_id(egress)
         try:
             leg_call, leg_session_id = await self._create_bridge_call(
                 caller_id=egress.caller_id, destination=destination, consult=True,

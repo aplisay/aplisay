@@ -146,6 +146,10 @@ def test_xai_output_speed():
         ("inworld", {"inworld": {"speakingRate": 1.3}}),
         ("respeecher", None),
         (None, None),
+        # The names GET /voices returned on 2026-12-08.
+        ("Eleven Labs", {"elevenLabs": {"speed": 1.2}}),
+        ("Cartesia", {"cartesia": {"generationConfig": {"speed": 1.3}}}),
+        ("Inworld", {"inworld": {"speakingRate": 1.3}}),
     ],
 )
 def test_ultravox_overrides_by_provider(provider, expected):

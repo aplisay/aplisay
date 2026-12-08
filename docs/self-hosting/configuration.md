@@ -258,7 +258,7 @@ Phone numbers, trunks and SIP registrations.
 
 | Variable | Components | Default | Description |
 |---|---|---|---|
-| `APLISAY_OUTBOUND_TRUNK_ID` | API, LiveKit, Pipecat |  | Trunk id that outbound and carried legs leave on, for billing and outbound call authorisation. Set the same value on the API and both workers. |
+| `APLISAY_OUTBOUND_TRUNK_ID` | API |  | Trunk id tried first for the outside legs of phone system calls, before the trunk of the number shown. Agent calls do not use it: they are judged and charged on the trunk that carries them. |
 | `REGSERVER_REGISTRAR` | API |  | Host name customers' PBXes register to. Unset means registrar accounts cannot be created. Permanent once the first account exists. |
 | `PBX_REGISTRAR_DOMAIN` | API |  | Host name desk phones of the phone system register to. Unset means REGSERVER_REGISTRAR is used. Permanent once the first phone line exists. |
 | `PBX_RELEASE` | API |  | Which phone system features the API accepts: 1, 1c, 2, 3 or 4. Unset means 1. An organisation also needs the phoneSystem capability. |

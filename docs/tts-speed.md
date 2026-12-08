@@ -58,6 +58,9 @@ and places the speed there:
 Notes:
 
 - The agent needs an explicit `options.tts.voice`. With the default voice, the speed is ignored.
+- The voice list (`GET /models/{modelName}/voices/{locale}`) gives each Ultravox voice's `provider`,
+  as Ultravox names it (for example `Inworld`, `Eleven Labs`, `Cartesia`), so you can see which range
+  applies.
 - A failed lookup costs the speed, never the call.
 - `vendorSpecific.ultravox.voiceOverrides` wins over `options.tts.speed` on all three stacks.
 - See https://docs.ultravox.ai/api-reference/calls/calls-post.

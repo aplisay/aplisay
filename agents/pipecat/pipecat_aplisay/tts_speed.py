@@ -32,7 +32,7 @@ TTS_SPEED_RANGES: dict[str, tuple[float, float]] = {
 #: Ultravox provider -> (voiceOverrides key, range, body builder). Same table as
 #: ``ultravoxSpeedOverrides`` in lib/tts-speed.js and the LiveKit plugin's voice_speed.ts.
 _ULTRAVOX_SPEED_FIELDS: dict[str, tuple[str, tuple[float, float], Any]] = {
-    "eleven_labs": ("elevenLabs", (0.7, 1.2), lambda s: {"speed": s}),
+    "elevenlabs": ("elevenLabs", (0.7, 1.2), lambda s: {"speed": s}),
     "cartesia": ("cartesia", (0.6, 1.5), lambda s: {"generationConfig": {"speed": s}}),
     "lmnt": ("lmnt", (0.25, 2.0), lambda s: {"speed": s}),
     "google": ("google", (0.25, 2.0), lambda s: {"speakingRate": s}),
@@ -98,7 +98,8 @@ def warn_tts_speed_unsupported(agent: dict, where: str) -> None:
 def ultravox_speed_overrides(provider: Optional[str], speed: float) -> Optional[dict]:
     """``voiceOverrides`` for ``speed`` on a voice backed by ``provider``, or None
     when that provider has no speed field."""
-    field = _ULTRAVOX_SPEED_FIELDS.get((provider or "").lower())
+    # GET /voices says ``Eleven Labs``; its filter and docs say ``eleven_labs``.
+    field = _ULTRAVOX_SPEED_FIELDS.get(re.sub(r"[\s_-]", "", (provider or "").lower()))
     if field is None:
         return None
     key, bounds, build = field
