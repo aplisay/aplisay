@@ -58,7 +58,7 @@ Requires \`voice:read\`.`,
         name: 'modelName',
         required: false,
         schema: { type: 'string' },
-        description: 'Only voices this model can speak, e.g. `pipecat:openai/gpt-live-1`.',
+        description: 'Only voices this model can speak, e.g. `pipecat:openai/gpt-live-1.1`.',
       },
       {
         in: 'query',

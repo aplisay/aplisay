@@ -499,10 +499,12 @@ class AplisayOpenAILiveLLMService(OpenAILiveLLMService):
 def build_gpt_live_service(
     *,
     api_key: str,
+    model: str,
     voice: Optional[str],
     session: GptLiveSession,
 ) -> AplisayOpenAILiveLLMService:
-    """Construct the service for one session from its resolved composition."""
+    """Construct the service for one session from its resolved composition.
+    ``model`` is the live model as OpenAI names it (``gpt-live-1.1``)."""
     delegate = session.delegate
     delegation: Optional[ResponsesDelegation] = None
     client_delegate: Optional[ClientDelegate] = None
@@ -538,6 +540,8 @@ def build_gpt_live_service(
     llm = AplisayOpenAILiveLLMService(
         api_key=api_key,
         settings=AplisayOpenAILiveLLMService.Settings(
+            # Upstream defaults to gpt-live-1, so every row must name its model.
+            model=model,
             system_instruction=session.voice_instructions,
             voice=voice,
         ),

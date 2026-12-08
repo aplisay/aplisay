@@ -36,6 +36,7 @@ from pipecat_aplisay.usage import UsageMeteringObserver, usage_vendors
 live_service = pytest.importorskip("pipecat_aplisay.gpt_live_service")
 
 GPT_LIVE = "pipecat:openai/gpt-live-1"
+GPT_LIVE_1_1 = "pipecat:openai/gpt-live-1.1"
 DELEGATE_ID = "22222222-2222-4222-8222-222222222222"
 
 
@@ -282,8 +283,8 @@ def _session(spec: DelegateSpec | None = None, **kwargs) -> GptLiveSession:
     return GptLiveSession(**defaults)
 
 
-def _build(session: GptLiveSession, voice: str | None = None):
-    llm = live_service.build_gpt_live_service(api_key="sk-test", voice=voice, session=session)
+def _build(session: GptLiveSession, voice: str | None = None, model: str = "gpt-live-1"):
+    llm = live_service.build_gpt_live_service(api_key="sk-test", model=model, voice=voice, session=session)
     sent: list[dict] = []
 
     async def capture(payload):
@@ -412,6 +413,35 @@ def test_an_external_tts_vendor_falls_back_to_the_native_default_voice(monkeypat
             system_prompt="sys", gpt_live=_session()))
     assert seen["voice"] is None
     assert usage_vendors(agent, GPT_LIVE)["tts"]["vendor"] == "openai"
+
+
+@pytest.mark.parametrize("model_name,model", [(GPT_LIVE, "gpt-live-1"), (GPT_LIVE_1_1, "gpt-live-1.1")])
+def test_the_worker_runs_the_model_the_row_names(monkeypatch, model_name, model):
+    from pipecat_aplisay import voice_session
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    seen: dict = {}
+
+    def fake_build(**kwargs):
+        seen.update(kwargs)
+        raise _Stop
+
+    monkeypatch.setattr(live_service, "build_gpt_live_service", fake_build)
+    with pytest.raises(_Stop):
+        asyncio.run(voice_session.build_voice_session(
+            transport=None, model_name=model_name, agent={}, metadata={}, tools=[],
+            system_prompt="sys", gpt_live=_session()))
+    assert seen["model"] == model
+
+
+def test_session_start_names_the_live_model():
+    from pipecat.adapters.llm.schemas.tools_schema import ToolsSchema
+    from pipecat.processors.aggregators.llm_context import LLMContext
+
+    llm, sent = _build(_session(), model="gpt-live-1.1")
+    llm._context = LLMContext([], tools=ToolsSchema(standard_tools=[]))
+    asyncio.run(llm._send_session_config())
+    assert sent[0]["session"]["model"] == "gpt-live-1.1"
 
 
 def test_injection_shim_events_in_responses_mode():

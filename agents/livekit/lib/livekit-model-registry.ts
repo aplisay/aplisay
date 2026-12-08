@@ -29,7 +29,9 @@ export const LIVEKIT_REALTIME_MODEL_ROWS: ReadonlyArray<
 > = [
   ["openai", "gpt-realtime", "OpenAI (Livekit realtime)"],
   // A full-duplex voice model with a text backend; see lib/gpt-live.ts and docs/gpt-live.md.
-  ["openai", "gpt-live-1", "OpenAI GPT-Live (Livekit realtime)", { externalTts: false, delegation: true }],
+  ["openai", "gpt-live-1.1", "OpenAI GPT-Live 1.1 (Livekit realtime)", { externalTts: false, delegation: true }],
+  // OpenAI shuts gpt-live-1 down on 2027-06-01: alias it to 1.1 (LIVEKIT_MODEL_ALIASES) before then.
+  ["openai", "gpt-live-1", "OpenAI GPT-Live 1 (Livekit realtime, deprecated)", { externalTts: false, delegation: true }],
   ["ultravox", "ultravox-70b", "Ultravox 70B (Livekit realtime)"],
   ["ultravox", "ultravox-v0.6", "Ultravox 0.6 (Livekit realtime)"],
   ["ultravox", "ultravox-v0.6-gemma3-27b", "Ultravox 0.6 (Livekit realtime)"],

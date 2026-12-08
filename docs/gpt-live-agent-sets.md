@@ -20,7 +20,7 @@ and execution; you define the agents and their relationships.
 
 This guide walks through all three patterns using a fictional cycle shop.
 The examples target a deployment with the GPT-Live API and Pipecat worker
-support enabled. `livekit:openai/gpt-live-1` works the same way, with the
+support enabled. `livekit:openai/gpt-live-1.1` works the same way, with the
 differences listed in [gpt-live.md](gpt-live.md#on-the-livekit-worker). Model availability and permissions are specific to your
 deployment; check `GET /models` before creating the set.
 
@@ -30,7 +30,7 @@ There are two roles:
 
 | Set member | Responsibility | Configuration |
 |---|---|---|
-| Voice agent | Listen, speak, maintain the persona and decide when to delegate | `modelName: "pipecat:openai/gpt-live-1"`, voice prompt and audio options |
+| Voice agent | Listen, speak, maintain the persona and decide when to delegate | `modelName: "pipecat:openai/gpt-live-1.1"`, voice prompt and audio options |
 | Backend text agent | Reason, look things up, use tools and produce an answer to speak | A `text:` model, backend prompt, functions and model options |
 
 The connection is a builtin function on the voice agent:
@@ -88,7 +88,7 @@ curl --fail-with-body --silent --show-error \
   "$APLISAY_API_BASE/models" \
   -H "Authorization: Bearer $APLISAY_TOKEN" > models.json
 
-jq '.["pipecat:openai/gpt-live-1"]' models.json
+jq '.["pipecat:openai/gpt-live-1.1"]' models.json
 jq -r 'keys[] | select(startswith("text:"))' models.json
 ```
 
@@ -98,7 +98,7 @@ reports `hasExternalTts: false`: GPT-Live uses its own voices. This guide uses
 
 ```bash
 curl --fail-with-body --silent --show-error \
-  "$APLISAY_API_BASE/models/pipecat:openai/gpt-live-1/voices/any" \
+  "$APLISAY_API_BASE/models/pipecat:openai/gpt-live-1.1/voices/any" \
   -H "Authorization: Bearer $APLISAY_TOKEN"
 ```
 
@@ -114,7 +114,7 @@ available OpenAI text model suitable for native delegation.
     {
       "label": "reception",
       "name": "Cycle shop reception",
-      "modelName": "pipecat:openai/gpt-live-1",
+      "modelName": "pipecat:openai/gpt-live-1.1",
       "prompt": "You are Sam at the fictional Riverside Cycles demo shop. Be warm and brief. Delegate shop facts and requests needing tools to the backend. Tell the caller when you are checking. Never invent opening hours or claim a booking has been made.",
       "options": {
         "tts": { "voice": "marin" },
@@ -395,7 +395,7 @@ delegation prompts a brief spoken apology.
 
 For a set that already uses text specialists, the integration is small:
 
-1. Change the voice member's model to `pipecat:openai/gpt-live-1` and select a
+1. Change the voice member's model to `pipecat:openai/gpt-live-1.1` and select a
    GPT-Live voice. Remove external STT/TTS configuration that is specific to
    the previous voice stack; `voiceMode` must be `realtime` or unset.
 2. Add or select a text member to own general reasoning and tools. Give it
@@ -495,7 +495,7 @@ alongside a worker with GPT-Live support, and that worker's OpenAI project
 must have GPT-Live access. A model appearing in `GET /models` confirms the
 API surface; a real call verifies worker configuration and provider access.
 To run a set on LiveKit, change the voice member to
-`livekit:openai/gpt-live-1` if your deployment advertises it. GPT-Live handovers restart the agent stack and carry transcript
+`livekit:openai/gpt-live-1.1` if your deployment advertises it. GPT-Live handovers restart the agent stack and carry transcript
 context into the new agent; ordinary worker transfer restrictions still
 apply.
 
