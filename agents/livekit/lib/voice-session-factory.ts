@@ -660,7 +660,8 @@ function createGptLiveSession(
   }
 
   const liveModel = new openai.realtime.GPTLiveModel({
-    model: parseProviderModelName(modelName)?.split("/").pop() || undefined,
+    // An agent saved on a retired id runs as its alias target (LIVEKIT_MODEL_ALIASES).
+    model: resolveLivekitModelId(modelName.replace(/^livekit:/, "")).split("/").pop() || undefined,
     // A custom voice is `{ id }`; `vendorSpecific.openai.live` can still replace it in session.start.
     voice: voiceChoice.voice,
     delegation: spec.mode,

@@ -36,7 +36,7 @@ The Gemini Live rows do not carry the flag. No Live model Google still serves
 accepts a text response modality: the half-cascade models have been
 withdrawn and the native-audio model rejects it.
 
-The GPT-Live rows (`openai/gpt-live-1`) do not carry it either, even though
+The GPT-Live rows (`openai/gpt-live-1.1`, `openai/gpt-live-1`) do not carry it either, even though
 they share the `openai` provider segment with OpenAI Realtime. They are a
 different API: the Live API's `session.start` has no response-modality field,
 and its only output events are audio deltas and the transcript of that audio.
