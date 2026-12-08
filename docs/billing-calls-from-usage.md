@@ -195,12 +195,15 @@ add it when you build a line.
 
 **Destination.** A leg carried out on one of the platform's own trunks
 (`Trunk.chargeable`) has the dialled number on its `voice` row
-(`metadata.destinationRaw`). The card's `destination` line names a tariff. The engine finds the longest matching prefix and adds
+(`metadata.destinationRaw`). The trunk is the one that carries the leg: the
+worker records the trunk it names to the SBC for the leg, and the server checks
+that trunk's flag. The card's `destination` line names a tariff. The engine finds the longest matching prefix and adds
 `callStart + max(minimum, connect + perMinute × minutes)` to the row, with
 the peak or off-peak rate chosen by the call's start time and the duration
 rounded up to the tariff's increment (6 seconds by default). Inbound legs,
 WebRTC legs, REFER transfers and trunks the customer brings are not charged
-this way. See
+this way. On Pipecat, the outside leg of a transfer from a phone call records
+no trunk yet, so it is not charged this way either. See
 [outbound-call-authorisation.md](outbound-call-authorisation.md).
 
 ## Getting the numbers out

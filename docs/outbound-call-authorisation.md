@@ -60,6 +60,29 @@ covering rate card, its `destination` line, the effective tariff, longest-prefix
 match). **If we cannot price the call, we do not carry it** — which also means a
 destination cannot be dialled before it has been added to the tariff deck.
 
+## Which trunk a leg is judged on
+
+An agent's call out, and the outside leg of an agent's transfer, is judged on the
+trunk that carries it. That is the trunk the worker names to the SBC in the
+`X-Aplisay-Trunk` header, and the SBC routes the leg by it:
+
+* a call out (`originate`): the trunk of the number the call shows;
+* a transfer from a phone call: the trunk the call itself is on;
+* a transfer from a browser call: the trunk of the number the transfer shows.
+
+The same trunk is recorded on the leg's call record (`outboundTrunkId`). The leg
+is charged by destination only when that trunk is flagged `chargeable`. So the
+trunk that is judged, the trunk that carries the leg and the trunk that is charged
+are one trunk. A leg through a registration is case 1 and records no trunk.
+
+On the Pipecat worker, the outside leg of a transfer from a phone call records no
+trunk yet. It is judged as above, but it has no destination charge.
+
+The outside leg of a phone system call is dialled by call control on the trunk
+this policy answers. For that leg only, the trunk in `APLISAY_OUTBOUND_TRUNK_ID`,
+when set, is tried before the trunk of the number shown, and the first of the two
+flagged `chargeable` is used.
+
 ## The organisation's outbound policy
 
 An organisation with the phone system capability has its own outbound policy
@@ -298,10 +321,9 @@ Notes:
   protects a cost we cannot undo, so "cannot decide" resolves to "no".
 * **A chargeable trunk with no tariff coverage yet** — everything is refused with
   `not_rateable`. Load the tariff deck before enabling the trunk.
-* **`APLISAY_OUTBOUND_TRUNK_ID` unset** — the platform's public trunk is not
-  identified, so a carried leg resolves to whatever trunk the caller number's
-  `aplisayId` names. This is the same env the workers stamp destination billing
-  from; set it consistently on the API server and both workers.
+* **`APLISAY_OUTBOUND_TRUNK_ID` unset**: the outside leg of a phone system call
+  is judged and dialled on the trunk of the number it shows. Only the API server
+  reads this setting, and only for phone system legs. Agent calls do not use it.
 
 ## Where it is enforced
 
