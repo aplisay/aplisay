@@ -421,7 +421,7 @@ describe('emergency addresses for an organisation\'s own users', () => {
       const decide = (number) => oa.authoriseOutboundDestination(
         { calledId: '+442079460123', organisationId: orgs.on, aplisayId: CARRIER, presentNumber: `+${number}` }, { env: {} },
       );
-      const number = await newNumber();
+      const number = await newNumber({ outbound: true });
       await send(number);
       await carrierSays(number, { state: 'rejected', code: 8, reason: 'Postcode not valid' });
       expect(await decide(number)).toMatchObject({ allowed: false, code: 'emergency_record_rejected' });
