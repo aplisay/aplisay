@@ -138,6 +138,8 @@ const originateCall = (async (req, res) => {
       organisationId: instance.organisationId || agent.organisationId,
       userId: instance.userId || agent.userId,
       aplisayId,
+      // The worker names this trunk to the SBC, so it carries the call.
+      statedTrunkOnly: true,
       registrationOriginated: !!callerPhoneRegistration || !!registrationEgress,
     });
     if (!decision.allowed) {
