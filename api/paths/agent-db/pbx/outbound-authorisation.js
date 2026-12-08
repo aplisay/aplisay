@@ -84,7 +84,7 @@ export default function (logger) {
       },
     },
     responses: {
-      200: { description: 'The decision: `allowed`, and when refused a `code` and a `reason`. With `PBX_HELD_NUMBERS_STAY_INSIDE` set, a destination the platform holds is refused with `destination_held` and an `inside` object (`number`, `trunkId`): place no trunk leg, and deliver the call as a call in to that number on that trunk.', content: { 'application/json': { schema: { type: 'object' } } } },
+      200: { description: 'The decision: `allowed`, and when refused a `code` and a `reason`. With `PBX_HELD_NUMBERS_STAY_INSIDE` set, a destination the platform holds is refused with `destination_held` and an `inside` object (`number`, `trunkId`): place no trunk leg, and deliver the call as a call in to that number on that trunk. Such a leg counts in the calls a minute of the organisation\'s outbound policy. At that limit the answer is `calls_per_minute_limit` with no `inside` object: place no leg and deliver nothing.', content: { 'application/json': { schema: { type: 'object' } } } },
       default: { description: 'An error occurred', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
     },
   };

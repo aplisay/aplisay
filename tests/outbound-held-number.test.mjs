@@ -2,8 +2,10 @@
  * A phone system call to a number the platform holds stays inside it, when
  * the deployment sets PBX_HELD_NUMBERS_STAY_INSIDE. Against the test
  * database: which numbers count as held, what the outbound authorisation
- * answers, what call control's two routes answer, and that with the setting
- * off every answer is as it was. No test places a call.
+ * answers, what call control's two routes answer, that a leg that stays
+ * inside counts in the calls a minute of its organisation's outbound policy,
+ * and that with the setting off every answer is as it was. No test places a
+ * call.
  */
 import { randomUUID } from 'node:crypto';
 import {
@@ -204,13 +206,17 @@ describe('a call to a number the platform holds', () => {
   });
 
   describe('the outbound authorisation', () => {
-    const decide = (extra = {}) => oa.authoriseOutboundDestination(
-      { calledId: OUTSIDE, organisationId: orgs.a, aplisayId: CARRIER, presentNumber: `+${A_SHOWN}`, ...extra }, NO_ENV,
+    const decide = (extra = {}, models = {}) => oa.authoriseOutboundDestination(
+      { calledId: OUTSIDE, organisationId: orgs.a, aplisayId: CARRIER, presentNumber: `+${A_SHOWN}`, ...extra }, { ...NO_ENV, ...models },
     );
     const inside = (digits, trunkId = CARRIER) => ({
       allowed: false, code: 'destination_held', chargeable: false, trunkId: null, destination: `+${digits}`, inside: { number: digits, trunkId },
       reason: expect.stringContaining(digits),
     });
+    const decisions = async (organisationId = orgs.a) => (await db.OutboundEvent.findAll({
+      where: { organisationId }, order: [['at', 'ASC'], ['createdAt', 'ASC']],
+    })).map((row) => row.toJSON());
+    const setPolicy = (outboundPolicy, organisationId = orgs.a) => Organisation.update({ outboundPolicy }, { where: { id: organisationId } });
 
     test('not asked to keep calls inside, it answers for a held number as for any other', async () => {
       const outside = await decide();
@@ -296,14 +302,232 @@ describe('a call to a number the platform holds', () => {
       }
     });
 
-    test('no decision is recorded for a leg that stays inside', async () => {
-      const { OutboundEvent } = db;
-      const count = () => OutboundEvent.count({ where: { organisationId: orgs.a } });
-      const before = await count();
-      await decide({ calledId: `+${B_CARRIED}`, keepHeldInside: true });
-      expect(await count()).toBe(before);
-      await decide({ calledId: `+${B_CARRIED}` });
-      expect(await count()).toBe(before + 1);
+    describe('the calls a minute limit of the outbound policy', () => {
+      const heldLeg = (extra = {}, models = {}) => decide({ calledId: `+${B_CARRIED}`, keepHeldInside: true, ...extra }, models);
+      const usage = (organisationId = orgs.a) => oa.outboundCounts({ organisationId });
+      const atLimit = { allowed: false, code: 'calls_per_minute_limit', limit: 'callsPerMinute' };
+
+      afterEach(async () => {
+        await setPolicy(null);
+        await db.OutboundEvent.destroy({ where: { organisationId: [orgs.b, orgs.c] } });
+      });
+
+      test('a leg that stays inside is recorded as a call started, with nothing of the holder', async () => {
+        expect(await heldLeg()).toEqual(inside(B_CARRIED));
+        const rows = await decisions();
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({
+          organisationId: orgs.a, allowed: true, code: 'destination_held', destination: `+${B_CARRIED}`, destinationClass: 'ukLandline',
+          trunkId: null, releasedBy: null, noticeDay: null,
+        });
+        expect(rows[0].releasedAt).toEqual(rows[0].at);
+        expect(JSON.stringify(rows[0])).not.toContain(orgs.b);
+        expect(JSON.stringify(rows[0])).not.toContain(CARRIER);
+        expect(await decisions(orgs.b)).toEqual([]);
+        expect(await usage()).toEqual({ callsInProgress: 0, callsLastMinute: 1 });
+      });
+
+      test('it never holds a place among the calls in progress', async () => {
+        await setPolicy({ callsInProgress: 1 });
+        for (let i = 0; i < 3; i += 1) expect(await heldLeg()).toEqual(inside(B_CARRIED));
+        expect(await usage()).toEqual({ callsInProgress: 0, callsLastMinute: 3 });
+        // The one place is still free for an outside call, which then holds it.
+        expect(await decide()).toMatchObject({ allowed: true, code: 'ok' });
+        expect(await decide()).toMatchObject({ allowed: false, code: 'calls_in_progress_limit', current: 1 });
+        // A leg that stays inside does not meet that limit.
+        expect(await heldLeg()).toEqual(inside(B_CARRIED));
+        expect(await usage()).toEqual({ callsInProgress: 1, callsLastMinute: 5 });
+      });
+
+      test('a leg that call control reports as not answered never matches it', async () => {
+        const places = await import('../lib/outbound-places.js');
+        const giveBack = () => places.releaseOutboundPlace({ organisationId: orgs.a, number: `+${B_CARRIED}`, eventId: randomUUID() });
+        await heldLeg();
+        const before = await decisions();
+        expect(await giveBack()).toBe(false);
+        expect(await decisions()).toEqual(before);
+        // An outside decision to the same number, made later with the setting off, is the one given back.
+        expect(await decide({ calledId: `+${B_CARRIED}` })).toMatchObject({ allowed: true, code: 'ok' });
+        expect(await usage()).toMatchObject({ callsInProgress: 1 });
+        expect(await giveBack()).toBe(true);
+        expect(await usage()).toMatchObject({ callsInProgress: 0 });
+        const [first, second] = await decisions();
+        expect(first).toEqual(before[0]);
+        expect(second).toMatchObject({ code: 'ok', trunkId: CARRIER, releasedBy: expect.any(String) });
+      });
+
+      test('at the limit the leg is refused, and the answer names no place to deliver it', async () => {
+        await setPolicy({ callsPerMinute: 3 });
+        for (let i = 0; i < 3; i += 1) expect(await heldLeg()).toEqual(inside(B_CARRIED));
+        const refused = await heldLeg();
+        expect(refused).toEqual({
+          allowed: false, code: 'calls_per_minute_limit', chargeable: false, trunkId: null, destination: `+${B_CARRIED}`,
+          limit: 'callsPerMinute', value: 3, current: 3, reason: expect.stringContaining('in the last minute'),
+        });
+        expect(refused).not.toHaveProperty('inside');
+        const rows = await decisions();
+        expect(rows.map((row) => [row.allowed, row.code])).toEqual([
+          [true, 'destination_held'], [true, 'destination_held'], [true, 'destination_held'], [false, 'calls_per_minute_limit'],
+        ]);
+        expect(rows[3]).toMatchObject({ trunkId: null, releasedAt: null, destination: `+${B_CARRIED}` });
+        // A refused leg is not a call started.
+        expect(await usage()).toEqual({ callsInProgress: 0, callsLastMinute: 3 });
+        // A minute on, a leg stays inside again.
+        await db.OutboundEvent.update({ at: new Date(Date.now() - 61_000) }, { where: { organisationId: orgs.a } });
+        expect(await heldLeg()).toEqual(inside(B_CARRIED));
+      });
+
+      test('legs that stay inside and outside calls share the one count', async () => {
+        await setPolicy({ callsPerMinute: 3 });
+        expect(await decide()).toMatchObject({ allowed: true });
+        expect(await heldLeg()).toEqual(inside(B_CARRIED));
+        expect(await decide()).toMatchObject({ allowed: true });
+        expect(await heldLeg()).toMatchObject({ ...atLimit, current: 3 });
+        expect(await decide()).toMatchObject({ ...atLimit, current: 3 });
+        await forgetLegs();
+        expect(await heldLeg()).toEqual(inside(B_CARRIED));
+        expect(await heldLeg({ calledId: `+${B_AGENT}` })).toEqual(inside(B_AGENT));
+        expect(await decide()).toMatchObject({ allowed: true });
+        expect(await decide()).toMatchObject({ ...atLimit, current: 3 });
+        expect(await heldLeg()).toMatchObject({ ...atLimit, current: 3 });
+      });
+
+      test('legs asked for at the same moment cannot pass the limit', async () => {
+        await setPolicy({ callsPerMinute: 3 });
+        const allInside = await Promise.all(Array.from({ length: 12 }, () => heldLeg()));
+        expect(allInside.filter((answer) => answer.code === 'destination_held')).toHaveLength(3);
+        expect(allInside.filter((answer) => answer.code === 'calls_per_minute_limit')).toHaveLength(9);
+        await forgetLegs();
+        const mixed = await Promise.all(Array.from({ length: 12 }, (_, i) => (i % 2 ? heldLeg() : decide())));
+        expect(mixed.filter((answer) => answer.allowed || answer.code === 'destination_held')).toHaveLength(3);
+        expect(mixed.filter((answer) => answer.code === 'calls_per_minute_limit')).toHaveLength(9);
+      });
+
+      test('it takes the organisation\'s lock, and is refused when it cannot have it in time', async () => {
+        const { sequelize } = db.OutboundEvent;
+        let release;
+        let locked;
+        const taken = new Promise((resolve) => { locked = resolve; });
+        const holder = sequelize.transaction(async (transaction) => {
+          await sequelize.query('SELECT pg_advisory_xact_lock(hashtext(:space), hashtext(:organisationId))', {
+            replacements: { space: 'outbound_policy', organisationId: orgs.a }, transaction,
+          });
+          locked();
+          await new Promise((resolve) => { release = resolve; });
+        });
+        await taken;
+        try {
+          const refused = await heldLeg({}, { lockWaitMs: 200, log });
+          expect(refused).toEqual({
+            allowed: false, code: 'outbound_policy_unavailable', chargeable: false, trunkId: null, destination: `+${B_CARRIED}`,
+            reason: expect.stringContaining('busy'),
+          });
+          expect(await decisions()).toEqual([]);
+        } finally {
+          release();
+          await holder;
+        }
+        expect(await heldLeg()).toEqual(inside(B_CARRIED));
+      });
+
+      test('a leg whose count cannot be made or written is refused', async () => {
+        const { OutboundEvent } = db;
+        const stub = (methods) => ({ sequelize: OutboundEvent.sequelize, count: (...args) => OutboundEvent.count(...args), create: (...args) => OutboundEvent.create(...args), ...methods });
+        const unavailable = { allowed: false, code: 'outbound_policy_unavailable', chargeable: false, trunkId: null };
+        const broken = () => { throw new Error('the database is away'); };
+        for (const methods of [{ count: broken }, { create: broken }, { count: async () => NaN }]) {
+          const refused = await heldLeg({}, { OutboundEvent: stub(methods), log });
+          expect(refused).toMatchObject(unavailable);
+          expect(refused).not.toHaveProperty('inside');
+        }
+        expect(await usage()).toEqual({ callsInProgress: 0, callsLastMinute: 0 });
+      });
+
+      test('no other rule of the outbound policy is put to it', async () => {
+        // An hours rule for one minute of a day that is not today, in any time zone.
+        const today = new Date().getUTCDay() || 7;
+        const hours = { timeZone: 'Europe/London', days: [((today + 2) % 7) + 1], from: '03:00', to: '03:01' };
+        const closes = [
+          [{ classes: { ukLandline: false } }, 'destination_class'],
+          [{ hours }, 'outside_hours'],
+          [{ callsInProgress: 0 }, 'calls_in_progress_limit'],
+          [{ spendPerDayMicros: 0 }, 'daily_spend_limit'],
+          [{ spendPerMonthMicros: 0 }, 'monthly_spend_limit'],
+        ];
+        for (const [policy, code] of closes) {
+          await setPolicy(policy);
+          expect({ code, decision: await decide() }).toMatchObject({ code, decision: { allowed: false, code } });
+          expect({ code, decision: await heldLeg() }).toEqual({ code, decision: inside(B_CARRIED) });
+        }
+        await setPolicy(null);
+        await Organisation.update({ balance: 0 }, { where: { id: orgs.a } });
+        try {
+          expect(await decide()).toMatchObject({ allowed: false, code: 'balance_empty' });
+          expect(await heldLeg()).toEqual(inside(B_CARRIED));
+        } finally {
+          await Organisation.update({ balance: null }, { where: { id: orgs.a } });
+        }
+      });
+
+      test('a leg the emergency address record rule stops is not counted', async () => {
+        const setState = (emergencyRecordState) => PhoneNumber.update({ emergencyRecordState }, { where: { number: A_SHOWN, organisationId: orgs.a } });
+        await setPolicy({ callsPerMinute: 1 });
+        await setState('rejected');
+        try {
+          for (let i = 0; i < 3; i += 1) expect(await heldLeg()).toMatchObject({ allowed: false, code: 'emergency_record_rejected' });
+          expect(await decisions()).toEqual([]);
+        } finally {
+          await setState(null);
+        }
+        expect(await heldLeg()).toEqual(inside(B_CARRIED));
+      });
+
+      test('the first leg refused at the limit on a day sends the organisation\'s notice', async () => {
+        const sent = [];
+        const notify = async (organisation, notice) => { sent.push({ organisationId: organisation.id, code: notice.code }); return true; };
+        await setPolicy({ callsPerMinute: 1 });
+        expect(await heldLeg({}, { notify })).toEqual(inside(B_CARRIED));
+        expect(sent).toEqual([]);
+        expect(await heldLeg({}, { notify })).toMatchObject(atLimit);
+        expect(await heldLeg({}, { notify })).toMatchObject(atLimit);
+        expect(sent).toEqual([{ organisationId: orgs.a, code: 'calls_per_minute_limit' }]);
+      });
+
+      test('the policy\'s reports count it as a call started, and never list it as a refusal', async () => {
+        const { outboundNow } = await import('../lib/outbound-now.js');
+        const now = async () => outboundNow(await Organisation.findByPk(orgs.a));
+        const refusals = () => oa.outboundNotices({ organisationId: orgs.a, since: new Date(Date.now() - 3_600_000) });
+        await setPolicy({ callsPerMinute: 2 });
+        expect(await now()).toMatchObject({ blocked: false, reasons: [] });
+        await heldLeg();
+        await heldLeg();
+        expect(await refusals()).toEqual([]);
+        expect(await now()).toMatchObject({
+          blocked: true, reasons: [{ code: 'calls_per_minute_limit', scope: 'all', limit: 'callsPerMinute', value: 2, current: 2 }],
+        });
+        expect(await heldLeg()).toMatchObject(atLimit);
+        expect(await refusals()).toMatchObject([{ code: 'calls_per_minute_limit', count: 1, limit: true }]);
+      });
+
+      test('an organisation without the phone system has no outbound policy, so its legs are not counted', async () => {
+        const answers = [];
+        for (let i = 0; i < 12; i += 1) answers.push(await heldLeg({ organisationId: orgs.c, presentNumber: null }));
+        expect(answers).toEqual(answers.map(() => inside(B_CARRIED)));
+        expect(await decisions(orgs.c)).toEqual([]);
+      });
+
+      test('not asked to keep calls inside, nothing more is recorded and no answer changes', async () => {
+        const outside = await decide();
+        expect(await decide({ calledId: `+${B_CARRIED}` })).toEqual({ ...outside, destination: `+${B_CARRIED}` });
+        expect((await decisions()).map((row) => [row.allowed, row.code, row.trunkId, row.releasedAt])).toEqual([
+          [true, 'ok', CARRIER, null], [true, 'ok', CARRIER, null],
+        ]);
+        expect(await usage()).toEqual({ callsInProgress: 2, callsLastMinute: 2 });
+        // On a trunk that is not chargeable no decision is recorded, as before.
+        await forgetLegs();
+        expect(await decide({ calledId: `+${A_OWN}`, aplisayId: OWN_A, presentNumber: null })).toMatchObject({ chargeable: false, trunkId: OWN_A });
+        expect(await decisions()).toEqual([]);
+      });
     });
   });
 
@@ -447,6 +671,79 @@ describe('a call to a number the platform holds', () => {
     test('with the setting off, a call to a number takes no count', async () => {
       expect(await plan({ ...callIn, hop: 6 })).toMatchObject({ action: 'ring', organisationId: orgs.b });
       expect(await plan({ ...callIn, calledNumber: B_AGENT, hop: 99 })).toMatchObject({ action: 'agent' });
+    });
+
+    describe('the calls a minute limit', () => {
+      const setLimit = (callsPerMinute, ids = [orgs.a, orgs.b]) => Organisation.update(
+        { outboundPolicy: callsPerMinute === null ? null : { callsPerMinute } }, { where: { id: ids } },
+      );
+      const codes = async (organisationId) => (await db.OutboundEvent.findAll({ where: { organisationId }, order: [['at', 'ASC']] }))
+        .map((row) => row.code);
+
+      afterEach(async () => {
+        await setLimit(null);
+        await db.OutboundEvent.destroy({ where: { organisationId: orgs.b } });
+      });
+
+      test('with the setting on, a leg to a held number is refused at the limit, with no place to deliver it', async () => {
+        await setLimit(2);
+        on();
+        expect(await authorise(leg(`+${B_CARRIED}`))).toMatchObject({ code: 'destination_held', inside: { number: B_CARRIED, trunkId: CARRIER } });
+        // A leg with no line, such as a forward of a call in.
+        expect(await authorise({ calledId: `+${B_AGENT}`, organisationId: orgs.a })).toMatchObject({ code: 'destination_held' });
+        const refused = await authorise(leg(`+${B_CARRIED}`));
+        expect(refused).toMatchObject({
+          status: 200, allowed: false, code: 'calls_per_minute_limit', chargeable: false, trunkId: null, limit: 'callsPerMinute', value: 2, current: 2,
+        });
+        expect(refused).not.toHaveProperty('inside');
+        // An outside leg meets the same count.
+        expect(await authorise(leg(OUTSIDE))).toMatchObject({ allowed: false, code: 'calls_per_minute_limit', current: 2 });
+        expect(await codes(orgs.a)).toEqual(['destination_held', 'destination_held', 'calls_per_minute_limit', 'calls_per_minute_limit']);
+      });
+
+      test('with the setting off, a leg to a held number is recorded as the outside leg it is', async () => {
+        await setLimit(2);
+        expect(await authorise(leg(`+${B_CARRIED}`))).toMatchObject({ allowed: true, code: 'ok', trunkId: CARRIER });
+        expect(await authorise(leg(`+${B_CARRIED}`))).toMatchObject({ allowed: true, code: 'ok', trunkId: CARRIER });
+        expect(await authorise(leg(`+${B_CARRIED}`))).toMatchObject({ allowed: false, code: 'calls_per_minute_limit' });
+        expect(await codes(orgs.a)).toEqual(['ok', 'ok', 'calls_per_minute_limit']);
+      });
+
+      test('two held numbers that forward to each other are cut at the limit when no count is sent', async () => {
+        const A_LOOP = ddi(21);
+        const B_LOOP = ddi(22);
+        const forwarding = async (organisationId, digits, own, forwardTo) => {
+          const entry = await db.DirectoryEntry.create({ organisationId, kind: 'team', name: `Forward ${digits}` });
+          const extension = await db.Extension.create({ organisationId, entryId: entry.id, number: digits, type: 'forward', forwardTo });
+          await number(own, organisationId, CARRIER, { extensionId: extension.id });
+        };
+        await forwarding(orgs.a, '310', A_LOOP, `+${B_LOOP}`);
+        await forwarding(orgs.b, '320', B_LOOP, `+${A_LOOP}`);
+        await setLimit(3);
+        on();
+
+        // What call control does with each answer, with no hand-over count.
+        const trail = [];
+        let request = { kind: 'number', calledNumber: A_LOOP, trunkId: CARRIER, callerId: '+447700900123' };
+        for (let step = 0; step < 40 && request; step += 1) {
+          const handed = await plan(request);
+          expect(handed).toMatchObject({ action: 'forward' });
+          const { number: calledId, fallbackPresentNumber: presentNumber } = handed.forward;
+          const answer = await authorise({ calledId, organisationId: handed.organisationId, presentNumber });
+          trail.push([handed.organisationId, answer.code]);
+          request = answer.inside
+            ? { kind: 'number', calledNumber: answer.inside.number, trunkId: answer.inside.trunkId, callerId: presentNumber }
+            : null;
+        }
+        // Each organisation places every second leg, and the first to reach its limit ends the chain.
+        expect(trail).toEqual([
+          [orgs.a, 'destination_held'], [orgs.b, 'destination_held'],
+          [orgs.a, 'destination_held'], [orgs.b, 'destination_held'],
+          [orgs.a, 'destination_held'], [orgs.b, 'destination_held'],
+          [orgs.a, 'calls_per_minute_limit'],
+        ]);
+        expect(await codes(orgs.b)).toEqual(['destination_held', 'destination_held', 'destination_held']);
+      });
     });
   });
 
