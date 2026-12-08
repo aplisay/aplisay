@@ -2452,11 +2452,14 @@ class CallSession:
         # the discriminator _resolve_webrtc_egress uses. Ownership of the
         # registration is validated there; here it only decides whose minutes are
         # at risk, so a bogus UUID buys nothing: egress resolution still fails.
+        # That holds on a browser call only. On a phone call the leg leaves by
+        # the call's own egress whatever callerId says, so callerId does not
+        # change how the leg is judged.
         caller_id_arg = str(args.get("callerId") or "")
         egress_is_registration = (
             bool(self.registration_endpoint_id)
             or self.registration_originated
-            or bool(_UUID_RE.match(caller_id_arg))
+            or (self.is_webrtc_origin and bool(_UUID_RE.match(caller_id_arg)))
         )
         decision = await authorise_destination(
             number=str(args.get("number") or ""),
