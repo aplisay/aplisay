@@ -417,8 +417,8 @@ voiceblender's own variable names.
   change it. On a plain RTP leg voiceblender sends its audio to whoever last
   sent that port a packet. Open the range only to where audio comes from.
 - **Stopping.** A preStop hook holds the pod while the engine has calls, for
-  at most `ENGINE_DRAIN_SECONDS`. voiceblender has no drain mode: new calls
-  still arrive at a pod that is waiting to stop.
+  at most `ENGINE_DRAIN_SECONDS`. The hook does not use voiceblender's drain
+  mode: new calls still arrive at a pod that is waiting to stop.
 - **The engine runs as a user that is not root, with a read-only root file
   system.** This was run with an image built from voiceblender's source. It
   was not run with the Docker Hub image.

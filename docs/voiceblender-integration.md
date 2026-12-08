@@ -16,14 +16,16 @@ alongside the existing FreeSWITCH and Daily ones.
 Deploys pin the upstream image `vpbx/voiceblender:1.0.1` on Docker Hub.
 Upstream publishes images there, not on `ghcr.io`, and from 0.8 on its image
 tags have no leading `v`. The gateway was written against upstream v0.16 and
-has been run against v1.0.1.
+has been run against v1.0.1. Use an engine from v1.0.0 on. An older engine
+can remove the wrong agent when it cleans up a stopped one, which breaks a
+hand-back to an agent. It also has no SRTP on SIP legs.
 
 The pin is in four places:
 `agents/pipecat/docker-compose.yml`, `agents/pipecat/docker-compose.dev.yml`,
 `agents/pipecat/deploy/gcp/docker-compose.gcp.yml` and
 `agents/pipecat/deploy/k8s/overlays/voiceblender/daemonset.yaml`.
 
-Upstream behaviour that matters to us at v0.16:
+Upstream behaviour that matters to us:
 
 - `POST /v1/legs` takes `custom_data` (any JSON, at most 1024 bytes by
   default). It is echoed on every event for the leg. Earlier gateway code sent
@@ -44,6 +46,11 @@ Upstream behaviour that matters to us at v0.16:
 - An interruption frame from the worker now flushes agent audio that
   voiceblender has buffered but not yet played.
 - Inbound `REGISTER` is refused unless a client accepts it. We do not use it.
+- From v1.0.0 the engine has SRTP on SIP legs, with the keys in the SDP
+  (SDES). With its default, `SIP_SRTP=optional`, it answers an SRTP offer
+  with SRTP and a plain offer with plain RTP. A call out offers SRTP only
+  when the request sets `"srtp": true` on `POST /v1/legs`. An older engine
+  does not read that field and offers plain RTP.
 
 
 ## Why this exists
