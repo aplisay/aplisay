@@ -25,6 +25,7 @@ describe('Ultravox voice catalogue', () => {
       '/voices?cursor=2': page([
         { voiceId: 'id-lisa', name: 'Lisa', description: 'Voice cloned at 2026-10-02', provider: 'Eleven Labs' },
         { voiceId: 'id-long', name: 'A voice name of more than twenty', description: '', provider: 'Cartesia' },
+        { voiceId: 'id-none', name: 'Unplaced', description: 'No provider' },
       ]),
     };
     const requested = [];
@@ -35,9 +36,10 @@ describe('Ultravox voice catalogue', () => {
     expect(tree).toEqual({
       ultravox: {
         any: [
-          { name: 'Mark', description: 'Mark - Energetic', gender: 'unknown' },
-          { name: 'Lisa', description: 'Lisa - Voice cloned at 2026-10-02', gender: 'unknown' },
-          { name: 'A voice name of more than twenty', description: 'A voice name of more than twenty', gender: 'unknown' },
+          { name: 'Mark', description: 'Mark - Energetic', gender: 'unknown', provider: 'Inworld' },
+          { name: 'Lisa', description: 'Lisa - Voice cloned at 2026-10-02', gender: 'unknown', provider: 'Eleven Labs' },
+          { name: 'A voice name of more than twenty', description: 'A voice name of more than twenty', gender: 'unknown', provider: 'Cartesia' },
+          { name: 'Unplaced', description: 'Unplaced - No provider', gender: 'unknown' },
         ],
       },
     });

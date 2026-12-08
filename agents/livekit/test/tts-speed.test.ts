@@ -77,6 +77,12 @@ test("Ultravox voiceOverrides by provider", () => {
   assert.deepEqual(ultravoxSpeedOverrides("lmnt", 1.3)?.voiceOverrides, { lmnt: { speed: 1.3 } });
   assert.equal(ultravoxSpeedOverrides("respeecher", 1.3), undefined);
   assert.equal(ultravoxSpeedOverrides(undefined, 1.3), undefined);
+  // The names GET /voices returned on 2026-12-08.
+  assert.deepEqual(ultravoxSpeedOverrides("Eleven Labs", 1.3)?.voiceOverrides, { elevenLabs: { speed: 1.2 } });
+  assert.deepEqual(ultravoxSpeedOverrides("Cartesia", 1.3)?.voiceOverrides, {
+    cartesia: { generationConfig: { speed: 1.3 } },
+  });
+  assert.deepEqual(ultravoxSpeedOverrides("Inworld", 1.3)?.voiceOverrides, { inworld: { speakingRate: 1.3 } });
 });
 
 test("Neuphonic: speed in the request options", () => {

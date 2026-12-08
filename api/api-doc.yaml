@@ -1998,6 +1998,12 @@ components:
         locale:
           type: string
           description: The locale a custom voice was made for, when it is not `any`.
+        provider:
+          type: string
+          description: |-
+            Ultravox voices only: the TTS provider behind the voice, as Ultravox names it. Each provider
+            takes its own `options.tts.speed` range. See docs/tts-speed.md.
+          example: Inworld
     CustomVoiceCreateInput:
       type: object
       description: A custom voice to create. See `docs/custom-voices.md`.
