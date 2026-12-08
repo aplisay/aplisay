@@ -13,11 +13,10 @@ alongside the existing FreeSWITCH and Daily ones.
 
 ## Version
 
-The gateway is written against upstream **v0.16** (source compared at tag
-v0.16.1). Deploys pin the upstream image `vpbx/voiceblender:0.16.0` on Docker
-Hub. Upstream publishes images there, not on `ghcr.io`, and from 0.8 on its
-image tags have no leading `v`. v0.16.1 has no published image yet. It differs
-from v0.16.0 only by an answering-machine-detection fix that we do not use.
+Deploys pin the upstream image `vpbx/voiceblender:1.0.1` on Docker Hub.
+Upstream publishes images there, not on `ghcr.io`, and from 0.8 on its image
+tags have no leading `v`. The gateway was written against upstream v0.16 and
+has been run against v1.0.1.
 
 The pin is in four places:
 `agents/pipecat/docker-compose.yml`, `agents/pipecat/docker-compose.dev.yml`,
@@ -352,7 +351,7 @@ non-disruptive to the host's port allocation.
 | `VOICEBLENDER_APP_ID` | `aplisay-pipecat` | Tag the worker uses to filter VSI events. Voiceblender supports regex matching here for multi-tenancy. |
 | `VOICEBLENDER_INBOUND` | `events` | Who acts on a ringing call in. `events`: the worker. `dispatch`: call control, which hands each call over. See [Behind call control](#behind-call-control). |
 | `VOICEBLENDER_WORKER_WS_BASE` | `ws://127.0.0.1:8082` | Where voiceblender will dial the worker's per-session audio WS. On macOS/Windows Docker Desktop, this needs to be `ws://host.docker.internal:8082`. |
-| `VOICEBLENDER_VERSION` | `0.16.0` | Image tag pulled from `vpbx/voiceblender` (Docker Hub). No leading `v`. |
+| `VOICEBLENDER_VERSION` | `1.0.1` | Image tag pulled from `vpbx/voiceblender` (Docker Hub). No leading `v`. |
 | `VOICEBLENDER_SIP_PORT` | `5060` | UDP. Set to e.g. `5070` if you ever need to co-host with another SIP UA. |
 | `VOICEBLENDER_SIP_TLS_PORT` | `0` | `0` disables TLS. Set to `5061` for WhatsApp / encrypted SIP. |
 | `VOICEBLENDER_RTP_PORT_MIN/MAX` | `10000-20000` | UDP. Configure firewall accordingly. |
