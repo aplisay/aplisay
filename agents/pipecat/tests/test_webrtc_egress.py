@@ -291,3 +291,50 @@ class TestRegistrationTrunkNumber:
         egress = asyncio.run(session._resolve_webrtc_egress({"callerId": NUMBER}))
         assert egress.registration_endpoint_id is None
         assert egress.aplisay_id == "trunk-1"
+
+
+class TestTrunkSrtpFlagOnTheTransferLeg:
+    """A trunk that forbids SRTP forbids it on the leg that a browser call's
+    transfer places."""
+
+    def _placed(self, monkeypatch, transfer, srtp):
+        row = {
+            "number": NUMBER,
+            "outbound": True,
+            "organisationId": "org-1",
+            "aplisayId": "trunk-1",
+            "instanceId": None,
+        }
+        if srtp is not None:
+            row["srtp"] = srtp
+        _patch_number(monkeypatch, row)
+        session = _session(agent_org="org-1")
+        placed: list = []
+
+        class _Gateway:
+            async def originate(self, params, session_params):
+                placed.append(params)
+                raise RuntimeError("this test places no leg")
+
+        async def _bridge_call(**kwargs):
+            return session.call, "leg-session"
+
+        async def _nothing(*args, **kwargs):
+            return None
+
+        session.sip_gateway = _Gateway()  # type: ignore[assignment]
+        monkeypatch.setattr(session, "_create_bridge_call", _bridge_call)
+        monkeypatch.setattr(session, "_safe_end_call", _nothing)
+        monkeypatch.setattr(session, "_background_transfer_failed", _nothing)
+        asyncio.run(transfer(session, {"number": "+447000", "callerId": NUMBER}))
+        return placed[0]
+
+    @pytest.mark.parametrize("srtp", [False, None])
+    def test_the_leg_of_a_bridged_transfer_carries_the_flag(self, monkeypatch, srtp) -> None:
+        params = self._placed(monkeypatch, lambda s, args: s._webrtc_bridge_bg(args), srtp)
+        assert params.aplisay_id == "trunk-1" and params.srtp is srtp
+
+    @pytest.mark.parametrize("srtp", [False, None])
+    def test_the_leg_of_a_consultative_transfer_carries_the_flag(self, monkeypatch, srtp) -> None:
+        params = self._placed(monkeypatch, lambda s, args: s._webrtc_consult_bg(args, {}), srtp)
+        assert params.aplisay_id == "trunk-1" and params.srtp is srtp

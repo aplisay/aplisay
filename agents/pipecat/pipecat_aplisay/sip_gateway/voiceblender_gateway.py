@@ -69,7 +69,9 @@ _PENDING_MAX_AGE_SECS = 120.0
 # VOICEBLENDER_INBOUND: who acts on a ringing call in.
 INBOUND_EVENTS = "events"  # this gateway, on leg.ringing
 INBOUND_DISPATCH = "dispatch"  # call control, which then hands the leg over
-from dataclasses import dataclass, field
+# How long the end of a leg that nothing waited for is kept.
+_EARLY_END_SECS = 10.0
+from dataclasses import dataclass, field, replace
 from typing import Any, Awaitable, Callable, Optional
 
 import httpx
@@ -259,11 +261,15 @@ class _VbGatewaySession(GatewaySession):
         auth = self._gateway._sip_auth()
         if auth:
             body["auth"] = auth
+        # No SRTP offer of our own here: this leg's answer is not waited for,
+        # so a far end that refuses SRTP could not be dialled again.
+        if req.srtp is False:
+            body["srtp"] = False
         logger.bind(
             original_leg_id=self.leg_id, target=req.destination, mode="dial_bridge"
         ).info("voiceblender transfer (native dial+bridge): dialing target")
 
-        resp = await self._gateway._call_api("POST", "/v1/legs", body)
+        resp = await self._gateway._post_leg(body)
         new_leg_id = (resp or {}).get("id") or (resp or {}).get("leg_id")
         if not new_leg_id:
             raise RuntimeError(
@@ -277,7 +283,13 @@ class _VbGatewaySession(GatewaySession):
             original_leg=self.leg_id, target_leg=new_leg_id, room=room_id
         ).info("voiceblender dial_bridge: caller bridged to target leg")
 
-    async def _do_consultative(self, req: TransferRequest) -> None:
+    async def _do_consultative(
+        self,
+        req: TransferRequest,
+        *,
+        retry_of: Optional[str] = None,
+        refused: Optional[BaseException] = None,
+    ) -> None:
         """Fire-and-forget consultative-transfer initiation.
 
         Mirrors the sipbridge contract (``LiveKit-parity, returns
@@ -287,6 +299,9 @@ class _VbGatewaySession(GatewaySession):
         worker's per-session WS as soon as the third party answers.
 
         See ``docs/call-transfers.md`` for the canonical sequence.
+
+        ``retry_of`` and ``refused`` are set on the one further dial with
+        plain RTP: the consult leg that was refused, and what it ended with.
         """
         consult_session_id = f"vb-consult-{uuid.uuid4()}"
         self._gateway.register_consult_session(
@@ -306,6 +321,8 @@ class _VbGatewaySession(GatewaySession):
         auth = self._gateway._sip_auth()
         if auth:
             body["auth"] = auth
+        route = _srtp_route(req.aplisay_id, req.registration_endpoint_id, body["to"])
+        body["srtp"] = self._gateway._offers_srtp(req.srtp, route)
         logger.bind(
             original_leg_id=self.leg_id,
             consult_session_id=consult_session_id,
@@ -313,7 +330,7 @@ class _VbGatewaySession(GatewaySession):
         ).info("voiceblender consultative: dialing third party")
 
         try:
-            resp = await self._gateway._call_api("POST", "/v1/legs", body)
+            resp = await self._gateway._post_leg(body, refused=refused)
         except Exception:
             self._gateway.clear_consult_session(consult_session_id)
             raise
@@ -324,6 +341,13 @@ class _VbGatewaySession(GatewaySession):
             raise RuntimeError(
                 f"voiceblender consultative: POST /v1/legs did not return a leg id: {resp!r}"
             )
+        if retry_of and self._gateway.get_consult_call_id(self.session_id) != retry_of:
+            # The parent call ended while the engine placed this leg.
+            self._gateway.clear_consult_session(consult_session_id)
+            await self._gateway._call_api(
+                "DELETE", f"/v1/legs/{consult_leg_id}", None, raise_on_error=False
+            )
+            raise RuntimeError("voiceblender consultative: the call ended, consult leg hung up")
         self._gateway.set_consult_call_id(self.session_id, consult_leg_id)
         # Kept for attended_refer_with: the Refer-To must name the URI we dialled.
         self._gateway._consult_targets[consult_leg_id] = body["to"]
@@ -349,12 +373,33 @@ class _VbGatewaySession(GatewaySession):
             ),
             created_at=asyncio.get_running_loop().time(),
         )
+        # Made here, not by the wait, so that the reason a leg ended with can
+        # be read once the wait is over.
+        answer = self._gateway._answer_gate(consult_leg_id)
+
+        async def connect() -> None:
+            await self._gateway._connect_then_attach(consult_leg_id, consult_session_id)
+            refusal = answer.exception() if answer.done() and not answer.cancelled() else None
+            if (
+                body.get("srtp")
+                and _srtp_refused(refusal)
+                # The parent call is still there and this is still its consult.
+                and self._gateway.get_consult_call_id(self.session_id) == consult_leg_id
+            ):
+                # What sipbridge does: dial once more with plain RTP.
+                self._gateway._note_srtp_refused(route, body["to"], refusal)
+                try:
+                    await self._do_consultative(
+                        replace(req, srtp=False), retry_of=consult_leg_id, refused=refusal
+                    )
+                except Exception as e:  # noqa: BLE001
+                    logger.bind(target=req.destination).warning(
+                        f"voiceblender consultative: plain RTP dial failed: {e}"
+                    )
+
         # Fire-and-forget: wait for the third party to answer, then attach our
         # worker as the leg's Pipecat agent so VB dials the consult WS.
-        asyncio.create_task(
-            self._gateway._connect_then_attach(consult_leg_id, consult_session_id),
-            name=f"vb-consult-attach-{consult_session_id}",
-        )
+        asyncio.create_task(connect(), name=f"vb-consult-attach-{consult_session_id}")
         logger.bind(
             consult_leg_id=consult_leg_id,
             consult_session_id=consult_session_id,
@@ -591,6 +636,12 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
         # agent. The VSI subscriber resolves it on ``leg.connected`` or fails
         # it on ``leg.disconnected`` before connect (busy / no-answer / 401).
         self._pending_connected: dict[str, asyncio.Future[None]] = {}
+        # Legs that ended with nothing waiting for their answer: the reason and
+        # the time. The engine can end a leg before it has answered the request
+        # that placed it.
+        self._early_ends: dict[str, tuple[str, float]] = {}
+        # Routes that refused SRTP, and when: see ``_offers_srtp``.
+        self._srtp_refusals: dict[str, float] = {}
 
         # Per-session leg-disconnected signals — set by the VSI subscriber
         # when ``leg.disconnected`` fires. The /voiceblender/agent WS
@@ -793,7 +844,11 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
         return session
 
     async def originate(
-        self, params: OutboundCallParams, session_params: GatewaySessionParams
+        self,
+        params: OutboundCallParams,
+        session_params: GatewaySessionParams,
+        *,
+        refused: Optional[BaseException] = None,
     ) -> GatewaySession:
         """Originate an outbound leg via ``POST /v1/legs``.
 
@@ -808,6 +863,9 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
              worker's per-session WS.
           4. The WS handler registers the session via ``setup_inbound``, which
              resolves the future returned here.
+
+        ``refused`` is set on the one further call with plain RTP: what the
+        call that offered SRTP ended with.
         """
         session_id = session_params.session_id
         to_uri = self._outbound_target_uri(params)
@@ -828,10 +886,13 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
         auth = self._sip_auth()
         if auth:
             body["auth"] = auth
+        # SRTP unless the trunk forbids it, as sipbridge offers it.
+        route = _srtp_route(params.aplisay_id, params.registration_endpoint_id, to_uri)
+        body["srtp"] = self._offers_srtp(params.srtp, route)
 
         leg_id: Optional[str] = None
         try:
-            resp = await self._call_api("POST", "/v1/legs", body)
+            resp = await self._post_leg(body, refused=refused)
             leg_id = (resp or {}).get("id") or (resp or {}).get("leg_id")
             if not leg_id:
                 raise RuntimeError(
@@ -856,11 +917,17 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
             # VB opens the audio WS back to us.
             await self._await_connected(leg_id, timeout=45.0)
             await self._attach_pipecat(leg_id, session_id)
-        except Exception:
+        except Exception as e:
             self._pending_outbound.pop(session_id, None)
             self.pending_attaches.pop(session_id, None)
             if leg_id is not None:
                 self._pending_connected.pop(leg_id, None)
+            if body.get("srtp") and _srtp_refused(e):
+                # What sipbridge does: place the call once more with plain RTP.
+                self._note_srtp_refused(route, to_uri, e)
+                return await self.originate(
+                    replace(params, srtp=False), session_params, refused=e
+                )
             raise
 
         try:
@@ -935,6 +1002,56 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
                     "DELETE", f"/v1/legs/{leg_id}", None, raise_on_error=False
                 )
 
+    def _offers_srtp(self, wanted: Optional[bool], route: str) -> bool:
+        """Whether a leg on ``route`` offers SRTP: not when its trunk forbids
+        it, and not for an hour after the route refused it, as on sipbridge."""
+        if wanted is False:
+            return False
+        at = self._srtp_refusals.get(route)
+        if at is None:
+            return True
+        if asyncio.get_running_loop().time() - at > _SRTP_REFUSED_SECS:
+            del self._srtp_refusals[route]
+            return True
+        logger.bind(route=route).debug(
+            "voiceblender: the route refused SRTP lately, offering plain RTP"
+        )
+        return False
+
+    def _note_srtp_refused(self, route: str, target: str, refusal: Optional[BaseException]) -> None:
+        """Remember that ``route`` refused SRTP, and warn. The call that
+        follows works, so nothing else says that its SRTP flag should be off."""
+        now = asyncio.get_running_loop().time()
+        # Swept here: a route named by its destination may never be read again.
+        self._srtp_refusals = {
+            r: at for r, at in self._srtp_refusals.items() if now - at <= _SRTP_REFUSED_SECS
+        }
+        self._srtp_refusals[route] = now
+        reason = str(refusal).rpartition("ended before answer: ")[2]
+        logger.bind(route=route, target=target, reason=reason).warning(
+            f"voiceblender: {route} did not take SRTP on a call to {target} ({reason}): "
+            "calling again with plain RTP, and with plain RTP first for the next hour"
+        )
+
+    async def _post_leg(
+        self, body: dict[str, Any], *, refused: Optional[BaseException] = None
+    ) -> Any:
+        """``POST /v1/legs``. The engine answers 400 to an ``srtp`` that its
+        own SRTP setting rules out. The leg then goes with no ``srtp``, which
+        follows that setting.
+
+        Not when the leg is placed again because SRTP was ``refused``: the
+        engine would offer SRTP once more. That refusal is raised instead."""
+        try:
+            return await self._call_api("POST", "/v1/legs", body)
+        except RuntimeError as e:
+            if "srtp" not in body or "-> 400" not in str(e) or "srtp" not in str(e):
+                raise
+            if refused is not None:
+                raise refused from None
+            del body["srtp"]
+            return await self._call_api("POST", "/v1/legs", body)
+
     def _sip_auth(self) -> Optional[dict[str, str]]:
         """Digest credentials for the outbound INVITE (401/407 challenge from
         the SBC), from the ``PIPECAT_SIP_*`` triple. ``None`` when unset."""
@@ -948,10 +1065,7 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
         The future is resolved by :meth:`_on_leg_connected`, or failed by
         :meth:`_on_leg_disconnected` if the leg drops before answering
         (busy / no-answer / 401 unauthorized)."""
-        fut = self._pending_connected.get(leg_id)
-        if fut is None:
-            fut = asyncio.get_running_loop().create_future()
-            self._pending_connected[leg_id] = fut
+        fut = self._answer_gate(leg_id)
         try:
             await asyncio.wait_for(fut, timeout=timeout)
         except asyncio.TimeoutError as e:
@@ -960,6 +1074,17 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
             ) from e
         finally:
             self._pending_connected.pop(leg_id, None)
+
+    def _answer_gate(self, leg_id: str) -> asyncio.Future[None]:
+        """The future that the leg's answer settles, or its end before one."""
+        fut = self._pending_connected.get(leg_id)
+        if fut is None:
+            fut = asyncio.get_running_loop().create_future()
+            self._pending_connected[leg_id] = fut
+            early = self._early_ends.pop(leg_id, None)
+            if early is not None:
+                fut.set_exception(_ended_before_answer(leg_id, early[0]))
+        return fut
 
     async def _attach_pipecat(self, leg_id: str, session_id: str) -> None:
         """Attach our worker as the leg's Pipecat agent — VB then opens the
@@ -1435,11 +1560,17 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
         # leg dropping first means the call failed (busy / no-answer / 401).
         # Reason lives under the CDR (``cdr.reason``) on the flattened envelope.
         gate = self._pending_connected.get(leg_id)
+        reason = (event.get("cdr") or {}).get("reason") or "disconnected"
         if gate is not None and not gate.done():
-            reason = (event.get("cdr") or {}).get("reason") or "disconnected"
-            gate.set_exception(
-                RuntimeError(f"voiceblender leg {leg_id} ended before answer: {reason}")
-            )
+            gate.set_exception(_ended_before_answer(leg_id, reason))
+        elif gate is None and leg_id not in self._leg_to_session:
+            now = asyncio.get_running_loop().time()
+            self._early_ends = {
+                leg: end
+                for leg, end in self._early_ends.items()
+                if now - end[1] < _EARLY_END_SECS
+            }
+            self._early_ends[leg_id] = (reason, now)
         session_id = self._leg_to_session.get(leg_id)
         if not session_id:
             # No live mapping — call may have ended before our WS arrived,
@@ -1555,6 +1686,33 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+# The engine's reasons for a leg whose SRTP offer the far end refused: a 488
+# or an answer with no SRTP in it, a 415, a 606. sipbridge retries on the same.
+_SRTP_REFUSALS = ("not_acceptable", "sip_415", "sip_606")
+
+# How long a route that refused SRTP is called with plain RTP first. After it
+# SRTP is offered again, so a route that gains SRTP is found.
+_SRTP_REFUSED_SECS = 3600.0
+
+
+def _ended_before_answer(leg_id: str, reason: str) -> RuntimeError:
+    return RuntimeError(f"voiceblender leg {leg_id} ended before answer: {reason}")
+
+
+def _srtp_refused(error: Optional[BaseException]) -> bool:
+    return str(error).rpartition("ended before answer: ")[2] in _SRTP_REFUSALS
+
+
+def _srtp_route(trunk: Optional[str], registration: Optional[str], target: str) -> str:
+    """The route a leg goes out on, named as sipbridge names it. Every trunk
+    call goes to the same SBC, so the target alone does not tell routes apart."""
+    if trunk:
+        return f"trunk:{trunk}"
+    if registration:
+        return f"reg:{registration}"
+    return f"dest:{target}"
 
 
 def _custom_headers_for(params: OutboundCallParams) -> dict[str, str]:
