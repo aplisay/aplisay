@@ -1588,11 +1588,14 @@ components:
           example: "livekit:openai/gpt-4o"
         callerId:
           type: string
-          description: Caller number for the call.
+          description: |-
+            Caller number for the call. On a `telephony:bridged-call` leg, the number the leg
+            shows to the transfer target.
           example: "+443300889471"
         calledId:
           type: string
-          description: Called number for the call.
+          description: |-
+            Called number for the call. On a `telephony:bridged-call` leg, the transfer target.
           example: "+442080996945"
         timestamp:
           type: string

@@ -7,6 +7,7 @@ import {
   transferParticipant,
   dialTransferTargetToConsultation,
   carryingTrunkId,
+  bridgedCallLeg,
 } from "./telephony.js";
 import {
   getPhoneEndpointByNumber,
@@ -2313,19 +2314,23 @@ export async function handleTransfer(
     } catch (e) {
       logger.debug({ e }, "onPrimaryAgentDetached hook failed");
     }
+    const leg = bridgedCallLeg(
+      effectiveCallerId,
+      args.number,
+      effectiveAplisayId,
+      context.registrationOriginated
+    );
     return finaliseBridgedCall(
       call,
       instance,
       agent,
       room,
-      context.callerId,
-      calledId,
+      leg.callerId,
+      leg.calledId,
       options,
       session,
       context.setBridgedCallRecord,
-      // No trunk on this record: its called number is the first call's, not the
-      // transfer target's, and the server charges by destination on that number.
-      undefined,
+      leg.outboundTrunkId,
       context.teardownStarted
     );
   };

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { carryingTrunkId } from "../lib/telephony.js";
+import { bridgedCallLeg, carryingTrunkId } from "../lib/telephony.js";
 
 // run: npx tsx --test test/carrying-trunk.test.ts
 
@@ -44,5 +44,28 @@ test("a leg that names no trunk records none, whatever the default trunk is", ()
     assert.equal(carryingTrunkId(null, false), undefined);
     assert.equal(carryingTrunkId(undefined), undefined);
     assert.equal(carryingTrunkId(""), undefined);
+  });
+});
+
+const SHOWN = "+442079460810";
+const TARGET = "+447700900123";
+
+test("a bridged call record holds the leg to the transfer target and the trunk it is dialled on", () => {
+  withDefaultTrunk(DEFAULT, () => {
+    assert.deepEqual(bridgedCallLeg(SHOWN, TARGET, OWN, false), {
+      callerId: SHOWN,
+      calledId: TARGET,
+      outboundTrunkId: OWN,
+    });
+  });
+});
+
+test("a bridged call record through a registration records no trunk", () => {
+  withDefaultTrunk(DEFAULT, () => {
+    assert.deepEqual(bridgedCallLeg("201", TARGET, OWN, true), {
+      callerId: "201",
+      calledId: TARGET,
+      outboundTrunkId: undefined,
+    });
   });
 });

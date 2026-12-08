@@ -202,9 +202,8 @@ that trunk's flag. The card's `destination` line names a tariff. The engine find
 the peak or off-peak rate chosen by the call's start time and the duration
 rounded up to the tariff's increment (6 seconds by default). Inbound legs,
 WebRTC legs, REFER transfers and trunks the customer brings are not charged
-this way. Two legs record no trunk yet, so they are not charged this way
-either: the bridged part of a transfer on LiveKit, and on Pipecat the outside
-leg of a transfer from a phone call. See
+this way. One leg records no trunk yet, so it is not charged this way
+either: on Pipecat, the outside leg of a transfer from a phone call. See
 [outbound-call-authorisation.md](outbound-call-authorisation.md).
 
 ## Getting the numbers out

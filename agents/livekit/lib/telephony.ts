@@ -21,6 +21,24 @@ export function carryingTrunkId(
   return aplisayId || undefined;
 }
 
+/**
+ * The numbers and trunk a bridged call record holds: those of the leg to the
+ * transfer target, as the consult record of that leg has them. The server
+ * charges the record by destination on its called number.
+ */
+export function bridgedCallLeg(
+  shownNumber: string,
+  target: string,
+  aplisayId: string | null | undefined,
+  registrationOriginated?: boolean,
+): { callerId: string; calledId: string; outboundTrunkId: string | undefined } {
+  return {
+    callerId: shownNumber,
+    calledId: target,
+    outboundTrunkId: carryingTrunkId(aplisayId, registrationOriginated),
+  };
+}
+
 function sipIdentityFor(
   identity: SipIdentity | null | undefined,
   fromNumber: string,
