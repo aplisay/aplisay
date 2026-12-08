@@ -105,7 +105,7 @@ describe('a consult that ends in a bridge is charged as one call to the target',
   });
 
   const bridgedLeg = (parent, consult, over = {}) => leg(parent, {
-    modelName: 'telephony:bridged-call', metadata: consult ? { continuesCallId: consult.id } : {}, ...over,
+    modelName: 'telephony:bridged-call', metadata: consult ? { aplisay: { continuesCallId: consult.id } } : {}, ...over,
   });
 
   const run = async (call, fromMs, toMs) => {
@@ -224,6 +224,20 @@ describe('a consult that ends in a bridge is charged as one call to the target',
     });
     await run(consult, 0, 20_400);
     const bridged = await bridgedLeg(parent, consult);
+    await run(bridged, 20_400, 81_500);
+
+    expect(await cost(bridged)).toBe(BRIDGE_ALONE);
+    expect((await voiceRow(bridged)).metadata.destinationContinues).toBeUndefined();
+  });
+
+  it('reads the link only from the part of the metadata the worker writes', async () => {
+    // A customer's own metadata can reach a call record. A link there is not read.
+    const parent = await firstCall();
+    const consult = await consultLeg(parent);
+    await run(consult, 0, 20_400);
+    const bridged = await bridgedLeg(parent, null, {
+      metadata: { continuesCallId: consult.id, mine: { continuesCallId: consult.id }, aplisay: {} },
+    });
     await run(bridged, 20_400, 81_500);
 
     expect(await cost(bridged)).toBe(BRIDGE_ALONE);

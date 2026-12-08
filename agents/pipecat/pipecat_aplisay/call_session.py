@@ -2898,7 +2898,7 @@ class CallSession:
             metadata["aplisay"]["transferConsultation"] = True
             metadata["aplisay"]["originalCallId"] = self.call.id
         if continues_call_id:
-            metadata["continuesCallId"] = continues_call_id
+            metadata["aplisay"]["continuesCallId"] = continues_call_id
         return await api_client.create_call(
             {
                 "userId": self.agent["userId"],

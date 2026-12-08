@@ -51,8 +51,8 @@ after(() => {
 const SHOWN = "+442079460810";
 const TARGET = "+447700900123";
 
-function fakeCall(id: string): Call {
-  return { id, metadata: { aplisay: { callerId: "+447700900999" } }, start: async () => {}, end: async () => {} } as unknown as Call;
+function fakeCall(id: string, metadata: any = { aplisay: { callerId: "+447700900999" } }): Call {
+  return { id, metadata, start: async () => {}, end: async () => {} } as unknown as Call;
 }
 
 function consultContext(consultCall: Call | null): TransferContext {
@@ -110,14 +110,20 @@ test("the bridged record carries the consult record it continues in its metadata
   assert.equal(created[0].callerId, SHOWN);
   assert.equal(created[0].calledId, TARGET);
   assert.equal(created[0].outboundTrunkId, "trunk-of-the-number");
-  assert.equal(created[0].metadata.continuesCallId, "consult-1");
+  assert.equal(created[0].metadata.aplisay.continuesCallId, "consult-1");
   // The rest of the metadata is still the first call's.
   assert.equal(created[0].metadata.aplisay.callerId, "+447700900999");
 });
 
-test("a blind bridge names no consult record", async () => {
+test("a blind bridge names no consult record, whatever the first call's metadata holds", async () => {
+  // The first call's metadata holds the customer's own keys beside the worker's block.
+  const first = fakeCall("agent-call", {
+    continuesCallId: "from-the-customer",
+    mine: { continuesCallId: "from-the-customer" },
+    aplisay: { callerId: "+447700900999", continuesCallId: "inherited" },
+  });
   await finaliseBridgedCall(
-    fakeCall("agent-call"),
+    first,
     { id: "instance-1" } as Instance,
     { id: "agent-1", userId: "user-1", organisationId: "org-1" } as Agent,
     { name: "room" } as any,
@@ -129,5 +135,6 @@ test("a blind bridge names no consult record", async () => {
     "trunk-of-the-number",
   );
   assert.equal(created.length, 1);
-  assert.equal("continuesCallId" in created[0].metadata, false);
+  assert.equal("continuesCallId" in created[0].metadata.aplisay, false);
+  assert.equal(created[0].metadata.aplisay.callerId, "+447700900999");
 });

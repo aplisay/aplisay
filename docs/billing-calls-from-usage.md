@@ -205,7 +205,8 @@ rounded up to the tariff's increment (6 seconds by default).
 A consultative transfer that ends in a bridge is one call to the target: the
 bridge carries on the consult leg. Its two records are charged as one call. The
 consult record is charged as a call of its own length. The bridged record names
-the consult record (`metadata.continuesCallId` on the call), and its row is
+the consult record (`metadata.aplisay.continuesCallId` on the call, in the
+part of the metadata the worker writes), and its row is
 charged the price of one call of the whole length, from the consult's start,
 less the price of a call of the consult's length (what the consult record was
 charged). So the call start, the connect fee and

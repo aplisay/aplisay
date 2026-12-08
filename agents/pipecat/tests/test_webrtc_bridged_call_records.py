@@ -332,7 +332,7 @@ def test_blind_transfer_records_the_relay_leg_as_a_bridged_call(monkeypatch, def
     # The record names the trunk that carries the leg, whatever the default trunk is.
     assert leg["outboundTrunkId"] == NUMBER_TRUNK
     # A blind leg carries on no consult leg, so it is charged as a call of its own.
-    assert "continuesCallId" not in leg["metadata"]
+    assert "continuesCallId" not in leg["metadata"]["aplisay"]
     assert db.lifecycle(leg_id) == ["create", "start", "end"]
     assert db.lifecycle(BROWSER_CALL_ID) == ["end"]
 
@@ -380,8 +380,8 @@ def test_accepted_consult_moves_the_human_segment_onto_a_bridged_call(monkeypatc
     assert bridged["platformCallId"] == db.created[consult_id]["platformCallId"]
     # The bridged record names the consult record whose leg it carries on, so
     # the server charges the two as one call.
-    assert bridged["metadata"]["continuesCallId"] == consult_id
-    assert "continuesCallId" not in db.created[consult_id]["metadata"]
+    assert bridged["metadata"]["aplisay"]["continuesCallId"] == consult_id
+    assert "continuesCallId" not in db.created[consult_id]["metadata"]["aplisay"]
     # Each record ends exactly once: a second end would re-stamp endedAt and
     # bill the bridged minutes to the consultation record again.
     assert db.lifecycle(consult_id) == ["create", "start", "end"]

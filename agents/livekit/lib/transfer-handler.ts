@@ -556,6 +556,7 @@ export async function finaliseBridgedCall(
   continuesCallId?: string
 ): Promise<Call | null> {
   detachPrimaryAgentMediaAfterBridge(session);
+  const { continuesCallId: _inherited, ...aplisay } = call.metadata?.aplisay ?? {};
 
   try {
     const bridgedCallRecord = await openBridgedCallRecord({
@@ -579,9 +580,9 @@ export async function finaliseBridgedCall(
           options,
           metadata: {
             ...call.metadata,
-            // The consult record whose leg this bridge carries on: the server
-            // charges the two records as one call to the target.
-            ...(continuesCallId ? { continuesCallId } : {}),
+            // In the worker's own block: the consult record whose leg this
+            // bridge carries on. The server charges the two as one call.
+            aplisay: { ...aplisay, ...(continuesCallId ? { continuesCallId } : {}) },
           },
         }),
     });
