@@ -6,7 +6,7 @@ import {
   bridgeParticipant,
   transferParticipant,
   dialTransferTargetToConsultation,
-  chargeableOutboundTrunkId,
+  carryingTrunkId,
 } from "./telephony.js";
 import {
   getPhoneEndpointByNumber,
@@ -572,9 +572,7 @@ async function finaliseBridgedCall(
           calledId,
           callerId,
           modelName: "telephony:bridged-call",
-          // The bridged tail leg is the carried dial to the transfer target — chargeable
-          // on our public trunk unless the original call is registration-originated (then
-          // the target is reached via the customer's own B2BUA/PBX).
+          // The trunk the leg to the transfer target was dialled on (see carryingTrunkId).
           outboundTrunkId,
           options,
           metadata: { ...call.metadata },
@@ -1333,9 +1331,8 @@ Be helpful, informal, but respectful and concise as if talking to a colleague in
       calledId: args.number,
       callerId: effectiveCallerId,
       modelName: voiceModelName,
-      // The consult leg is a carried dial to the transfer target — chargeable on our
-      // public trunk unless registration-originated (target via the customer B2BUA).
-      outboundTrunkId: chargeableOutboundTrunkId(context.registrationOriginated),
+      // The trunk the consult leg is dialled on (see carryingTrunkId).
+      outboundTrunkId: carryingTrunkId(effectiveAplisayId, context.registrationOriginated),
       options: context.options,
       metadata: {
         ...instance.metadata,
@@ -2326,7 +2323,7 @@ export async function handleTransfer(
       options,
       session,
       context.setBridgedCallRecord,
-      chargeableOutboundTrunkId(context.registrationOriginated),
+      carryingTrunkId(effectiveAplisayId, context.registrationOriginated),
       context.teardownStarted
     );
   };
