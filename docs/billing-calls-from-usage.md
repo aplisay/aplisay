@@ -202,8 +202,9 @@ that trunk's flag. The card's `destination` line names a tariff. The engine find
 the peak or off-peak rate chosen by the call's start time and the duration
 rounded up to the tariff's increment (6 seconds by default). Inbound legs,
 WebRTC legs, REFER transfers and trunks the customer brings are not charged
-this way. On Pipecat, the outside leg of a transfer from a phone call records
-no trunk yet, so it is not charged this way either. See
+this way. Two legs record no trunk yet, so they are not charged this way
+either: the bridged part of a transfer on LiveKit, and on Pipecat the outside
+leg of a transfer from a phone call. See
 [outbound-call-authorisation.md](outbound-call-authorisation.md).
 
 ## Getting the numbers out
@@ -369,9 +370,10 @@ both end when the target accepts.
 
 On Pipecat a consult leg also carries its own component rows, as the agent's
 leg does (for Ultravox with side STT: `tts`, `stt-aux` and `stt-output`). On
-LiveKit an Ultravox consult leg has only its `voice` row. A bridged or
-consult leg that goes out on a chargeable platform trunk also has a
-destination charge on its `voice` row.
+LiveKit an Ultravox consult leg has only its `voice` row. A consult leg that
+goes out on a chargeable platform trunk also has a destination charge on its
+`voice` row. So does the bridged leg of a transfer from a browser caller on
+Pipecat. The bridged leg on LiveKit has none yet.
 
 ## 3. Optional features (side STT, recording)
 

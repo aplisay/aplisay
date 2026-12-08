@@ -572,7 +572,7 @@ async function finaliseBridgedCall(
           calledId,
           callerId,
           modelName: "telephony:bridged-call",
-          // The trunk the leg to the transfer target was dialled on (see carryingTrunkId).
+          // Charged by destination on calledId when this names a chargeable trunk.
           outboundTrunkId,
           options,
           metadata: { ...call.metadata },
@@ -2323,7 +2323,9 @@ export async function handleTransfer(
       options,
       session,
       context.setBridgedCallRecord,
-      carryingTrunkId(effectiveAplisayId, context.registrationOriginated),
+      // No trunk on this record: its called number is the first call's, not the
+      // transfer target's, and the server charges by destination on that number.
+      undefined,
       context.teardownStarted
     );
   };
