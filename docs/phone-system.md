@@ -241,7 +241,7 @@ Call control then delivers the call as a call in to that number. It asks `resolv
 
 The server does not keep the count. Call control carries it for the life of the call and sends one more on each hand-over. A request with no `hop`, or with one that is not a number, starts at 0. The plan does not say how many redirects it made. When the number is one an agent listens on, the `too_many_hops` refusal carries no `organisationId`, like the agent refusals above.
 
-The calls a minute limit above is the server's own backstop, and needs no count from call control. It does not replace the count. It ends a chain only when one organisation in it places more legs in a minute than its limit, so a slower chain goes on.
+The calls a minute limit above is the server's own backstop, and needs no count from call control. It does not replace the count. It ends a chain only when one organisation in it places more legs in a minute than its limit, so a slower chain goes on. So turn the setting on only where call control sends `hop` on each hand-over.
 
 Each side has its own call record, in its own organisation. Call control records the leg on the caller's side with `kind: "inside"` and no `outboundTrunkId`. A leg with no trunk is written at no charge. A leg that names a trunk flagged `chargeable` is charged, whatever its kind.
 

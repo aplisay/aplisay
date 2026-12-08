@@ -290,7 +290,7 @@ With it on, a phone system call to a number this platform holds stays inside the
 }
 ```
 
-`allowed: false` means that no trunk leg may be placed. `inside` says where the call goes instead: call control delivers it as a call in to that number on that trunk ([phone-system.md](phone-system.md#a-call-to-a-number-the-platform-holds)). A caller that does not know `inside` treats the answer as a refusal, so turn the setting on only when call control handles it.
+`allowed: false` means that no trunk leg may be placed. `inside` says where the call goes instead: call control delivers it as a call in to that number on that trunk ([phone-system.md](phone-system.md#a-call-to-a-number-the-platform-holds)). A caller that does not know `inside` treats the answer as a refusal, so turn the setting on only when call control handles it. Call control must also send the hand-over count: see "What the limit does not stop" below.
 
 Which numbers are held:
 
@@ -328,6 +328,8 @@ No other part of the policy is put to the leg: not the destination classes, the 
 Each leg that stays inside is written to `outbound_events` for the organisation that places it: an allowed decision with the code `destination_held`, the destination and no trunk, marked as given back from the start. So it counts in `usage.callsLastMinute`, never holds a place among the calls in progress, and is never matched to a call record or to a leg that call control reports as not answered. It is not listed among the day's refusals (`notices`), and it holds nothing of the organisation that has the number. A leg refused at the limit is written and listed as any refusal by that limit. `GET /api/organisations/{id}/outbound-policy/now` reports the limit as reached whichever kind of leg filled it. Its message, and the `reason` of a refusal, say "outside calls" for both kinds.
 
 **What the limit does not stop.** It is the server's backstop for a chain of hand-overs that call control's own count did not end ([phone-system.md](phone-system.md#a-call-to-a-number-the-platform-holds)), such as two numbers that forward to each other. It ends a chain only when one organisation in it places more legs in a minute than its limit. Each leg is counted for the organisation that places it, so a chain through two organisations uses each one's count for every second leg. A slower chain is not ended: one that hands over once every 20 seconds never reaches a limit of 3 or more. The limit is the organisation's own `callsPerMinute`, no wider than its brand's ceiling: 10 unless the brand sets another, and a brand may set up to 10,000. A wide ceiling makes the backstop weak. There is no fixed limit for legs that stay inside.
+
+So turn the setting on only where call control sends the hand-over count (`hop`) on each hand-over. The count ends a chain however slow it is. This limit cuts a fast one only.
 
 Only call control asks for this. The workers' route and the originate API answer as they do with the setting off, so an agent's transfer or call to a held number still goes out on a trunk.
 
