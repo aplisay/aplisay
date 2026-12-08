@@ -16,6 +16,9 @@ const START = new Date('2020-01-01T00:00:00Z');
 const T0 = new Date('2026-06-01T10:00:00.000Z');
 const SHOWN = '+442079460810';
 const TARGET = '+447700900123';
+// A number whose prefix has a cheaper off-peak rate. Peak is 08:00 to 18:59 on a
+// Monday, London time; T0 is a Monday.
+const EVENING_TARGET = '+447800900123';
 
 // Call start 0.10, connect 0.05, 0.60 a minute, minimum 0.25, in 6 second steps.
 // One call of 81.5 s: 84 s billed, 0.10 + max(0.25, 0.05 + 0.60 × 1.4) = 0.99.
@@ -46,11 +49,20 @@ describe('a consult that ends in a bridge is charged as one call to the target',
     otherTrunkId = `${PREFIX}carrier-2`;
     await Trunk.create({ id: trunkId, name: 'Carrier', outbound: true, chargeable: true });
     await Trunk.create({ id: otherTrunkId, name: 'Carrier 2', outbound: true, chargeable: true });
-    const tariff = await Tariff.create({ name: `${PREFIX}tariff`, startDate: START, callStartMicros: 100_000, roundingSeconds: 6 });
-    await TariffPrefix.create({
-      tariffId: tariff.id, prefix: '447700', connectMicros: 50_000,
-      peakPerMinuteMicros: 600_000, offPeakPerMinuteMicros: 600_000, minimumMicros: 250_000,
+    const tariff = await Tariff.create({
+      name: `${PREFIX}tariff`, startDate: START, callStartMicros: 100_000, roundingSeconds: 6,
+      timezone: 'Europe/London', schedule: { mon: { start: '08:00', end: '18:59' } },
     });
+    await TariffPrefix.bulkCreate([
+      {
+        tariffId: tariff.id, prefix: '447700', connectMicros: 50_000,
+        peakPerMinuteMicros: 600_000, offPeakPerMinuteMicros: 600_000, minimumMicros: 250_000,
+      },
+      {
+        tariffId: tariff.id, prefix: '447800', connectMicros: 50_000,
+        peakPerMinuteMicros: 600_000, offPeakPerMinuteMicros: 300_000, minimumMicros: 250_000,
+      },
+    ]);
     // Only a destination line, so a row's cost is its destination charge.
     await RateCard.create({
       name: `${PREFIX}card`, startDate: START,
@@ -137,6 +149,21 @@ describe('a consult that ends in a bridge is charged as one call to the target',
     expect(await cost(consult)).toBe(350_000);
     expect(await cost(bridged)).toBe(0);
     expect(await spent()).toBe(350_000);
+  });
+
+  it('prices the whole call at the rate in force when the consult leg started', async () => {
+    // The consult starts at 18:59:50 London time, at the peak rate. The bridge
+    // starts at 19:00:10, in the off-peak period, but is part of the same call.
+    const evening = 28_790_000;
+    const parent = await firstCall();
+    const consult = await consultLeg(parent, { calledId: EVENING_TARGET });
+    await run(consult, evening, evening + 20_400);
+    const bridged = await bridgedLeg(parent, consult, { calledId: EVENING_TARGET });
+    await run(bridged, evening + 20_400, evening + 81_500);
+
+    expect(await cost(consult)).toBe(CONSULT);
+    expect(await cost(bridged)).toBe(ONE_CALL - CONSULT);
+    expect((await destinationEntry(bridged)).peak).toBe(true);
   });
 
   it('charges a consult the target refuses as a call of its own, as before', async () => {
