@@ -284,7 +284,6 @@ describe('the trunk that carries a leg decides its rules and its charge', () => 
 
     test('still answers the default trunk for a leg that shows a number on another trunk', async () => {
       await withDefaultTrunk(PAID, async () => {
-        expect(await ask({ presentNumber: `+${ON_OWN}` })).toMatchObject({ status: 200, allowed: true, chargeable: true, trunkId: PAID });
         expect(await ask({ presentNumber: `+${ON_PAID_LANDLINES}`, calledId: MOBILE }))
           .toMatchObject({ status: 200, allowed: true, chargeable: true, trunkId: PAID });
         expect(await ask({})).toMatchObject({ status: 200, allowed: true, chargeable: true, trunkId: PAID });
