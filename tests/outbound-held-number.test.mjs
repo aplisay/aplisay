@@ -579,7 +579,7 @@ describe('a call to a number the platform holds', () => {
       // A leg with no line, such as a forward of a call in.
       expect(await authorise({ calledId: `+${B_CARRIED}`, organisationId: orgs.a, presentNumber: `+${A_SHOWN}` })).toMatchObject(expected);
       expect(await authorise({ calledId: `+${B_CARRIED}`, organisationId: orgs.a })).toMatchObject(expected);
-      // A forward of a call in, for an extension with no number to show: the leg names the outside caller's number.
+      // A leg that names an outside caller's number, as when the plan gives no number of the organisation's.
       expect(await authorise({ calledId: `+${B_CARRIED}`, organisationId: orgs.a, presentNumber: '+447700900123' })).toMatchObject(expected);
       expect(await authorise(leg(`+${B_CARRIED}`, { presentNumber: `+${A_OWN}` }))).toMatchObject(expected);
       off();
