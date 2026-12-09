@@ -238,8 +238,8 @@ revisit if carried SIP transfers land.
 **Since changed:** the workers no longer read `APLISAY_OUTBOUND_TRUNK_ID`. Each stamps the trunk it names to the SBC
 for the leg (`carryingTrunkId()` in `telephony.ts`, `_carrying_trunk_id()` in `call_session.py`, the caller number's
 trunk in `lib/handlers/pipecat.js`), and the server charges by destination only when that trunk is flagged
-`chargeable`. The LiveKit bridged-call child is no longer stamped: its `calledId` is the first call's, not the
-transfer target's. See [outbound-call-authorisation.md](../outbound-call-authorisation.md#which-trunk-a-leg-is-judged-on).
+`chargeable`. The LiveKit bridged-call child holds the leg to the transfer target (the number shown and the
+target), as the Pipecat one does, and is stamped with the trunk the leg is dialled on. See [outbound-call-authorisation.md](../outbound-call-authorisation.md#which-trunk-a-leg-is-judged-on).
 
 **Provisioning to go live (user):** create ONE `Trunk` row with `chargeable=true` for the public outbound trunk,
 and set `APLISAY_OUTBOUND_TRUNK_ID=<that trunk id>` on both workers (no longer needed: see "Since changed" above). Then a live originate/bridged call to a tariff

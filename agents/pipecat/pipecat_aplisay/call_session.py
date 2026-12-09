@@ -2880,9 +2880,11 @@ class CallSession:
     async def _create_leg_record(
         self, *, session_id: str, caller_id: str, destination: str,
         model_name: str, consult: bool, outbound_trunk_id: Optional[str],
+        continues_call_id: Optional[str] = None,
     ) -> api_client.CallRecord:
         """Create (but do not start) a telephony-leg Call record, child of the
-        browser call."""
+        browser call. ``continues_call_id`` names the consult record whose leg
+        a bridged record carries on: the server charges the two as one call."""
         metadata: dict = {
             "aplisay": {
                 "callerId": caller_id,
@@ -2895,6 +2897,8 @@ class CallSession:
         if consult:
             metadata["aplisay"]["transferConsultation"] = True
             metadata["aplisay"]["originalCallId"] = self.call.id
+        if continues_call_id:
+            metadata["aplisay"]["continuesCallId"] = continues_call_id
         return await api_client.create_call(
             {
                 "userId": self.agent["userId"],
@@ -3247,7 +3251,8 @@ class CallSession:
             return None
         try:
             bridged = await self._create_leg_record(
-                **route, model_name=BRIDGED_CALL_MODEL, consult=False
+                **route, model_name=BRIDGED_CALL_MODEL, consult=False,
+                continues_call_id=consult.call.id,
             )
         except Exception as e:  # noqa: BLE001
             # The consultation record stays open and covers the whole leg.

@@ -75,14 +75,14 @@ is charged by destination only when that trunk is flagged `chargeable`. So the
 trunk that is judged, the trunk that carries the leg and the trunk that is charged
 are one trunk. A leg through a registration is case 1 and records no trunk.
 
-Two legs record no trunk yet. They are judged as above, but they have no
-destination charge:
+The bridged part of a transfer has a call record of its own
+(`telephony:bridged-call`). On both workers it holds the leg to the transfer
+target: the number the leg shows as its caller number, the target as its called
+number, and the trunk the leg is dialled on.
 
-* on the LiveKit worker, the bridged part of a transfer. Its call record holds
-  the numbers of the first call, not the transfer target, so a charge by
-  destination would price the wrong number. The consult leg of a consultative
-  transfer does record its trunk;
-* on the Pipecat worker, the outside leg of a transfer from a phone call.
+One leg records no trunk yet: on the Pipecat worker, the outside leg of a
+transfer from a phone call. It is judged as above, but it has no destination
+charge.
 
 The outside leg of a phone system call is dialled by call control on the trunk
 this policy answers. For that leg only, the trunk in `APLISAY_OUTBOUND_TRUNK_ID`,

@@ -34,7 +34,7 @@ The decision on which to use is transparent to the LLM tools call and the most a
 - The system creates a new SIP participant in the same LiveKit room
 - The new participant is dialled to the transfer target number
 - Both participants (original caller and transfer target) are in the same room
-- The agent session is closed and a new bridged call record is created
+- The agent session is closed and a new bridged call record is created. It holds the leg to the transfer target: the number the leg shows as its caller number and the target as its called number
 - The room continues with both participants connected
 - No AI is present, but per minute charges may apply because the Livekit room and the SIP trunk connections remain active and carrying the call until the callers disconnect.
 

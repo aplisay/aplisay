@@ -7,6 +7,7 @@ import {
   transferParticipant,
   dialTransferTargetToConsultation,
   carryingTrunkId,
+  bridgedCallLeg,
 } from "./telephony.js";
 import {
   getPhoneEndpointByNumber,
@@ -540,7 +541,7 @@ export async function openBridgedCallRecord({
   return bridged;
 }
 
-async function finaliseBridgedCall(
+export async function finaliseBridgedCall(
   call: Call,
   instance: Instance,
   agent: Agent,
@@ -551,9 +552,11 @@ async function finaliseBridgedCall(
   session: voice.AgentSession | null,
   setBridgedCallRecord?: (call: Call | null) => void,
   outboundTrunkId?: string,
-  teardownStarted: () => boolean = () => false
+  teardownStarted: () => boolean = () => false,
+  continuesCallId?: string
 ): Promise<Call | null> {
   detachPrimaryAgentMediaAfterBridge(session);
+  const { continuesCallId: _inherited, ...aplisay } = call.metadata?.aplisay ?? {};
 
   try {
     const bridgedCallRecord = await openBridgedCallRecord({
@@ -575,7 +578,12 @@ async function finaliseBridgedCall(
           // Charged by destination on calledId when this names a chargeable trunk.
           outboundTrunkId,
           options,
-          metadata: { ...call.metadata },
+          metadata: {
+            ...call.metadata,
+            // In the worker's own block: the consult record whose leg this
+            // bridge carries on. The server charges the two as one call.
+            aplisay: { ...aplisay, ...(continuesCallId ? { continuesCallId } : {}) },
+          },
         }),
     });
 
@@ -1463,9 +1471,9 @@ Be helpful, informal, but respectful and concise as if talking to a colleague in
  * Common function to finalize a consultative transfer
  * Moves transfer target to caller room (or uses SIP REFER if useRefer=true), then cleans up
  */
-async function finaliseConsultativeTransfer(
+export async function finaliseConsultativeTransfer(
   context: TransferContext,
-  finaliseBridgedCallFn: () => Promise<Call | null>,
+  finaliseBridgedCallFn: (continuesCallId?: string) => Promise<Call | null>,
   useRefer: boolean = false
 ): Promise<TransferResult> {
   const {
@@ -1679,7 +1687,8 @@ async function finaliseConsultativeTransfer(
       await endConsultationRecord();
       await deleteConsultationRoom();
 
-      const bridgedCallRecord = await finaliseBridgedCallFn();
+      // The moved participant is the consult leg itself, so name its record.
+      const bridgedCallRecord = await finaliseBridgedCallFn(getConsultCall()?.id);
 
       // Human→agent hand-back (options.bridgedTransferToAgent) and bridged-
       // segment transcription (options.bridgedTransferTranscribe): the target
@@ -2302,7 +2311,7 @@ export async function handleTransfer(
   );
 
   // Helper to finalize bridged call
-  const finaliseBridgedCallFn = async (): Promise<Call | null> => {
+  const finaliseBridgedCallFn = async (continuesCallId?: string): Promise<Call | null> => {
     const session = sessionRef(null);
     // The agent is leaving the conversation: let the runtime stop what it runs
     // over the caller's audio alongside the agent (the auxiliary STT), so the
@@ -2313,20 +2322,25 @@ export async function handleTransfer(
     } catch (e) {
       logger.debug({ e }, "onPrimaryAgentDetached hook failed");
     }
+    const leg = bridgedCallLeg(
+      effectiveCallerId,
+      args.number,
+      effectiveAplisayId,
+      context.registrationOriginated
+    );
     return finaliseBridgedCall(
       call,
       instance,
       agent,
       room,
-      context.callerId,
-      calledId,
+      leg.callerId,
+      leg.calledId,
       options,
       session,
       context.setBridgedCallRecord,
-      // No trunk on this record: its called number is the first call's, not the
-      // transfer target's, and the server charges by destination on that number.
-      undefined,
-      context.teardownStarted
+      leg.outboundTrunkId,
+      context.teardownStarted,
+      continuesCallId
     );
   };
 

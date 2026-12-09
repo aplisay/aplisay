@@ -200,11 +200,26 @@ worker records the trunk it names to the SBC for the leg, and the server checks
 that trunk's flag. The card's `destination` line names a tariff. The engine finds the longest matching prefix and adds
 `callStart + max(minimum, connect + perMinute × minutes)` to the row, with
 the peak or off-peak rate chosen by the call's start time and the duration
-rounded up to the tariff's increment (6 seconds by default). Inbound legs,
-WebRTC legs, REFER transfers and trunks the customer brings are not charged
-this way. Two legs record no trunk yet, so they are not charged this way
-either: the bridged part of a transfer on LiveKit, and on Pipecat the outside
-leg of a transfer from a phone call. See
+rounded up to the tariff's increment (6 seconds by default).
+
+A consultative transfer that ends in a bridge is one call to the target: the
+bridge carries on the consult leg. Its two records are charged as one call. The
+consult record is charged as a call of its own length. The bridged record names
+the consult record (`metadata.aplisay.continuesCallId` on the call, in the
+part of the metadata the worker writes), and its row is
+charged the price of one call of the whole length, from the consult's start,
+less the price of a call of the consult's length (what the consult record was
+charged). So the call start, the connect fee and
+the minimum are paid once, and the length is rounded once. The bridged row's
+`destinationContinues` holds the consult record's id, length and start, and its
+`destination` breakdown entry has a `continues` part. A bridged record is
+charged as a call of its own when the consult record it names has no charge by
+destination when the bridge ends, or is not a consult to the same number on the
+same trunk for the same call.
+
+Inbound legs, WebRTC legs, REFER transfers and trunks the customer brings are
+not charged this way. One leg records no trunk yet, so it is not charged this way
+either: on Pipecat, the outside leg of a transfer from a phone call. See
 [outbound-call-authorisation.md](outbound-call-authorisation.md).
 
 ## Getting the numbers out
