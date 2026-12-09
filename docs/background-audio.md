@@ -114,6 +114,8 @@ fade-in, not the total time until the sound reaches full volume.
 - On realtime models, and on every model on the Pipecat worker, the time from
   the end of the caller's turn until the agent is heard counts. If the agent
   never answers, this stops counting after 20 seconds.
+- On the Pipecat worker, the time from a tool call returning until the agent
+  is heard counts too, with the same 20-second limit.
 
 A noise that the system takes for the caller speaking, with no reply after it,
 can therefore start the sound for a while. Raise `delayMs` if this happens.
@@ -125,8 +127,9 @@ calls count:
 
 - The sound plays during a tool call that runs for longer than `delayMs`. A
   wait with no tool call stays quiet, however long the reply takes.
-- The sound does not stop when the caller speaks during a tool call. It stops
-  when the tool call ends or the agent speaks.
+- The sound does not stop when the caller speaks during a tool call. On
+  LiveKit it stops when the tool call ends or the agent speaks. On Pipecat it
+  stops when the agent speaks.
 
 Other realtime models may have the same limit. Check yours on a test call with
 a slow reply and a slow tool.
@@ -186,6 +189,18 @@ GPT-Live sends a continuous audio stream, silences included. The sound is
 carried in the stream's silences once the agent's turn is over. In `always`
 mode it drops out during pauses inside the agent's turn, and for about a third
 of a second after the turn ends.
+
+In `thinking` mode, what counts as work depends on the backend model
+([gpt-live.md](gpt-live.md)):
+
+- An OpenAI backend model: its tool calls count while they run, and so does
+  the wait after one returns, until the agent is heard.
+- Any other backend model: the platform runs its tool calls where the sound
+  cannot see them, so they do not count.
+
+On both, the time the backend spends with no tool call running counts only
+under the turn rule: from the end of the caller's turn until the agent is
+heard.
 
 ## Audio quality: what can go wrong
 
