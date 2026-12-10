@@ -43,7 +43,7 @@ if (!command) {
   console.log(`Options: --userId <userId> -w <userId> - specify the user id`);
   console.log(`Options: --key <key> -k <key> - specify the auth key`);
   console.log(`Options: --joinOnly -j - specify the auth key`);
-  console.log(`Options: --days <n> - purge-*: delete items created more than n days ago (default 30)`);
+  console.log(`Options: --days <n> - purge-*: delete items created more than n days ago (default 30; purge-ultravox-calls: 20)`);
   console.log(`Options: --execute - purge-*: really delete; without it the command only reports what it would delete`);
   console.log(`Options: --limit <n> - purge-*: delete at most n items, oldest first`);
   console.log(`Options: --file <path> -f <path> - import-firebase-verified: the JSON user export to read`);
@@ -74,7 +74,7 @@ async function purgeUltravoxCalls() {
   });
   const result = await purge({
     http,
-    cutoff: cutoffFromDays(options.days ?? 30),
+    cutoff: cutoffFromDays(options.days ?? 20),
     execute: !!options.execute,
     limit: options.limit,
     log: (data, msg) => logger.info(data, msg),
