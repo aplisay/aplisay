@@ -118,6 +118,26 @@ describe('purgeUltravoxCalls', () => {
     expect(sleeps).toEqual([2000]);
   });
 
+  test('counts 425 as skipped, not failed, and never retries it', async () => {
+    const http = fakeHttp(
+      [{ results: [call('a', 40), call('b', 41)], next: null }],
+      (url) => { if (url === 'calls/b') throw httpError(425); },
+    );
+    const result = await purgeUltravoxCalls({ http, cutoff, execute: true, concurrency: 1, sleep: noSleep });
+    expect(http.deletes).toEqual(['calls/b', 'calls/a']);
+    expect(result).toMatchObject({ deleted: 1, skippedTooEarly: 1, failed: 0, failures: [] });
+    expect(result.tooEarly).toEqual([{ callId: 'b', created: daysAgo(41) }]);
+  });
+
+  test('425 does not count towards the 10 failures in a row', async () => {
+    const results = Array.from({ length: 25 }, (_, i) => call(`c${i}`, 40 + i));
+    const http = fakeHttp([{ results, next: null }], () => { throw httpError(425); });
+    const result = await purgeUltravoxCalls({ http, cutoff, execute: true, concurrency: 1, sleep: noSleep });
+    expect(result).toMatchObject({ deleted: 0, skippedTooEarly: 25, failed: 0, stoppedEarly: false });
+    expect(http.deletes).toHaveLength(25);
+    expect(result.tooEarly).toHaveLength(20);
+  });
+
   test('stops after 10 failures in a row', async () => {
     const results = Array.from({ length: 15 }, (_, i) => call(`c${i}`, 40 + i));
     const http = fakeHttp([{ results, next: null }], () => { throw httpError(403); });

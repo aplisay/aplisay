@@ -58,7 +58,9 @@ worker has already uploaded is deleted.
 - Copies at a model provider. Ultravox keeps each call until it is deleted,
   and we do not store the Ultravox call ID, so a single call cannot be deleted
   there. `node tools/agent-admin.js purge-ultravox-calls` deletes Ultravox
-  calls older than a cutoff, 20 days unless `--days` says otherwise.
+  calls older than a cutoff, 20 days unless `--days` says otherwise. A call
+  that Ultravox will not delete yet (HTTP 425) is listed under `tooEarly` and
+  does not fail the run.
 - Server logs and database backups. They expire on their own schedules.
 
 ## From the command line
