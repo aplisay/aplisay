@@ -68,9 +68,13 @@ from pipecat_aplisay.call_session import CallSession  # noqa: E402
 
 
 class _Echo(FrameProcessor):
+    quiet = False  # Set by a call whose agent is to say nothing.
+
     async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
         await super().process_frame(frame, direction)
         if isinstance(frame, InputAudioRawFrame):
+            if _Echo.quiet:
+                return
             frame = OutputAudioRawFrame(
                 audio=frame.audio, sample_rate=frame.sample_rate, num_channels=frame.num_channels
             )
@@ -207,7 +211,10 @@ def leg_of(event: dict) -> str:
 
 
 async def serve(app, port: int, host: str) -> tuple[uvicorn.Server, asyncio.Task]:
-    server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level="warning"))
+    # No WebSocket pings, as the worker's own start-up sets for this gateway.
+    server = uvicorn.Server(
+        uvicorn.Config(app, host=host, port=port, log_level="warning", ws_ping_interval=None)
+    )
     task = asyncio.create_task(server.serve())
     for _ in range(100):
         if server.started:
@@ -280,6 +287,60 @@ def incoming_level(path: str) -> int:
     for i in range(0, len(frames) - step + 1, step):
         peak = max(peak, abs(int.from_bytes(frames[i : i + width], "little", signed=True)))
     return peak
+
+
+# ---- a long call ----------------------------------------------------------------------
+
+# Longer than the 60 s after which the engine closes an agent's socket that
+# has sent it nothing.
+QUIET_SECS = 75
+
+
+async def a_call_with_a_quiet_agent(http: httpx.AsyncClient, engine: Events, far: Events) -> None:
+    print(f"a call in whose agent says nothing for {QUIET_SECS} s", flush=True)
+    _Echo.quiet = True
+    far_leg, leg_id, ringing = await call_in(http, engine)
+    accepted = await dispatch(http, handoff(leg_id, ringing))
+    check(accepted.status_code == 200, "the hand-over is accepted")
+    await far.wait_for(lambda e: e.get("type") == "leg.connected" and leg_of(e) == far_leg, "the call is answered")
+
+    def agent_lost() -> bool:
+        return any(e.get("type") == "agent.disconnected" and leg_of(e) == leg_id for e in engine.seen)
+
+    for _ in range(QUIET_SECS):
+        if agent_lost():
+            break
+        await asyncio.sleep(1)
+    check(not agent_lost(), "the engine keeps the agent through the quiet time")
+    check(await leg_state(http, ENGINE, leg_id) == "connected", "the leg is still connected on the engine")
+    check((await worker_health(http))["live_calls"] == 1, "and the worker still has the call")
+
+    # The agent speaks again: the far end plays a tone and hears it back.
+    _Echo.quiet = False
+    await http.post(f"{FAR}/v1/legs/{far_leg}/record", json={"storage": "file"})
+    await http.post(f"{FAR}/v1/legs/{far_leg}/play", json={"tone": "dial", "repeat": 0})
+    await asyncio.sleep(3)
+    await http.delete(f"{FAR}/v1/legs/{far_leg}/record")
+    done = await far.wait_for(
+        lambda e: e.get("type") == "recording.finished" and leg_of(e) == far_leg, "the recording is finished"
+    )
+    name = os.path.basename(str(done.get("file") or done.get("path") or done.get("filename") or ""))
+    check(bool(name), "the far end names its recording")
+    level = incoming_level(os.path.join(RECORDINGS, name))
+    check(level > 500, f"audio comes back from the agent after the quiet time (peak {level})")
+
+    await http.request("DELETE", f"{FAR}/v1/legs/{far_leg}", json={"reason": "normal_clearing"})
+    await engine.wait_for(lambda e: e.get("type") == "leg.disconnected" and leg_of(e) == leg_id, "the leg ended")
+    for _ in range(50):
+        health = await worker_health(http)
+        if health["live_calls"] == 0 and sum(health["gateway_maps"].values()) == 0:
+            break
+        await asyncio.sleep(0.1)
+    check(health["live_calls"] == 0 and sum(health["gateway_maps"].values()) == 0, "and the worker holds nothing for it")
+    # The calls below count requests and events from the start of the run.
+    api_seen.clear()
+    engine.seen.clear()
+    far.seen.clear()
 
 
 # ---- the calls ----------------------------------------------------------------------
@@ -460,6 +521,7 @@ async def main() -> int:
     failed = None
     try:
         async with httpx.AsyncClient(timeout=15) as http:
+            await a_call_with_a_quiet_agent(http, engine, far)
             check(worker.app.state.sip_gateway.inbound_mode == "dispatch", "the worker runs in dispatch mode")
             check("app_id" not in worker.app.state.sip_gateway._vsi_url(), "and listens to the engine with no app id filter")
             await a_call_in(http, engine, far)
