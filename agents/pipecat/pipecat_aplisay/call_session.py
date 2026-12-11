@@ -2515,11 +2515,15 @@ class CallSession:
         # Bridged-segment recording (docs/transfer-back-plan.md WP1.5): when
         # the original call records and a monitored bridge exists anyway
         # (hand-back and/or transcription armed), keep recording across it
-        # via the same tap. sipbridge only — voiceblender has no audio tap —
-        # and never a reason on its own to force the bridged path.
+        # via the same tap. On voiceblender, which has no audio tap, the
+        # engine sends the bridge room's audio to the worker instead. Never a
+        # reason on its own to force the bridged path.
         self._bta_record = bool(
             (self._bta_targets or self._bta_transcribe)
-            and hasattr(self.gateway_session, "unbridge")
+            and (
+                hasattr(self.gateway_session, "unbridge")
+                or hasattr(self.sip_gateway, "start_room_listener")
+            )
             and _resolve_recording_options(self.agent, self.instance).enabled
         )
 

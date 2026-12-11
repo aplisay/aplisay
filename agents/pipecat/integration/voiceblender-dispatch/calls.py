@@ -377,6 +377,71 @@ async def a_call_in(http: httpx.AsyncClient, engine: Events, far: Events) -> Non
     check(health["live_calls"] == 0 and sum(health["gateway_maps"].values()) == 0, "and the worker holds nothing for it")
 
 
+class _Heard:
+    """Stands in for the recorder: counts the audio the engine sends."""
+
+    def __init__(self) -> None:
+        self.format: set = set()
+        self.size = 0
+        self.peak = 0
+
+    async def append_pcm(self, audio: bytes, sample_rate: int, num_channels: int) -> None:
+        self.format.add((sample_rate, num_channels))
+        self.size += len(audio)
+        for i in range(0, len(audio) - 1, 2):
+            self.peak = max(self.peak, abs(int.from_bytes(audio[i : i + 2], "little", signed=True)))
+
+
+async def a_room_the_worker_listens_to(http: httpx.AsyncClient, engine: Events, far: Events) -> None:
+    print("the audio of a room, sent to the worker", flush=True)
+    gateway = worker.app.state.sip_gateway
+    # Two calls in one room, as a bridged transfer leaves them.
+    room = f"bridge-{uuid.uuid4()}"
+    await http.post(f"{ENGINE}/v1/rooms", json={"id": room})
+    legs = []
+    for _ in range(2):
+        far_leg, leg_id, _ = await call_in(http, engine)
+        await http.post(f"{ENGINE}/v1/legs/{leg_id}/answer", json={})
+        await far.wait_for(lambda e: e.get("type") == "leg.connected" and leg_of(e) == far_leg, "answered")
+        joined = await http.post(f"{ENGINE}/v1/rooms/{room}/legs", json={"leg_id": leg_id})
+        check(joined.status_code == 200, "a leg joins the room")
+        legs.append((far_leg, leg_id))
+
+    heard = _Heard()
+    listener = await gateway.start_room_listener(room, heard)
+    await http.post(f"{FAR}/v1/legs/{legs[0][0]}/play", json={"tone": "dial", "repeat": 0})
+    await asyncio.sleep(3)
+    check(heard.format == {(16000, 1)}, "the engine sends the room's audio at 16 kHz, one channel")
+    seconds = heard.size / 32000
+    check(2.0 < seconds < 4.0, f"at the rate it is spoken ({seconds:.1f} s in 3 s)")
+    check(heard.peak > 500, f"with what a leg says in it (peak {heard.peak})")
+
+    await gateway.stop_room_listener(room)
+    gateway.clear_room_listener(listener)
+    await asyncio.sleep(0.5)
+    size = heard.size
+    await asyncio.sleep(1)
+    check(heard.size == size, "no audio comes once the listener is stopped")
+    check(await leg_state(http, ENGINE, legs[1][1]) == "connected", "and the legs stay up")
+
+    # A room with no leg left: the engine stops the listener itself.
+    heard = _Heard()
+    listener = await gateway.start_room_listener(room, heard)
+    await asyncio.sleep(1)
+    check(heard.size > 0, "a second listener hears the room")
+    for far_leg, leg_id in legs:
+        await http.request("DELETE", f"{FAR}/v1/legs/{far_leg}", json={"reason": "normal_clearing"})
+        await engine.wait_for(lambda e: e.get("type") == "leg.disconnected" and leg_of(e) == leg_id, "the leg ended")
+    gateway.clear_room_listener(listener)
+    await asyncio.sleep(0.5)
+    size = heard.size
+    await asyncio.sleep(1)
+    check(heard.size == size, "no audio comes once the room has no leg")
+    await http.delete(f"{ENGINE}/v1/rooms/{room}")
+    health = await worker_health(http)
+    check(sum(health["gateway_maps"].values()) == 0, "and the worker holds nothing for it")
+
+
 async def a_call_call_control_keeps(http: httpx.AsyncClient, engine: Events, far: Events) -> None:
     print("a call in that call control keeps for itself", flush=True)
     calls_before = len([s for s in api_seen if s[1] == "/call"])
@@ -463,6 +528,7 @@ async def main() -> int:
             check(worker.app.state.sip_gateway.inbound_mode == "dispatch", "the worker runs in dispatch mode")
             check("app_id" not in worker.app.state.sip_gateway._vsi_url(), "and listens to the engine with no app id filter")
             await a_call_in(http, engine, far)
+            await a_room_the_worker_listens_to(http, engine, far)
             await a_call_call_control_keeps(http, engine, far)
             await a_call_out(http, engine, far)
     except AssertionError as e:

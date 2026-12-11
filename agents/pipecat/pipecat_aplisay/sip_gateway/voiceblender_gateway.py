@@ -616,6 +616,8 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
         # Bridged-segment transcription (``options.bridgedTransferTranscribe``):
         # final stt.text events for a bridged human leg, keyed by leg id.
         self._bta_stt_watchers: dict[str, Callable[[str], Awaitable[None]]] = {}
+        # Room listeners: session id -> where the room's audio is written.
+        self._room_listeners: dict[str, Any] = {}
 
     # ---- Human-to-agent transfer watchers --------------------------------
 
@@ -662,6 +664,38 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
         await self._call_api(
             "DELETE", f"/v1/legs/{leg_id}/stt", None, raise_on_error=False
         )
+
+    # ---- Room listeners ---------------------------------------------------
+
+    async def start_room_listener(self, room_id: str, sink: Any) -> str:
+        """Have the engine send a room's audio to this worker: the mix of
+        its legs, one channel. The engine joins us to the room as a Pipecat
+        agent that says nothing, and the ``/voiceblender/agent`` socket
+        passes each frame to ``sink.append_pcm``. Returns the session id."""
+        session_id = f"vb-listen-{uuid.uuid4()}"
+        self._room_listeners[session_id] = sink
+        try:
+            await self._call_api(
+                "POST",
+                f"/v1/rooms/{room_id}/agent/pipecat",
+                {"websocket_url": f"{self.worker_ws_base}/voiceblender/agent/{session_id}"},
+            )
+        except Exception:
+            self._room_listeners.pop(session_id, None)
+            raise
+        return session_id
+
+    async def stop_room_listener(self, room_id: str) -> None:
+        with contextlib.suppress(Exception):
+            await self._call_api(
+                "DELETE", f"/v1/rooms/{room_id}/agent", None, raise_on_error=False
+            )
+
+    def room_listener(self, session_id: str) -> Optional[Any]:
+        return self._room_listeners.get(session_id)
+
+    def clear_room_listener(self, session_id: str) -> None:
+        self._room_listeners.pop(session_id, None)
 
     # ---- Injection points used by the worker ----------------------------
 
