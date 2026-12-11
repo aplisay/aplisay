@@ -70,7 +70,7 @@ ESL_POLLER_URL=http://127.0.0.1:4001
 # you ever need to run voiceblender alongside another SIP UA on the same host.
 # Tag of the upstream image vpbx/voiceblender (Docker Hub tags have no "v" from
 # 0.8 on).
-VOICEBLENDER_VERSION=0.16.0
+VOICEBLENDER_VERSION=1.0.1
 VOICEBLENDER_API_KEY=<NEW256bithexstring>
 VOICEBLENDER_VSI_TOKEN=
 VOICEBLENDER_APP_ID=aplisay-pipecat
