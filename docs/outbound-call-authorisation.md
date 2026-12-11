@@ -400,6 +400,11 @@ The originate API returns these as a `400` with `error` and `code`. In a worker
 the refusal surfaces to the model as the `transfer` tool's failure reason, so the
 agent can tell the caller rather than silently stalling.
 
+Before it judges the destination, the originate API refuses a call out from a
+phone number with no trunk: a `400` with the code `caller_has_no_trunk`. A call
+out leaves by the trunk of the number it shows, so such a number has no way out.
+No decision is recorded and no call record is made.
+
 ## Configuring a trunk filter
 
 `Trunk.outboundCallFilter` is superAdmin-only, on the existing trunk endpoints:
