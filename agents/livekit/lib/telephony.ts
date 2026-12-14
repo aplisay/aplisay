@@ -55,6 +55,15 @@ function sipIdentityFor(
   return result;
 }
 
+/**
+ * A SIP client for requests that place or move a call: a dial or a REFER.
+ */
+function sipCallClient(): SipClient {
+  // livekit-server-sdk 2.17 resends a request to another LiveKit Cloud region
+  // after a 5xx or a timeout. A dial or REFER must not be sent twice.
+  return new SipClient(LIVEKIT_URL!, LIVEKIT_API_KEY!, LIVEKIT_API_SECRET!, { failover: false });
+}
+
 export async function transferParticipant(
   roomName: string, 
   participant: string, 
@@ -112,7 +121,7 @@ export async function transferParticipant(
     },
   };
 
-  const sipClient = new SipClient(LIVEKIT_URL!, LIVEKIT_API_KEY!, LIVEKIT_API_SECRET!);
+  const sipClient = sipCallClient();
   logger.info({ transferUri, participant }, 'transfer URI');
   const result = await sipClient.transferSipParticipant(roomName, participant, transferUri, sipTransferOptions);
   logger.info({ result, transferUri }, 'transfer participant result');
@@ -313,7 +322,7 @@ export async function bridgeParticipant(
 
     logger.info({ roomName, destination, origin, callerId, sipParticipantOptions, registrationTrunkId, registrationUsername }, "bridge participant initiated (registration endpoint)");
 
-    const newParticipant = await sipClient.createSipParticipant(
+    const newParticipant = await sipCallClient().createSipParticipant(
       registrationTrunkId,
       bridgeTo, // Use phone number, trunk routes to registrar
       roomName,
@@ -352,7 +361,7 @@ export async function bridgeParticipant(
 
   logger.info({ roomName, destination, origin, callerId, sipParticipantOptions }, "bridge participant initiated (trunk-based)");
 
-  const newParticipant = await sipClient.createSipParticipant(
+  const newParticipant = await sipCallClient().createSipParticipant(
     outboundSipTrunk.sipTrunkId,
     bridgeTo,
     roomName,
@@ -428,7 +437,7 @@ export async function dialTransferTargetToConsultation(
     const regIdentity = sipIdentityFor(identity, registrationUsername || origin, consultRoomName, b2buaGatewayIp);
     // For registration endpoints, we dial the destination number directly
     // The trunk is configured to route to the registrar, and we include the registration endpoint ID in headers
-    const transferTargetParticipant = await sipClient.createSipParticipant(
+    const transferTargetParticipant = await sipCallClient().createSipParticipant(
       registrationTrunkId,
       destination, // Dial exactly as specified in the transfer request; trunk routes to the registrar
       consultRoomName,
@@ -468,7 +477,7 @@ export async function dialTransferTargetToConsultation(
   }
 
   const trunkIdentity = sipIdentityFor(identity, origin, consultRoomName, outboundSipTrunk.address);
-  const transferTargetParticipant = await sipClient.createSipParticipant(
+  const transferTargetParticipant = await sipCallClient().createSipParticipant(
     outboundSipTrunk.sipTrunkId,
     destination,
     consultRoomName,
