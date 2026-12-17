@@ -204,9 +204,29 @@ What it takes from the file, and nothing else:
 |---|---|
 | `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | The database |
 | `POSTGRES_CA`, `POSTGRES_CERT`, `POSTGRES_KEY`, `POSTGRES_RO_SERVER_NAME` | Its TLS, where it wants a client certificate: the server's CA, the client certificate and key, and the name on the server's certificate |
-| `CREDENTIALS_KEY` | The phone's admin password is made from it. It must be the API server's |
+| `PROV_PHONE_ADMIN_KEY` | Each phone's admin and web password is made from it. A key of the service's own (see "The phone's admin password") |
 | `PBX_REGISTRAR_DOMAIN`, `REGSERVER_REGISTRAR` | When a phone names a model other than the one typed, its lines are worked out again at the fetch, and a new line takes this name. Without it that fetch fails |
 | `PBX_RELEASE` | Which phone system features are on, as on the API server |
+
+### The phone's admin password
+
+The settings file sets each phone's admin and web password. It is an HMAC
+of `PROV_PHONE_ADMIN_KEY` and the phone's id, so it is the same at every
+fetch and is stored nowhere. Support works it out with the same key.
+Without the key, each fetch gives the phone a new password that nobody
+knows.
+
+Before this key existed, the password was made from `CREDENTIALS_KEY`. A
+phone takes the new password at its next fetch: its daily refresh, a
+restart, or a check-sync. Until then it keeps the old one, made from
+`CREDENTIALS_KEY`, and its lines and calls do not change. In this order:
+
+1. Make the key (`openssl rand -base64 32`) and add `PROV_PHONE_ADMIN_KEY`
+   to `.env.<env>`. The API server ignores it.
+2. Publish the settings and roll the pod.
+3. For a day, a phone's admin password may still be the old one. Support
+   who needs it then tries the new one first, then the old one.
+4. Never change the key again without the same day of overlap.
 
 The list is the `ONLY` line in `publish-settings.sh`. Each setting is there
 by its exact name, the database's too. A setting the service comes to read
@@ -214,6 +234,10 @@ later must be added there.
 
 Not in the list:
 
+- `CREDENTIALS_KEY`. It unseals the stored passwords of PBX accounts and
+  client registrations. This service reads none of them, and it faces the
+  internet, so it does not hold the key. It logs a warning at start if the
+  key is set.
 - `NODE_ENV` and `DB_FORCE_SYNC`: the manifests set the first, and the pod
   runs with the second unset.
 - The `POSTGRES_POOL_*` settings. They are the API server's own, and the
@@ -383,7 +407,7 @@ it has a user of its own, which holds these rights and no others:
 | `device_fetch_logs` | Read, insert, delete | Writes one row for a request. Deletes rows past their keep time |
 | `phones` | Read. Update of `updated_at` only | Reads the phone of a device. Postgres wants an update right before it lets a user lock a row. No phone is changed |
 | `lines` | Read, insert, delete. Update of `position` and `covers` | When a phone reports another model than the one typed, its lines are worked out again |
-| `phone_registrations` | Read, insert, delete | The SIP account of each line. A new line gets one, and a removed line loses its own |
+| `phone_registrations` | Read of every column but `password` and `previous_ha1`. Insert, delete. Only rows of line accounts (`kind = 'device'`, `mode = 'registrar'`) | The SIP account of each line. A new line gets one, and a removed line loses its own |
 | `phone_changes` | Read, insert | Records why the lines of a phone changed |
 | `organisations`, `directory_entries`, `extensions`, `extension_members`, `phone_people`, `phone_rules`, `phone_numbers`, `instances` | Read | To work out which lines a phone carries, and their labels |
 | The sequence `line_number_seq` | Use | A new line takes its number from it |
@@ -397,9 +421,29 @@ So this user cannot read an agent, a user, an API key or a call. It cannot
 change a phone's settings address, its owner or its label. It cannot make,
 change or drop a table.
 
-Reads are on whole tables, not on chosen columns: the service reads whole
-rows. So the user can read every column of the tables above, for every
-organisation.
+**`phone_registrations` is narrower.** The user never reads `password`,
+which holds the sealed passwords of PBX accounts and client registrations,
+nor `previous_ha1`. And it sees, makes and removes only the accounts of
+desk phone lines: a PBX account or a client registration is not there for
+it. The second part is a row policy, so `--apply` also:
+
+- turns on row security for `phone_registrations`;
+- makes the policy `rows_for_every_role`, which lets every other user see
+  and change every row as before;
+- makes the policy `rows_for_<user>`, which limits this user to line
+  accounts.
+
+The table's owner, the API server's user, is not subject to row security,
+so the API server sees no change. Another user with a right on the table,
+such as sipedge's, keeps every row through `rows_for_every_role`.
+
+One thing does change for other users: `pg_dump` run by a user that does
+not own the table stops with "query would be affected by row-level
+security policy". Dump as the owner, or with `--enable-row-security`.
+
+Reads of the other tables are on whole tables, not on chosen columns: the
+service reads whole rows. So the user can read every column of those
+tables, for every organisation.
 
 ### Making the user
 
@@ -420,8 +464,9 @@ organisation.
    ```
 
    It takes every table and sequence right in the schema away from the
-   user, then grants the list, in one transaction. Without `--apply` it
-   prints the statements and changes nothing.
+   user, then grants the list and makes the row policies, in one
+   transaction. Without `--apply` it prints the statements and changes
+   nothing.
 3. **Check it:**
 
    ```bash
@@ -431,12 +476,16 @@ organisation.
    It prints each difference between what the user holds and the list, and
    exits 1 when there is one. It counts what the user has through `PUBLIC`
    or another role, an attribute such as `SUPERUSER`, and the right to make
-   tables.
+   tables. It names row security that is off and a row policy that is
+   missing or changed. A column added to `phone_registrations` by an
+   upgrade shows as "less than the list" until `--apply` is run again.
 4. **Publish the settings** with the user's file (see "The settings
    Secret"), and roll the pod.
 
-Do steps 2 and 3 again after a release that changes the list, before the
-pod runs that release. Do step 3 after each database upgrade: it also names
+Do steps 2 and 3 again after a release that changes the list. Where the
+list narrows, as when the row policy came in, roll the pod to the release
+first and then apply: the older code reads columns the list no longer
+gives. Do step 3 after each database upgrade: it also names
 a table or column of the list that the database does not have yet.
 
 ### Starting as this user

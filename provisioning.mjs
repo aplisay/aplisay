@@ -15,6 +15,12 @@ try {
   logger.fatal(`provisioning cannot start: ${err.message}`);
   process.exit(1);
 }
+if (!process.env.PROV_PHONE_ADMIN_KEY) {
+  logger.warn('provisioning: PROV_PHONE_ADMIN_KEY is not set, so each fetch gives the phone a new admin password that nobody knows');
+}
+if (process.env.CREDENTIALS_KEY) {
+  logger.warn('provisioning: CREDENTIALS_KEY is set but this service does not use it; take it out of the service\'s settings');
+}
 
 const { databaseStarted, stopDatabase } = await import('./lib/database.js');
 await databaseStarted;

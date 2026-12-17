@@ -38,15 +38,17 @@ REPO_ROOT="$(cd "$DIR/../../.." && pwd)"
 #                                                 client certificate and key,
 #                                                 the name on the server's
 #                                                 certificate
-#   CREDENTIALS_KEY       the phone's admin password is made from it
+#   PROV_PHONE_ADMIN_KEY  the phone's admin password is made from it
 #   PBX_REGISTRAR_DOMAIN  when a phone names another model, its lines are
 #   REGSERVER_REGISTRAR     worked out again and a new line takes this name
 #   PBX_RELEASE           which phone system features are on
-# Not in the list: NODE_ENV and PROV_* (the manifests set them), DB_FORCE_SYNC
+# Not in the list: CREDENTIALS_KEY (it unseals stored passwords, and this public
+# service needs none of them), NODE_ENV and the other PROV_* (the manifests set
+# them), DB_FORCE_SYNC
 # (the pod runs with it unset), the POSTGRES_POOL_* settings (the pod runs
 # with the defaults), and every other line of the file. A database setting
 # the service comes to read later must be added here by name.
-ONLY='POSTGRES_HOST,POSTGRES_PORT,POSTGRES_USER,POSTGRES_PASSWORD,POSTGRES_DB,POSTGRES_CA,POSTGRES_CERT,POSTGRES_KEY,POSTGRES_RO_SERVER_NAME,CREDENTIALS_KEY,PBX_REGISTRAR_DOMAIN,REGSERVER_REGISTRAR,PBX_RELEASE'
+ONLY='POSTGRES_HOST,POSTGRES_PORT,POSTGRES_USER,POSTGRES_PASSWORD,POSTGRES_DB,POSTGRES_CA,POSTGRES_CERT,POSTGRES_KEY,POSTGRES_RO_SERVER_NAME,PROV_PHONE_ADMIN_KEY,PBX_REGISTRAR_DOMAIN,REGSERVER_REGISTRAR,PBX_RELEASE'
 
 ENVIRONMENT=""
 ENV_FILE=""

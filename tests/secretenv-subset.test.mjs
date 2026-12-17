@@ -125,7 +125,7 @@ describe('a settings bundle of named variables', () => {
 describe('the bundle script with --only', () => {
   const SCRIPT = path.join(ROOT, 'deploy', 'bundle-secretenv.sh');
   const PUBLISH = path.join(ROOT, 'deploy', 'k8s', 'provisioning', 'publish-settings.sh');
-  const VALUES = ['db.test.example', 'p@ss', 'MADE UP KEY', 'made-up-credentials-key', 'made-up-provider-key', 'made-up-old-key', 'made-up-admin'];
+  const VALUES = ['db.test.example', 'p@ss', 'MADE UP KEY', 'made-up-credentials-key', 'made-up-provider-key', 'made-up-old-key', 'made-up-admin', 'made-up-phone-admin-key'];
   let dir;
   let file;
   let asked;
@@ -151,7 +151,7 @@ describe('the bundle script with --only', () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bundle-only-'));
     file = path.join(dir, 'made-up.env');
     // Two more database names than a service needs, and a key line.
-    fs.writeFileSync(file, `${ENV_FILE}POSTGRES_POOL_MAX=20\nPOSTGRES_ADMIN_PASSWORD=made-up-admin\nSECRETENV_KEY=made-up-old-key\n`);
+    fs.writeFileSync(file, `${ENV_FILE}POSTGRES_POOL_MAX=20\nPOSTGRES_ADMIN_PASSWORD=made-up-admin\nSECRETENV_KEY=made-up-old-key\nPROV_PHONE_ADMIN_KEY=made-up-phone-admin-key\n`);
     asked = path.join(dir, 'asked.log');
     const bin = path.join(dir, 'bin');
     fs.mkdirSync(bin);
@@ -241,9 +241,11 @@ describe('the bundle script with --only', () => {
     expect(only).toEqual([
       'POSTGRES_HOST', 'POSTGRES_PORT', 'POSTGRES_USER', 'POSTGRES_PASSWORD', 'POSTGRES_DB',
       'POSTGRES_CA', 'POSTGRES_CERT', 'POSTGRES_KEY', 'POSTGRES_RO_SERVER_NAME',
-      'CREDENTIALS_KEY', 'PBX_REGISTRAR_DOMAIN', 'REGSERVER_REGISTRAR', 'PBX_RELEASE',
+      'PROV_PHONE_ADMIN_KEY', 'PBX_REGISTRAR_DOMAIN', 'REGSERVER_REGISTRAR', 'PBX_RELEASE',
     ]);
-    expect(planned.err).toContain('bundled (7): CREDENTIALS_KEY, PBX_REGISTRAR_DOMAIN, POSTGRES_CA, POSTGRES_HOST, POSTGRES_KEY, POSTGRES_PASSWORD, POSTGRES_PORT');
+    // The file holds CREDENTIALS_KEY, and the service does not get it.
+    expect(planned.err).toContain('bundled (7): PBX_REGISTRAR_DOMAIN, POSTGRES_CA, POSTGRES_HOST, POSTGRES_KEY, POSTGRES_PASSWORD, POSTGRES_PORT, PROV_PHONE_ADMIN_KEY');
+    expect(planned.err).not.toMatch(/bundled.*CREDENTIALS_KEY/);
     expect(planned.err).toContain('not in the file, so not bundled: POSTGRES_USER, POSTGRES_DB, POSTGRES_CERT, POSTGRES_RO_SERVER_NAME, REGSERVER_REGISTRAR, PBX_RELEASE');
     expect(planned.err).not.toMatch(/POSTGRES_POOL_MAX|POSTGRES_ADMIN_PASSWORD/);
     readOnly(planned);
