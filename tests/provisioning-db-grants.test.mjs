@@ -107,7 +107,7 @@ describe("the database rights of the provisioning service's own user", () => {
     const organisation = await Organisation.create({ id: organisationId, name: 'Provisioning rights test', capabilities: ['phoneSystem'] });
     const ctx = { organisation, actor: { kind: 'user', userId: null }, dryRun: false };
     const { entry: ada } = await createEntry(ctx, { kind: 'person', name: 'Ada Byron' });
-    const { extension: own } = await createExtension(ctx, { number: '100', type: 'ring_all', entryId: ada.id });
+    const { extension: own } = await createExtension(ctx, { number: '130', type: 'ring_all', entryId: ada.id });
     for (const [name, number] of [['Sales', '200'], ['Support', '201'], ['Accounts', '202'], ['Stores', '203'], ['Desk', '204']]) {
       const { entry: team } = await createEntry(ctx, { kind: 'team', name });
       await createExtension(ctx, { number, type: 'ring_all', entryId: team.id, members: [ada.id] });

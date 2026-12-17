@@ -127,7 +127,7 @@ describe('desk phone provisioning', () => {
     // One person with her own extension and three teams: four lines.
     const entry = async (kind, name) => (await ok(post('ownerA', '/directory/entries', { kind, name }), 201)).entry;
     made.ada = await entry('person', 'Ada Byron');
-    await ok(post('ownerA', '/directory/extensions', { number: '100', type: 'ring_all', entryId: made.ada.id }), 201);
+    await ok(post('ownerA', '/directory/extensions', { number: '130', type: 'ring_all', entryId: made.ada.id }), 201);
     for (const [name, number] of [['Sales', '200'], ['Support', '201'], ['Accounts', '202']]) {
       const team = await entry('team', name);
       await ok(post('ownerA', '/directory/extensions', { number, type: 'ring_all', entryId: team.id, members: [made.ada.id] }), 201);

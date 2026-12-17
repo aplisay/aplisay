@@ -147,8 +147,8 @@ describe('the list of lines for call control', () => {
     server = await listen(app);
 
     // A: Rob shows his own number, Priya has none of her own.
-    made.rob = await person('ownerA', 'Rob Parkinson', '100');
-    made.priya = await person('ownerA', 'Priya Nair', '101');
+    made.rob = await person('ownerA', 'Rob Parkinson', '130');
+    made.priya = await person('ownerA', 'Priya Nair', '131');
     made.robDesk = await deskphone('ownerA', 1, 'Rob desk', [made.rob.entry.id]);
     made.priyaDesk = await deskphone('ownerA', 2, 'Priya desk', [made.priya.entry.id]);
     await ok(put('ownerA', `/phone-endpoints/${ddi(1)}`, { extensionId: made.rob.extension.id }));
@@ -187,8 +187,8 @@ describe('the list of lines for call control', () => {
     test('every line that has a SIP account, with its organisation and the number it shows', async () => {
       const { lines } = await pass();
       expect(lines.map((line) => [line.organisationId, line.from.extensionNumber, line.from.presentNumber]).sort()).toEqual([
-        [orgs.a, '100', `+${ddi(1)}`],
-        [orgs.a, '101', null],
+        [orgs.a, '130', `+${ddi(1)}`],
+        [orgs.a, '131', null],
         [orgs.b, '300', `+${ddi(11)}`],
         [orgs.c, '400', `+${ddi(21)}`],
       ].sort());
@@ -200,14 +200,14 @@ describe('the list of lines for call control', () => {
         expect((await db.Line.findByPk(line.from.lineId)).endpointId).toBe(account.id);
       }
       expect(new Set(lines.map((line) => line.username)).size).toBe(lines.length);
-      expect(lines.find((line) => line.from.extensionNumber === '100').caller).toEqual({ number: '100', display: 'Rob P. 100', internal: true });
+      expect(lines.find((line) => line.from.extensionNumber === '130').caller).toEqual({ number: '130', display: 'Rob P. 130', internal: true });
     });
 
     test('the blocks are those of a plan for a call from the line', async () => {
       for (const line of (await pass()).lines.filter((row) => [orgs.a, orgs.b].includes(row.organisationId))) {
         const user = line.organisationId === orgs.a ? 'ownerA' : 'ownerB';
         const plan = (digits) => ok(post(user, '/agent-db/pbx/resolve', { request: { kind: 'dialled', fromEndpoint: line.username, digits } }));
-        for (const digits of ['101', '02079460999', '12']) {
+        for (const digits of ['131', '02079460999', '12']) {
           const answer = await plan(digits);
           expect({ digits, from: answer.from, caller: answer.caller }).toEqual({ digits, from: line.from, caller: line.caller });
         }
@@ -319,28 +319,28 @@ describe('the list of lines for call control', () => {
 
     test('shows in the next pass', async () => {
       await changes('a number is routed to an extension', () => ok(put('ownerA', `/phone-endpoints/${ddi(2)}`, { extensionId: made.priya.extension.id })));
-      expect((await lineOf('101')).from.presentNumber).toBe(`+${ddi(2)}`);
+      expect((await lineOf('131')).from.presentNumber).toBe(`+${ddi(2)}`);
       await changes('the route is cleared', () => ok(put('ownerA', `/phone-endpoints/${ddi(2)}`, { extensionId: null })));
-      expect((await lineOf('101')).from.presentNumber).toBeNull();
+      expect((await lineOf('131')).from.presentNumber).toBeNull();
 
       await changes('the main number is set', () => ok(put('adminA', `/organisations/${orgs.a}/phone-system`, { mainNumber: `+${ddi(3)}` })));
-      expect((await lineOf('101')).from.presentNumber).toBe(`+${ddi(3)}`);
+      expect((await lineOf('131')).from.presentNumber).toBe(`+${ddi(3)}`);
       await changes('the main number is cleared', () => ok(put('adminA', `/organisations/${orgs.a}/phone-system`, { mainNumber: null })));
 
       await ok(put('ownerA', `/phone-endpoints/${ddi(4)}`, { extensionId: made.rob.extension.id }));
       // Two routed numbers and none chosen: no number to show.
-      expect((await lineOf('100')).from.presentNumber).toBeNull();
+      expect((await lineOf('130')).from.presentNumber).toBeNull();
       await changes('an extension is given the number it shows', () => ok(patch('ownerA', `/directory/extensions/${made.rob.extension.id}`, { outboundNumber: `+${ddi(4)}` })));
-      expect((await lineOf('100')).from.presentNumber).toBe(`+${ddi(4)}`);
+      expect((await lineOf('130')).from.presentNumber).toBe(`+${ddi(4)}`);
       await ok(patch('ownerA', `/directory/extensions/${made.rob.extension.id}`, { outboundNumber: null }));
       await ok(put('ownerA', `/phone-endpoints/${ddi(4)}`, { extensionId: null }));
 
       await changes('a person is renamed', () => ok(patch('ownerA', `/directory/entries/${made.priya.entry.id}`, { name: 'Maya Nair' })));
-      expect((await lineOf('101')).caller.display).toBe('Maya N. 101');
+      expect((await lineOf('131')).caller.display).toBe('Maya N. 131');
       await ok(patch('ownerA', `/directory/entries/${made.priya.entry.id}`, { name: 'Priya Nair' }));
-      await changes('an extension is renumbered', () => ok(patch('ownerA', `/directory/extensions/${made.priya.extension.id}`, { number: '111' })));
-      expect((await lineOf('111')).caller.number).toBe('111');
-      await ok(patch('ownerA', `/directory/extensions/${made.priya.extension.id}`, { number: '101' }));
+      await changes('an extension is renumbered', () => ok(patch('ownerA', `/directory/extensions/${made.priya.extension.id}`, { number: '133' })));
+      expect((await lineOf('133')).caller.number).toBe('133');
+      await ok(patch('ownerA', `/directory/extensions/${made.priya.extension.id}`, { number: '131' }));
 
       let spare;
       await changes('a phone is added', async () => { spare = await deskphone('ownerA', 5, 'Spare desk', [made.priya.entry.id]); });
@@ -350,18 +350,18 @@ describe('the list of lines for call control', () => {
     });
 
     test('shows in the next pass when it is made in the database with no route', async () => {
-      const line = await lineOf('100');
+      const line = await lineOf('130');
       const account = await PhoneRegistration.findOne({ where: { username: line.username } });
       const renamed = `l${randomUUID().replace(/-/g, '').slice(0, 20)}`;
       await changes('an account gets a new SIP username', () => account.update({ username: renamed }));
-      expect((await lineOf('100')).username).toBe(renamed);
+      expect((await lineOf('130')).username).toBe(renamed);
       await account.update({ username: line.username });
 
-      // 'Priya N. 101' is twelve characters. A D717 shows ten.
+      // 'Priya N. 131' is twelve characters. A D717 shows ten.
       const phone = await db.Phone.findByPk(made.priyaDesk.id);
-      expect((await lineOf('101')).caller.display).toBe('Priya N. 101');
+      expect((await lineOf('131')).caller.display).toBe('Priya N. 131');
       await changes('a phone reports another model', () => db.Device.update({ reportedModel: 'D717' }, { where: { id: phone.deviceId } }));
-      expect((await lineOf('101')).caller.display).not.toBe('Priya N. 101');
+      expect((await lineOf('131')).caller.display).not.toBe('Priya N. 131');
       await db.Device.update({ reportedModel: null }, { where: { id: phone.deviceId } });
 
       // A write that does not move updated_at.
@@ -370,10 +370,10 @@ describe('the list of lines for call control', () => {
         'UPDATE extensions SET outbound_number = NULL, number = :number WHERE id = :id',
         { replacements: { number: '121', id: made.priya.extension.id } },
       ));
-      await db.Extension.sequelize.query('UPDATE extensions SET number = :number WHERE id = :id', { replacements: { number: '101', id: made.priya.extension.id } });
+      await db.Extension.sequelize.query('UPDATE extensions SET number = :number WHERE id = :id', { replacements: { number: '131', id: made.priya.extension.id } });
       await ok(put('ownerA', `/phone-endpoints/${ddi(2)}`, { extensionId: null }));
 
-      const robLine = (await lineOf('100')).from.lineId;
+      const robLine = (await lineOf('130')).from.lineId;
       const q = (sql, replacements) => db.Line.sequelize.query(sql, { replacements });
       await changes('a line is given another extension by plain SQL', () => q('UPDATE lines SET extension_id = :to WHERE id = :id', { to: made.priya.extension.id, id: robLine }));
       await q('UPDATE lines SET extension_id = :to WHERE id = :id', { to: made.rob.extension.id, id: robLine });
@@ -382,15 +382,15 @@ describe('the list of lines for call control', () => {
       await q('UPDATE phones SET removed_at = NULL WHERE id = :id', { id: made.priyaDesk.id });
 
       await changes('a number leaves the organisation', () => PhoneNumber.update({ organisationId: null, extensionId: null }, { where: { number: ddi(1), aplisayId: TRUNK } }));
-      expect((await lineOf('100')).from.presentNumber).toBeNull();
+      expect((await lineOf('130')).from.presentNumber).toBeNull();
       await PhoneNumber.update({ organisationId: orgs.a, extensionId: made.rob.extension.id }, { where: { number: ddi(1), aplisayId: TRUNK } });
-      expect((await fresh()).find((row) => row.from.extensionNumber === '100').from.presentNumber).toBe(`+${ddi(1)}`);
+      expect((await fresh()).find((row) => row.from.extensionNumber === '130').from.presentNumber).toBe(`+${ddi(1)}`);
     });
 
     test('a registration, a fetch or a call does not make the directory be read again', async () => {
       lineList.forgetLines();
       await pass();
-      const line = await lineOf('100');
+      const line = await lineOf('130');
       const phone = await db.Phone.findByPk(made.robDesk.id);
       await PhoneRegistration.update({ lastSeenAt: new Date(), bindings: [{ contact: 'sip:x@192.0.2.1', expires: 60 }] }, { where: { username: line.username } });
       await db.Device.update({ lastFetchAt: new Date() }, { where: { id: phone.deviceId } });

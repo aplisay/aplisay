@@ -34,7 +34,7 @@ let started;
 
 if (!command) {
   console.log(`Usage: ${process.argv[1]} --command <command> [options]`);
-  console.log(`Commands: add-org, usage, add-user, add-authkey, list-authkeys, delete-authkey, upgrade-db, normalise-orgs, purge-invocation-logs, purge-ultravox-calls, auth-census, identity-snapshot, set-user-email, import-firebase-verified, mark-firebase-verified`);
+  console.log(`Commands: add-org, usage, add-user, add-authkey, list-authkeys, delete-authkey, upgrade-db, normalise-orgs, purge-invocation-logs, purge-ultravox-calls, auth-census, identity-snapshot, set-user-email, import-firebase-verified, mark-firebase-verified, reserved-extensions`);
   console.log(`Options: --path <path> -p <path> - specify the path to the.env file`);
   console.log(`Options: --email <email> -e <email> - specify the email address`);
   console.log(`Options: --orgName <orgName> -o <orgName> - specify the organisation name`);
@@ -228,6 +228,13 @@ async function main() {
       case 'auth-census': {
         const { authCensus } = await import('../lib/account-move.js');
         console.log(JSON.stringify(await authCensus(User.sequelize), null, 2));
+        break;
+      }
+      // Extensions on a number reserved after they were made. Reads only.
+      case 'reserved-extensions': {
+        const { Extension } = await import('../lib/database.js');
+        const { reservedExtensions } = await import('../lib/pbx/reserved-extensions.js');
+        console.log(JSON.stringify(await reservedExtensions(Extension), null, 2));
         break;
       }
       case 'identity-snapshot': {

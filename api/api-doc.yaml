@@ -73,6 +73,9 @@ tags:
       An organisation with the phone system (the `phoneSystem` capability) can also give an entry an
       extension that rings phones registered to this platform, and add people to it as members.
       Without the capability those requests answer 403 with code `phone_system_disabled`.
+      Such an extension cannot be or begin with 999, 112 or 911, and cannot be a UK short code
+      such as 101 or 111 (400 `extension_number_reserved`). An extension already on a short code keeps
+      it until its number changes.
       On a database that has not had the phone system upgrade (`tools/agent-admin.js upgrade-db`),
       every directory and phone request answers 503 with code `phone_system_not_ready`.
 

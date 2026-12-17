@@ -41,25 +41,23 @@ describe('what the crawl may do', () => {
 });
 
 describe('the next extension number', () => {
-  test('the lowest free number of the most common length', () => {
-    expect(nextExtensionNumber(['100', '101', '103', '200'])).toBe('102');
-    expect(nextExtensionNumber([])).toBe('100');
-    expect(nextExtensionNumber(['10', '11', '2000'])).toBe('12');
+  test('the first free number from 200 of the most common length', () => {
+    expect(nextExtensionNumber(['100', '101', '103', '200'])).toBe('201');
+    expect(nextExtensionNumber([])).toBe('200');
+    expect(nextExtensionNumber(['10', '11', '2000'])).toBe('20');
   });
 
   test('a tie goes to the longer length', () => {
-    expect(nextExtensionNumber(['10', '1000'])).toBe('1001');
+    expect(nextExtensionNumber(['10', '1000'])).toBe('2000');
   });
 
   test('the length of near, when given', () => {
-    expect(nextExtensionNumber(['100'], '4000')).toBe('1000');
+    expect(nextExtensionNumber(['100'], '4000')).toBe('2000');
     expect(nextExtensionNumber(['1', '2'], '7')).toBe('3');
-    expect(nextExtensionNumber(['100'], 'abc')).toBe('101');
+    expect(nextExtensionNumber(['100'], 'abc')).toBe('200');
   });
 
   test('never an emergency number or one that begins with one', () => {
-    const taken = Array.from({ length: 11 }, (_, i) => String(100 + i)).concat(['111']);
-    expect(nextExtensionNumber(taken)).toBe('113');
     const ones = Array.from({ length: 9 }, (_, i) => String(i + 1));
     expect(nextExtensionNumber(ones, '1')).toBeNull();
   });
