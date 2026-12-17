@@ -1,6 +1,7 @@
 import { SipClient } from "livekit-server-sdk";
 import { SIPMediaEncryption, SIPHeaderOptions, SIPTransport } from "@livekit/protocol";
 import logger from "./logger.js";
+import { sipMaxCallDuration } from "./call-max-length.js";
 import { getPhoneNumbers } from "./api-client.js";
 import { applySipIdentity, type SipIdentity } from "./sip-identity.js";
 
@@ -317,7 +318,8 @@ export async function bridgeParticipant(
       participantName: 'Aplisay Bridged Transfer',
       fromNumber: regIdentity.fromNumber,
       krispEnabled: true,
-      waitUntilAnswered: true
+      waitUntilAnswered: true,
+      maxCallDuration: sipMaxCallDuration(),
     };
 
     logger.info({ roomName, destination, origin, callerId, sipParticipantOptions, registrationTrunkId, registrationUsername }, "bridge participant initiated (registration endpoint)");
@@ -356,7 +358,8 @@ export async function bridgeParticipant(
     participantName: 'Aplisay Bridged Transfer',
     fromNumber: trunkIdentity.fromNumber,
     krispEnabled: true,
-    waitUntilAnswered: true
+    waitUntilAnswered: true,
+    maxCallDuration: sipMaxCallDuration(),
   };
 
   logger.info({ roomName, destination, origin, callerId, sipParticipantOptions }, "bridge participant initiated (trunk-based)");
@@ -454,6 +457,7 @@ export async function dialTransferTargetToConsultation(
         fromNumber: regIdentity.fromNumber,
         krispEnabled: true,
         waitUntilAnswered: true,
+        maxCallDuration: sipMaxCallDuration(),
         // Map all SIP response headers (incl. To/From dialog tags + Call-ID and
         // the B2BUA-reflected X-Aplisay-Refer-Replaces) to sip.h.* attributes so
         // the consultative REFER can build an RFC 3891 Replaces from the consult
@@ -493,6 +497,7 @@ export async function dialTransferTargetToConsultation(
       fromNumber: trunkIdentity.fromNumber,
       krispEnabled: true,
       waitUntilAnswered: true,
+      maxCallDuration: sipMaxCallDuration(),
       // Map all SIP response headers (incl. To/From dialog tags + Call-ID) to
       // sip.h.* attributes so the consultative REFER can build an RFC 3891
       // Replaces from the consult leg. See finaliseConsultativeTransfer.

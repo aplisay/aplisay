@@ -80,6 +80,7 @@ import {
 } from "./output-stt.js";
 import type { BridgedTakeoverRuntime } from "./bridged-transfer-to-agent.js";
 import { createTransferTranscriptGate } from "./transfer-transcript-gate.js";
+import { armCallMaxLength, callClock, nearDeadline, remainingMs, startCallClock, waitOnCallClock } from "./call-max-length.js";
 
 /** How long a failed attempt waits for its session's start() to finish before the fallback retry. */
 const ABANDONED_START_SETTLE_MS = 5_000;
@@ -205,6 +206,8 @@ export async function runAgentWorker({
    */
   registerBridgedTakeover?: (rt: BridgedTakeoverRuntime | null) => void;
 }) {
+  // The caller has answered by now. A fallback attempt in the same job keeps the first start.
+  startCallClock();
   /** When true, recording uses SDK RecorderIO (pipeline tee); we upload OGG in cleanup. */
   let useRecorderIO = false;
   // Declared before the transfer-only branch, whose disconnect handler sets the reason.
@@ -270,8 +273,10 @@ export async function runAgentWorker({
       persistInvocationLogIfAvailable(call, invocationLogReason || endReason || "shutdown"),
     );
 
+    let endingAtMaxLength = false;
     // Set up participant disconnect handlers BEFORE transfer to ensure they're ready
     const disconnectHandler = async (p: RemoteParticipant) => {
+      if (endingAtMaxLength) return;
       const bp = getBridgedParticipant();
       logger.info(
         {
@@ -405,6 +410,27 @@ export async function runAgentWorker({
       return;
     }
 
+    armCallMaxLength({
+      isCleaningUp: () => endingAtMaxLength,
+      isBridged: () => true,
+      consultInProgress: () => false,
+      endNow: async () => {
+        endingAtMaxLength = true;
+        invocationLogReason = DISCONNECT_REASONS.CALL_MAX_LENGTH;
+        await endTransferActivityIfNeeded(DISCONNECT_REASONS.CALL_MAX_LENGTH).catch((e) =>
+          logger.error({ e }, "error ending transfer activity at the longest call length"),
+        );
+        await call.end(DISCONNECT_REASONS.CALL_MAX_LENGTH);
+        await deleteRoomWithRetry(room.name).catch((e) => {
+          logger.error({ e }, "error deleting room");
+        });
+        await finaliseJobBeforeExit(ctx);
+        await ctx.shutdown(DISCONNECT_REASONS.CALL_MAX_LENGTH);
+        process.exit(0);
+      },
+      endWithFarewell: async () => {},
+    });
+
     // In transfer-only mode, we just wait for the transfer to complete
     // The ParticipantDisconnected handler above will clean up when done
     // Don't return - let the function continue to keep the process alive
@@ -412,7 +438,10 @@ export async function runAgentWorker({
     return;
   }
 
-  let timerId: NodeJS.Timeout | null = null;
+  // On the call clock (call-max-length.ts), so tests can drive it.
+  let timerId: unknown = null;
+  // The platform's longest call (call-max-length.ts). Null when off or not armed.
+  let stopCallMaxLength: (() => void) | null = null;
   let operation: string | null = null;
   let resolvedVoiceMode: "realtime" | "pipeline" | null = null;
   /**
@@ -925,9 +954,11 @@ export async function runAgentWorker({
 
     try {
       if (timerId) {
-        clearTimeout(timerId);
+        callClock.clearTimeout(timerId);
         timerId = null;
       }
+      stopCallMaxLength?.();
+      stopCallMaxLength = null;
       // Clean up DTMF timeout if active
       if (dtmfTimeout) {
         clearTimeout(dtmfTimeout);
@@ -1172,7 +1203,10 @@ export async function runAgentWorker({
       ) {
         return Promise.resolve();
       }
-      return cleanupAndClose(DISCONNECT_REASONS.REALTIME_PROVIDER_ENDED);
+      // The provider's maxDuration is capped to the call's deadline (voice-session-factory.ts).
+      return cleanupAndClose(
+        nearDeadline() ? DISCONNECT_REASONS.CALL_MAX_LENGTH : DISCONNECT_REASONS.REALTIME_PROVIDER_ENDED,
+      );
     },
   });
 
@@ -1199,9 +1233,11 @@ export async function runAgentWorker({
     registerHangupExecutor?.(null);
     clearHangupTimer();
     if (timerId) {
-      clearTimeout(timerId);
+      callClock.clearTimeout(timerId);
       timerId = null;
     }
+    stopCallMaxLength?.();
+    stopCallMaxLength = null;
     if (dtmfTimeout) {
       clearTimeout(dtmfTimeout);
       dtmfTimeout = null;
@@ -2640,10 +2676,31 @@ export async function runAgentWorker({
       },
     );
 
+    // The platform's longest call. It holds over a bridge, unlike the agent's own maxDuration below.
+    // cleanupAndClose ends a transfer in progress and the bridged record (call-records-teardown.ts).
+    const endAtMaxLength = () => cleanupAndClose(DISCONNECT_REASONS.CALL_MAX_LENGTH);
+    stopCallMaxLength = armCallMaxLength({
+      isCleaningUp: () => isCleaningUp || attemptAbandoned,
+      isBridged: () => Boolean(getBridgedParticipant()),
+      consultInProgress: () => getConsultInProgress(),
+      endNow: endAtMaxLength,
+      endWithFarewell: async () => {
+        try {
+          session?.generateReply({ userInput: "The session has timed out." });
+        } catch (e) {
+          logger.info({ e }, "error generating timeout reply");
+        }
+        await waitOnCallClock(10 * 1000);
+        await endAtMaxLength();
+      },
+    });
+    const callTimeLeft = remainingMs();
+
     // Hard stop timeout on the session which is 5 seconds after the AI agent maxDuration
     // This is to ensure that the session is closed and the room is deleted even if the
     // AI agent fails to close the session (e.g OpenAI has no maxDuration parameter)
-    timerId = setTimeout(
+    // Not armed when the platform limit comes first: that one ends the call.
+    if (callTimeLeft === null || maxDuration < callTimeLeft) timerId = callClock.setTimeout(
       () => {
         // If the bridged participant is present, we have transferred out, ignore the session timeout.
         if (getBridgedParticipant()) {
@@ -2657,7 +2714,7 @@ export async function runAgentWorker({
           logger.info({ e }, "error generating timeout reply");
         }
         // 10 secs later, tear everything down
-        setTimeout(async () => {
+        callClock.setTimeout(async () => {
           try {
             // End transfer activity if in progress
             try {
