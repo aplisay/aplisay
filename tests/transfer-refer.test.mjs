@@ -214,11 +214,19 @@ describe('SIP REFER on a trunk call', () => {
       expect(await placed(await makeTrunk({ flags: null }))).not.toHaveProperty('referAllowed');
     });
 
-    test('is decided for the platform outbound trunk when one is set', async () => {
+    // The worker names the number's own trunk to the SBC, so that trunk carries
+    // the call and not the platform outbound trunk.
+    test('is decided for the trunk the call leaves by when a platform outbound trunk is set', async () => {
       const own = await makeTrunk();
-      const platform = await makeTrunk({ flags: null, organisations: [] });
+      const platform = await makeTrunk({ flags: null, chargeable: true, organisations: [] });
       process.env.APLISAY_OUTBOUND_TRUNK_ID = platform.id;
-      expect(await placed(own)).not.toHaveProperty('referAllowed');
+      expect(await placed(own)).toMatchObject({ aplisayId: own.id, referAllowed: true });
+    });
+
+    test('is not taken from the platform outbound trunk', async () => {
+      const platform = await makeTrunk();
+      process.env.APLISAY_OUTBOUND_TRUNK_ID = platform.id;
+      expect(await placed(await makeTrunk({ flags: null }))).not.toHaveProperty('referAllowed');
     });
   });
 });
