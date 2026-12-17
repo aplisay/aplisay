@@ -146,6 +146,7 @@ After an upgrade from a version that stored line passwords, `tools/agent-admin.j
 | `PBX_LINE_PASSWORD_RESET` | `true` lets an admin reset a line's SIP password and read the new one once. Unset means off |
 | `PROV_PUBLIC_URL` | The https address desk phones fetch their settings from. See [phone-provisioning.md](phone-provisioning.md) for the other `PROV_*` settings |
 | `CALLCTL_SHARED_TOKEN` | The token call control sends as `x-callctl-token` |
+| `PBX_EMERGENCY_STAND_IN` | Digits that get the plan for 999. See [The emergency stand-in](#the-emergency-stand-in). Unset means off |
 
 ## Internal routes for call control
 
@@ -196,6 +197,19 @@ A call from one of its registrations to an agent (`registration`) is refused too
 Only `deactivated` does this. A `suspended` or `provisional` organisation's phones work as before.
 
 The lines stay registered and the phones still fetch their settings, so an emergency call can still be made. Call control answers a refused call with SIP 480, as it does for `charge_unpaid`. It records the call, at no charge.
+
+### The emergency stand-in
+
+`PBX_EMERGENCY_STAND_IN` names digits that a desk phone dials to test the emergency route without dialling 999 or 112. Call control has a setting of its own with the same digits, and sends the call to a test number of the operator's choosing, in every other way as it would send a 999 call.
+
+- **The plan.** Digits dialled on a line that are exactly the stand-in get the plan a 999 call gets: `action: "emergency"`, decided before the organisation's switches are looked at, with `emergency.number` set to the stand-in's digits.
+- **999 and 112 do not change.** The setting adds one string. It switches nothing on.
+- **The form.** 3 to 8 digits that do not start with 0 or 1, and do not begin with 999 or 911. 0 starts a national number, and every UK short code but 999 starts with 1. The server does not start with any other value, and logs a warning at start when it is set.
+- **Extensions.** While it is set, no extension can be created on the stand-in's digits or moved to them. An extension that already has them keeps them, but a call dialled from a line to those digits gets the emergency plan.
+- **Both services.** Call control decides first which call is an emergency call. If call control has the stand-in and this server does not, the plan is an ordinary one, or a refusal, and the call still goes with the number the line showed on its last call. If this server has it and call control does not, call control refuses the plan with 500, as it refuses any emergency plan while emergency calls are off. Set the same digits on both.
+- **The record.** Call control marks the call `standIn: true` (see [What a call read shows](#what-a-call-read-shows)).
+
+Leave it unset. Set it for a route test only, and remove it straight after: while it is set, anyone on a desk phone who dials those digits calls the test number, and call control applies no outbound policy and no limits to the call.
 
 ### A call that belongs to an agent
 
@@ -375,6 +389,7 @@ Call control sends these facts with the call's writes (`POST /agent-db/pbx/calls
 | `presentNumber` | An emergency call, a mobile leg | The number it showed. Absent when it was withheld |
 | `addressState` | An emergency call | The state of that number's 999 record when the call was placed |
 | `numberFrom` | An emergency call | `plan`, `kept` (from the line's last plan) or `none` |
+| `standIn` | An emergency call | `true` when it was a call to the [emergency stand-in](#the-emergency-stand-in): a route test, not an emergency call |
 | `kind` | A leg | `line`, `external` (a mobile), `outside` (the leg of a call out), `emergency` |
 | `keyToAnswer`, `keyPressedAt` | A mobile leg | It had to wait for the key, and when the key came |
 | `entryId`, `phoneId`, `phoneLabel`, `lineId`, `lineNumber`, `key`, `number` | A leg | The person, phone, line and number it rang |

@@ -2496,6 +2496,7 @@ components:
                 presentNumber: { type: string, description: 'The number shown. On an emergency call, or a mobile leg' }
                 addressState: { type: string, description: 'On an emergency call, the state of that number''s 999 record' }
                 numberFrom: { type: string, enum: [plan, kept, none], description: 'On an emergency call, where the number shown came from' }
+                standIn: { type: boolean, description: 'On an emergency call, true when it was a call to the emergency stand-in: a route test, not an emergency call' }
                 kind: { type: string, enum: [line, external, outside, emergency], description: 'On a leg' }
                 keyToAnswer: { type: boolean, description: 'On a mobile leg that had to wait for the key' }
                 keyPressedAt: { type: string, format: date-time }
