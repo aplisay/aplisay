@@ -1,15 +1,16 @@
 """The recording of a bridged part on the voiceblender gateway: the engine
-sends the bridge room's audio to the worker, which records it."""
+sends each party to the worker on a listener leg of its own, and the worker
+joins the two into one stereo recording."""
 
 from __future__ import annotations
 
 import asyncio
+import json
+import time
 import types
 
 import pytest
 from loguru import logger
-from pipecat.frames.frames import OutputAudioRawFrame
-from pipecat.serializers.protobuf import ProtobufFrameSerializer
 from starlette.websockets import WebSocketDisconnect
 
 from pipecat_aplisay import api_client, bridged_transfer
@@ -17,122 +18,245 @@ from pipecat_aplisay.bridged_transfer import (
     BtaContext,
     BtaTarget,
     arm_voiceblender_bta_watch,
-    run_room_listener,
+    run_leg_listener,
 )
 from pipecat_aplisay.call_session import CallSession
+from pipecat_aplisay.recording.stereo_joiner import StereoJoiner
+from pipecat_aplisay.sip_gateway import voiceblender_gateway as vbg
 from pipecat_aplisay.sip_gateway.voiceblender_gateway import VoiceblenderSipGateway
 
 # ---- the gateway's requests to the engine ------------------------------------
 
 
+class _Joiner:
+    def __init__(self) -> None:
+        self.pushed: list = []
+        self.closed: list[int] = []
+
+    async def push(self, side, pcm, at=None) -> None:
+        self.pushed.append((side, pcm))
+
+    def close(self, side) -> None:
+        self.closed.append(side)
+
+
 @pytest.fixture
 def gateway(monkeypatch):
+    """The engine answers each request. Each listener leg's socket opens unless
+    its side is in ``never_opens``; a request whose path ends with an entry of
+    ``refuses`` fails."""
     monkeypatch.setenv("PIPECAT_SIP_OUTBOUND", "sbc.example:5060")
     gw = VoiceblenderSipGateway()
     gw.calls = []
-    gw.refuses = False
+    gw.refuses = set()
+    gw.never_opens = set()
 
     async def call_api(method, path, body, *, raise_on_error=True):
         gw.calls.append((method, path, body))
-        if gw.refuses:
-            raise RuntimeError(f"voiceblender {method} {path} -> 404 room not found")
+        if any(path.endswith(end) or f"{method} {path}" == end for end in gw.refuses):
+            raise RuntimeError(f"voiceblender {method} {path} -> 404")
+        if method == "POST" and path == "/v1/legs":
+            *_, session_id, side = body["url"].split("/")
+            index = vbg.LISTEN_SIDES.index(side)
+            if side not in gw.never_opens:
+                gw._leg_listeners[session_id].opened[index].set()
+            return {"id": f"listen-leg-{side}"}
         return None
 
     monkeypatch.setattr(gw, "_call_api", call_api)
+    monkeypatch.setattr(vbg, "_LISTENER_OPEN_SECS", 0.05)
     return gw
 
 
-def test_a_room_listener_asks_the_engine_to_send_the_rooms_audio_here(gateway):
-    sink = object()
-    session_id = asyncio.run(gateway.start_room_listener("room-1", sink))
+def test_two_listener_legs_join_the_room_each_hearing_one_party(gateway):
+    joiner = _Joiner()
+    session_id = asyncio.run(gateway.start_leg_listeners("room-1", "leg-c", "leg-t", joiner))
+    url = f"{gateway.worker_ws_base}/voiceblender/listen/{session_id}"
     assert gateway.calls == [
         (
+            "PATCH",
+            "/v1/rooms/room-1/routing",
+            {
+                "updates": [
+                    {"listener_role": "listen-bridge-caller", "sources": ["bridge-caller"]},
+                    {"listener_role": "listen-bridge-target", "sources": ["bridge-target"]},
+                ]
+            },
+        ),
+        ("PATCH", "/v1/legs/leg-c/role", {"role": "bridge-caller"}),
+        ("PATCH", "/v1/legs/leg-t/role", {"role": "bridge-target"}),
+        (
             "POST",
-            "/v1/rooms/room-1/agent/pipecat",
-            {"websocket_url": f"{gateway.worker_ws_base}/voiceblender/agent/{session_id}"},
-        )
+            "/v1/legs",
+            {"type": "websocket", "url": f"{url}/caller", "sample_rate": 16000, "app_id": gateway.app_id},
+        ),
+        (
+            "POST",
+            "/v1/legs",
+            {"type": "websocket", "url": f"{url}/target", "sample_rate": 16000, "app_id": gateway.app_id},
+        ),
+        (
+            "POST",
+            "/v1/rooms/room-1/legs",
+            {"leg_id": "listen-leg-caller", "role": "listen-bridge-caller", "mute": True},
+        ),
+        (
+            "POST",
+            "/v1/rooms/room-1/legs",
+            {"leg_id": "listen-leg-target", "role": "listen-bridge-target", "mute": True},
+        ),
     ]
-    assert gateway.room_listener(session_id) is sink
-    gateway.clear_room_listener(session_id)
-    assert gateway.room_listener(session_id) is None
+    listeners = gateway.leg_listeners(session_id)
+    assert listeners.joiner is joiner
+    assert listeners.legs == {0: "listen-leg-caller", 1: "listen-leg-target"}
+    assert joiner.closed == []
 
 
-def test_a_room_listener_the_engine_refuses_is_forgotten(gateway):
-    gateway.refuses = True
+def test_no_request_for_the_listeners_takes_a_legs_audio_tap(gateway):
+    asyncio.run(gateway.start_leg_listeners("room-1", "leg-c", "leg-t", _Joiner()))
+    paths = [path for _, path, _ in gateway.calls]
+    assert not [p for p in paths if p.endswith(("/stt", "/agent", "/record")) or "/agent/" in p]
+
+
+def test_a_listener_whose_socket_never_opens_leaves_its_channel_silent(gateway):
+    gateway.never_opens = {"target"}
+    joiner = _Joiner()
+    lines: list = []
+    log = logger.add(lines.append, format="{message}", level="WARNING")
+    try:
+        session_id = asyncio.run(gateway.start_leg_listeners("room-1", "leg-c", "leg-t", joiner))
+    finally:
+        logger.remove(log)
+    assert joiner.closed == [1]
+    assert ("DELETE", "/v1/legs/listen-leg-target", {"reason": "normal"}) in gateway.calls
+    assert ("POST", "/v1/rooms/room-1/legs", {"leg_id": "listen-leg-target", "role": "listen-bridge-target", "mute": True}) not in gateway.calls
+    assert gateway.leg_listeners(session_id) is not None
+    assert [line for line in lines if "target channel of the recording is silence" in line]
+
+
+def test_a_listener_the_room_refuses_leaves_its_channel_silent(gateway, monkeypatch):
+    monkeypatch.setattr(vbg.asyncio, "sleep", _no_wait)
+    gateway.refuses = {"POST /v1/rooms/room-1/legs"}
+    joiner = _Joiner()
+    asyncio.run(gateway.start_leg_listeners("room-1", "leg-c", "leg-t", joiner))
+    assert sorted(joiner.closed) == [0, 1]
+
+
+async def _no_wait(_secs):
+    return None
+
+
+@pytest.mark.parametrize("refused", ["/routing", "/v1/legs/leg-t/role", "POST /v1/legs"])
+def test_listeners_the_engine_refuses_are_forgotten_and_hung_up(gateway, refused):
+    gateway.refuses = {refused}
     with pytest.raises(RuntimeError):
-        asyncio.run(gateway.start_room_listener("room-1", object()))
-    assert gateway._room_listeners == {}
+        asyncio.run(gateway.start_leg_listeners("room-1", "leg-c", "leg-t", _Joiner()))
+    assert gateway._leg_listeners == {}
 
 
-def test_stopping_a_room_listener_stops_the_rooms_agent(gateway):
-    asyncio.run(gateway.stop_room_listener("room-1"))
-    assert gateway.calls == [("DELETE", "/v1/rooms/room-1/agent", None)]
+def test_a_second_listener_leg_the_engine_refuses_hangs_up_the_first(gateway):
+    made = []
+
+    async def call_api(method, path, body, *, raise_on_error=True):
+        gateway.calls.append((method, path, body))
+        if method == "POST" and path == "/v1/legs":
+            if made:
+                raise RuntimeError("voiceblender POST /v1/legs -> 503")
+            made.append(1)
+            return {"id": "listen-leg-caller"}
+        return None
+
+    gateway._call_api = call_api
+    with pytest.raises(RuntimeError):
+        asyncio.run(gateway.start_leg_listeners("room-1", "leg-c", "leg-t", _Joiner()))
+    assert ("DELETE", "/v1/legs/listen-leg-caller", {"reason": "normal"}) in gateway.calls
+    assert gateway._leg_listeners == {}
+
+
+def test_stopping_the_listeners_hangs_up_both_legs_and_minds_no_leg_that_has_gone(gateway):
+    session_id = asyncio.run(gateway.start_leg_listeners("room-1", "leg-c", "leg-t", _Joiner()))
+    gateway.calls.clear()
+    gateway.refuses = {"/v1/legs/listen-leg-caller"}
+    asyncio.run(gateway.stop_leg_listeners(session_id))
+    assert gateway.calls == [
+        ("DELETE", "/v1/legs/listen-leg-caller", {"reason": "normal"}),
+        ("DELETE", "/v1/legs/listen-leg-target", {"reason": "normal"}),
+    ]
+    assert gateway.leg_listeners(session_id) is None
+
+
+def test_the_engines_ringing_for_a_listener_leg_is_not_taken_for_a_call_in(gateway):
+    gateway.inbound_mode = vbg.INBOUND_EVENTS
+    asyncio.run(
+        gateway._handle_vsi_event(
+            {"type": "leg.ringing", "leg_id": "listen-leg-caller", "leg_type": "websocket_out"}
+        )
+    )
+    assert gateway.calls == []
 
 
 # ---- the listener's socket ------------------------------------------------------
 
 
-class _Sink:
-    def __init__(self) -> None:
-        self.written: list[tuple[bytes, int, int]] = []
-
-    async def append_pcm(self, audio, sample_rate, num_channels) -> None:
-        self.written.append((audio, sample_rate, num_channels))
-
-
 class _Socket:
-    """Gives its messages, waits, then closes."""
+    """Gives its messages, then a disconnect (or raises one)."""
 
-    def __init__(self, messages, wait: float = 0.0) -> None:
+    def __init__(self, messages, raises: bool = False) -> None:
         self.messages = list(messages)
-        self.wait = wait
-        self.sent: list[bytes] = []
+        self.raises = raises
+        self.sent: list[str] = []
 
-    async def receive_bytes(self) -> bytes:
+    async def receive(self) -> dict:
         if self.messages:
             return self.messages.pop(0)
-        await asyncio.sleep(self.wait)
-        raise WebSocketDisconnect(1000)
+        if self.raises:
+            raise WebSocketDisconnect(1000)
+        return {"type": "websocket.disconnect", "code": 1000}
 
-    async def send_bytes(self, data: bytes) -> None:
+    async def send_text(self, data: str) -> None:
         self.sent.append(data)
 
 
-def _audio_message(audio: bytes) -> bytes:
-    return asyncio.run(
-        ProtobufFrameSerializer().serialize(
-            OutputAudioRawFrame(audio=audio, sample_rate=16000, num_channels=1)
-        )
-    )
+def _audio(pcm: bytes) -> dict:
+    return {"type": "websocket.receive", "bytes": pcm}
 
 
-def test_the_listener_writes_the_engines_audio_to_the_recorder():
+def _text(text: str) -> dict:
+    return {"type": "websocket.receive", "text": text}
+
+
+def test_the_listener_gives_its_partys_audio_to_the_joiner_and_answers_pings():
     first, second = b"\x01\x02" * 320, b"\x03\x04" * 320
-    socket = _Socket([_audio_message(first), b"not a frame", _audio_message(second)])
-    sink = _Sink()
-    asyncio.run(run_room_listener(socket, sink))
-    assert sink.written == [(first, 16000, 1), (second, 16000, 1)]
-    assert socket.sent == []
+    socket = _Socket(
+        [
+            _audio(first),
+            _text(json.dumps({"type": "ping", "event_id": 42})),
+            _text("not json"),
+            _text(json.dumps({"type": "text", "text": "hello"})),
+            _audio(second),
+        ]
+    )
+    joiner = _Joiner()
+    asyncio.run(run_leg_listener(socket, joiner, 1))
+    assert joiner.pushed == [(1, first), (1, second)]
+    assert [json.loads(sent) for sent in socket.sent] == [{"type": "pong", "event_id": 42}]
+    assert joiner.closed == [1]
 
 
 @pytest.mark.parametrize("bridge_up", [True, False])
-def test_a_socket_that_closes_with_the_bridge_still_up_is_logged(bridge_up):
+@pytest.mark.parametrize("raises", [True, False])
+def test_a_socket_that_closes_with_the_bridge_still_up_is_logged(bridge_up, raises):
     lines: list = []
     log = logger.add(lines.append, format="{message}", level="WARNING")
+    joiner = _Joiner()
     try:
-        asyncio.run(run_room_listener(_Socket([]), _Sink(), lambda: bridge_up))
+        asyncio.run(run_leg_listener(_Socket([], raises=raises), joiner, 0, lambda: bridge_up))
     finally:
         logger.remove(log)
-    assert [("not recorded" in line) for line in lines] == ([True] if bridge_up else [])
-
-
-def test_the_listener_sends_silence_so_the_engine_keeps_its_socket(monkeypatch):
-    monkeypatch.setattr(bridged_transfer, "_ROOM_LISTENER_KEEPALIVE_S", 0.01)
-    socket = _Socket([], wait=0.1)
-    asyncio.run(run_room_listener(socket, _Sink()))
-    assert socket.sent
-    frame = asyncio.run(ProtobufFrameSerializer().deserialize(socket.sent[0]))
-    assert (frame.audio, frame.sample_rate, frame.num_channels) == (bytes(640), 16000, 1)
+    assert joiner.closed == [0]
+    assert [("the rest of that channel is silence" in line) for line in lines] == (
+        [True] if bridge_up else []
+    )
 
 
 # ---- the watch on a bridge --------------------------------------------------------
@@ -155,21 +279,23 @@ class _Gateway:
         for leg_id in leg_ids:
             self.gone.pop(leg_id, None)
 
-    async def start_room_listener(self, room_id, sink):
+    async def start_leg_listeners(self, room_id, caller_leg, target_leg, joiner):
         if self.refuses_listener:
             raise RuntimeError("404 room not found")
-        self.events.append(("listen", room_id))
-        self.listeners["vb-listen-1"] = sink
+        self.events.append(("listen", room_id, caller_leg, target_leg))
+        self.listeners["vb-listen-1"] = joiner
         if self.while_starting:
             self.while_starting()
-        await sink.append_pcm(bytes(640), 16000, 1)
+        for side in (0, 1):
+            await joiner.push(side, bytes(640))
         return "vb-listen-1"
 
-    async def stop_room_listener(self, room_id):
-        self.events.append(("stop", room_id))
+    def forget_leg_listeners(self, session_id):
+        return self.listeners.pop(session_id, None)
 
-    def clear_room_listener(self, session_id):
-        self.listeners.pop(session_id, None)
+    async def delete_leg_listeners(self, listeners):
+        if listeners is not None:
+            self.events.append(("delete listeners",))
 
     def register_takeover_session(self, session_id, payload):
         pass
@@ -272,24 +398,43 @@ async def _ended(gateway) -> None:
     raise AssertionError(f"the bridged record was not ended: {gateway.events}")
 
 
-def test_the_bridge_rooms_audio_is_recorded_until_a_leg_ends(watch):
+def test_each_party_of_the_bridge_is_recorded_until_a_leg_ends(watch):
     async def run():
         await arm_voiceblender_bta_watch(watch, _bridge(), _ctx(), platform="pipecat")
-        assert watch.events == [("listen", "room-1")]
-        assert isinstance(watch.listeners["vb-listen-1"], _Recorder)
+        assert watch.events == [("listen", "room-1", "leg-caller", "leg-target")]
+        assert isinstance(watch.listeners["vb-listen-1"], StereoJoiner)
         watch.gone["leg-target"]()
-        # At once: the close of the listener's socket is expected from here on.
+        # At once: the close of the listeners' sockets is expected from here on.
         assert watch.listeners == {}
         await _settled(watch, "recording")
 
     asyncio.run(run())
     assert watch.events[1:] == [
-        ("stop", "room-1"),
         ("end", "bridge-1"),
+        ("delete listeners",),
         ("upload",),
         ("recording", "bridge-1", "recordings/bridge-1"),
     ]
     assert watch.listeners == {}
+
+
+def test_the_log_says_how_much_of_the_bridge_the_recording_misses(watch):
+    seen: list = []
+    log = logger.add(lambda m: seen.append(m.record["extra"]), level="INFO",
+                     filter=lambda r: "recording of the bridged part is joined" in r["message"])
+
+    async def run():
+        ctx = _ctx(bridged_at=time.monotonic() - 1.5)
+        await arm_voiceblender_bta_watch(watch, _bridge(), ctx, platform="pipecat")
+        watch.gone["leg-target"]()
+        await _settled(watch, "recording")
+
+    try:
+        asyncio.run(run())
+    finally:
+        logger.remove(log)
+    assert 1500 <= seen[0]["starts_after_bridge_ms"] < 2500
+    assert seen[0]["caller"]["frames"] == seen[0]["target"]["frames"] == 1
 
 
 def test_a_hand_back_to_an_agent_ends_the_recording(watch, monkeypatch):
@@ -300,7 +445,7 @@ def test_a_hand_back_to_an_agent_ends_the_recording(watch, monkeypatch):
     ctx = _ctx(targets={"1": BtaTarget(key="1", agent_id="agent-2")})
 
     async def takeover_to_agent(*, agent_ws_session_id):
-        # The close of the listener's socket is expected from here on.
+        # The close of the listeners' sockets is expected from here on.
         assert watch.listeners == {}
 
     async def run():
@@ -311,9 +456,9 @@ def test_a_hand_back_to_an_agent_ends_the_recording(watch, monkeypatch):
 
     asyncio.run(run())
     assert watch.events == [
-        ("listen", "room-1"),
+        ("listen", "room-1", "leg-caller", "leg-target"),
         ("end", "bridge-1"),
-        ("stop", "room-1"),
+        ("delete listeners",),
         ("upload",),
         ("recording", "bridge-1", "recordings/bridge-1"),
     ]
@@ -328,7 +473,7 @@ def test_a_leg_that_ends_while_the_listener_starts_ends_the_recording(watch):
         await _ended(watch)
 
     asyncio.run(run())
-    assert ("stop", "room-1") in watch.events
+    assert ("delete listeners",) in watch.events
     assert watch.events.count(("upload",)) == 1
     assert watch.events.count(("recording", "bridge-1", "recordings/bridge-1")) == 1
     assert watch.listeners == {}

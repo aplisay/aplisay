@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Optional
@@ -2516,13 +2517,13 @@ class CallSession:
         # the original call records and a monitored bridge exists anyway
         # (hand-back and/or transcription armed), keep recording across it
         # via the same tap. On voiceblender, which has no audio tap, the
-        # engine sends the bridge room's audio to the worker instead. Never a
-        # reason on its own to force the bridged path.
+        # engine sends each party to the worker on a listener leg instead.
+        # Never a reason on its own to force the bridged path.
         self._bta_record = bool(
             (self._bta_targets or self._bta_transcribe)
             and (
                 hasattr(self.gateway_session, "unbridge")
-                or hasattr(self.sip_gateway, "start_room_listener")
+                or hasattr(self.sip_gateway, "start_leg_listeners")
             )
             and _resolve_recording_options(self.agent, self.instance).enabled
         )
@@ -2634,6 +2635,7 @@ class CallSession:
             prepare_bridge_monitor,
         )
 
+        bridged_at = time.monotonic()
         ctx = bta_context_from_session(
             self,
             self._bta_targets,
@@ -2646,6 +2648,7 @@ class CallSession:
                 else None
             ),
         )
+        ctx.bridged_at = bridged_at
         # Bridged-segment call record (+ transcript collector when
         # transcription is on) — LiveKit parity for the post-transfer
         # segment. Best-effort: the bridge proceeds without it.
