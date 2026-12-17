@@ -84,6 +84,10 @@ case "$insecure" in
   true | 1 | yes | on) insecure=yes ;;
   *) insecure=no ;;
 esac
+# components/engine-pool: every certificate is checked.
+if [ "${ENGINE_TLS_CHECKS_REQUIRED:-}" = "true" ] && [ "$insecure" = yes ]; then
+  fail "SIP_TLS_INSECURE_SKIP_VERIFY is on, and this pool checks every certificate (ENGINE_TLS_CHECKS_REQUIRED). Give it the SBC's CA (ConfigMap sbc-ca) instead"
+fi
 if [ -n "${SIP_TLS_CA_FILE:-}" ] && [ "$insecure" = yes ]; then
   fail "SIP_TLS_CA_FILE is set and SIP_TLS_INSECURE_SKIP_VERIFY is on: the engine would check no certificate. Turn SIP_TLS_INSECURE_SKIP_VERIFY off"
 fi
