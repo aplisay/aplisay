@@ -447,6 +447,27 @@ describe('phone system directory API', () => {
       expect(emergency).toMatchObject({ action: 'emergency', emergency: { number: '999', presentNumber: `+${ddi(3)}` } });
     });
 
+    test('the emergency stand-in gets the plan 999 gets, and no extension can take its digits', async () => {
+      const fromEndpoint = await usernameOf(lineOn(made.robDesk, '200'));
+      const spare = await ok(post('ownerA', '/directory/entries', { kind: 'person', name: 'Sam Stand' }), 201);
+      const ext = (number) => post('ownerA', '/directory/extensions', { number, type: 'ring_all', entryId: spare.entry.id });
+      process.env.PBX_EMERGENCY_STAND_IN = '55501';
+      try {
+        const real = await resolve({ kind: 'dialled', fromEndpoint, digits: '999' });
+        const standIn = await resolve({ kind: 'dialled', fromEndpoint, digits: '55501' });
+        expect(standIn).toMatchObject({ action: 'emergency', emergency: { number: '55501', presentNumber: `+${ddi(3)}` } });
+        expect({ ...standIn, planId: null, callId: null, emergency: { ...standIn.emergency, number: '999' } })
+          .toEqual({ ...real, planId: null, callId: null });
+        expect((await resolve({ kind: 'dialled', fromEndpoint, digits: '112' })).action).toBe('emergency');
+        const refused = await ext('55501');
+        expect([refused.status, refused.body.code]).toEqual([400, 'extension_number_reserved']);
+      } finally {
+        delete process.env.PBX_EMERGENCY_STAND_IN;
+        await del('ownerA', `/directory/entries/${spare.entry.id}`);
+      }
+      expect((await resolve({ kind: 'dialled', fromEndpoint, digits: '55501' })).action).not.toBe('emergency');
+    });
+
     test('a call that cannot be routed is refused with a reason, not an error', async () => {
       expect(await resolve({ kind: 'number', calledNumber: '+442079469999', trunkId: TRUNK })).toMatchObject({ action: 'refuse', reason: 'number_not_found' });
       expect(await resolve({ kind: 'number', calledNumber: ddi(4), trunkId: TRUNK })).toMatchObject({ action: 'refuse', reason: 'number_not_routed' });

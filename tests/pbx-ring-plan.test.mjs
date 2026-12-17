@@ -626,6 +626,42 @@ describe('dialled digits', () => {
     expect(dial(s, '999').action).toBe('emergency');
   });
 
+  describe('the emergency stand-in', () => {
+    const saved = process.env.PBX_EMERGENCY_STAND_IN;
+    afterEach(() => {
+      if (saved === undefined) delete process.env.PBX_EMERGENCY_STAND_IN;
+      else process.env.PBX_EMERGENCY_STAND_IN = saved;
+    });
+
+    test('gets the plan 999 gets, with its own digits', () => {
+      process.env.PBX_EMERGENCY_STAND_IN = '55501';
+      const s = baseSnapshot();
+      s.organisation.capabilities = [];
+      const real = dial(s, '999');
+      const standIn = dial(s, '55501');
+      expect(standIn).toEqual({ ...real, emergency: { ...real.emergency, number: '55501' } });
+    });
+
+    test('leaves 999 and 112 as they were', () => {
+      delete process.env.PBX_EMERGENCY_STAND_IN;
+      const before = ['999', '112'].map((digits) => dial(baseSnapshot(), digits));
+      process.env.PBX_EMERGENCY_STAND_IN = '55501';
+      expect(['999', '112'].map((digits) => dial(baseSnapshot(), digits))).toEqual(before);
+    });
+
+    test('is the exact digits only, and nothing while unset or not good', () => {
+      process.env.PBX_EMERGENCY_STAND_IN = '55501';
+      for (const digits of ['555010', '5550', '+55501', '055501', '55501#']) {
+        expect({ digits, action: dial(baseSnapshot(), digits).action }).not.toEqual({ digits, action: 'emergency' });
+      }
+      for (const value of ['', '101', '05550', '99901', '9115']) {
+        process.env.PBX_EMERGENCY_STAND_IN = value;
+        const digits = value || '55501';
+        expect({ value, action: dial(baseSnapshot(), digits).action }).not.toEqual({ value, action: 'emergency' });
+      }
+    });
+  });
+
   test('an extension number gives that extension\'s plan as an internal call', () => {
     const result = dial(baseSnapshot(), '200');
     expect(result.action).toBe('ring');
