@@ -4,6 +4,8 @@
  */
 import { randomUUID, createHash } from 'node:crypto';
 import fs from 'node:fs';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import express from 'express';
 import openapi from 'express-openapi';
 import request from 'supertest';
@@ -18,6 +20,20 @@ import {
   PhoneNumber,
   PhoneRegistration,
 } from './setup/database-test-wrapper.js';
+import { reservedExtensions } from '../lib/pbx/reserved-extensions.js';
+
+// The admin tool on the test database, with an empty env file so the settings come from this process.
+const adminTool = (...args) => new Promise((resolve, reject) => {
+  const tool = fileURLToPath(new URL('../tools/agent-admin.js', import.meta.url));
+  const child = spawn(process.execPath, [tool, '--path', '/dev/null', ...args], {
+    env: { ...process.env, DB_FORCE_SYNC: 'false', NODE_ENV: 'test', LOGLEVEL: 'fatal', BETTER_AUTH_ENABLED: 'false' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stdout = '';
+  child.stdout.on('data', (chunk) => { stdout += chunk; });
+  child.on('error', reject);
+  child.on('exit', (code) => resolve({ code, stdout }));
+});
 
 const log = { info() {}, warn() {}, error() {}, debug() {}, child() { return this; } };
 const REALM = 'sip.phones.test.example';
@@ -212,8 +228,8 @@ describe('phone system directory API', () => {
     const made = {};
 
     beforeAll(async () => {
-      made.rob = await person('ownerA', 'Rob Parkinson', '100');
-      made.priya = await person('ownerA', 'Priya Nair', '101');
+      made.rob = await person('ownerA', 'Rob Parkinson', '130');
+      made.priya = await person('ownerA', 'Priya Nair', '131');
       made.sales = await team('ownerA', 'Sales', '200', [made.rob.entry.id, made.priya.entry.id]);
       made.robDesk = await deskphone('ownerA', 1, 'Rob desk', [made.rob.entry.id]);
       made.priyaDesk = await deskphone('ownerA', 2, 'Priya desk', [made.priya.entry.id]);
@@ -227,9 +243,9 @@ describe('phone system directory API', () => {
     const usernameOf = async (line) => (await PhoneRegistration.findByPk((await db.Line.findByPk(line.id)).endpointId)).username;
 
     test('each phone gets its own extension on key 1 and Sales on key 2', async () => {
-      expect(keys(made.robDesk)).toEqual(['100', '200']);
-      expect(keys(made.priyaDesk)).toEqual(['101', '200']);
-      expect(made.robDesk.lines.map((line) => line.label)).toEqual(['Rob P. 100', 'Sales']);
+      expect(keys(made.robDesk)).toEqual(['130', '200']);
+      expect(keys(made.priyaDesk)).toEqual(['131', '200']);
+      expect(made.robDesk.lines.map((line) => line.label)).toEqual(['Rob P. 130', 'Sales']);
       expect(made.robDesk).toMatchObject({ capacity: 4, maxPeople: 3, roomForPerson: true });
       const numbers = [...made.robDesk.lines, ...made.priyaDesk.lines].map((line) => line.lineNumber);
       expect(new Set(numbers).size).toBe(4);
@@ -397,11 +413,11 @@ describe('phone system directory API', () => {
     test("a call to a user's number rings that user's phone on their own key", async () => {
       const plan = await resolve({ kind: 'number', calledNumber: `+${ddi(1)}`, trunkId: TRUNK, callerId: '+447700900123' });
       expect(plan).toMatchObject({ action: 'ring', organisationId: orgs.a, noAnswer: { kind: 'release' } });
-      expect(plan.target).toMatchObject({ number: '100', name: 'Rob Parkinson', personal: true });
+      expect(plan.target).toMatchObject({ number: '130', name: 'Rob Parkinson', personal: true });
       expect(plan.caller).toEqual({ number: '+447700900123', display: '+44 7700 900123', internal: false });
       const legs = plan.ring.steps[0].legs;
       expect(legs.map((leg) => [leg.phoneLabel, leg.key])).toEqual([['Rob desk', 1]]);
-      expect(legs[0].endpoint).toEqual({ username: await usernameOf(lineOn(made.robDesk, '100')), registrar: REALM });
+      expect(legs[0].endpoint).toEqual({ username: await usernameOf(lineOn(made.robDesk, '130')), registrar: REALM });
       expect(plan.ring).toMatchObject({ strategy: 'ring_all', ringSeconds: 30 });
     });
 
@@ -415,17 +431,17 @@ describe('phone system directory API', () => {
     });
 
     test('one phone can call the other by extension number', async () => {
-      const plan = await resolve({ kind: 'dialled', fromEndpoint: await usernameOf(lineOn(made.robDesk, '100')), digits: '101' });
+      const plan = await resolve({ kind: 'dialled', fromEndpoint: await usernameOf(lineOn(made.robDesk, '130')), digits: '131' });
       expect(plan.action).toBe('ring');
-      expect(plan.caller).toEqual({ number: '100', display: 'Rob P. 100', internal: true });
+      expect(plan.caller).toEqual({ number: '130', display: 'Rob P. 130', internal: true });
       expect(plan.ring.steps[0].legs.map((leg) => [leg.phoneLabel, leg.key])).toEqual([['Priya desk', 1]]);
-      expect(plan.from).toMatchObject({ phoneId: made.robDesk.id, extensionNumber: '100' });
+      expect(plan.from).toMatchObject({ phoneId: made.robDesk.id, extensionNumber: '130' });
     });
 
     test('a call out from the sales key shows the sales number', async () => {
       const fromSales = await resolve({ kind: 'dialled', fromEndpoint: await usernameOf(lineOn(made.robDesk, '200')), digits: '02079460999' });
       expect(fromSales).toMatchObject({ action: 'outside', outside: { number: '+442079460999', presentNumber: `+${ddi(3)}` } });
-      const fromOwn = await resolve({ kind: 'dialled', fromEndpoint: await usernameOf(lineOn(made.robDesk, '100')), digits: '02079460999' });
+      const fromOwn = await resolve({ kind: 'dialled', fromEndpoint: await usernameOf(lineOn(made.robDesk, '130')), digits: '02079460999' });
       expect(fromOwn.outside.presentNumber).toBe(`+${ddi(1)}`);
       const emergency = await resolve({ kind: 'dialled', fromEndpoint: await usernameOf(lineOn(made.robDesk, '200')), digits: '999' });
       expect(emergency).toMatchObject({ action: 'emergency', emergency: { number: '999', presentNumber: `+${ddi(3)}` } });
@@ -435,7 +451,7 @@ describe('phone system directory API', () => {
       expect(await resolve({ kind: 'number', calledNumber: '+442079469999', trunkId: TRUNK })).toMatchObject({ action: 'refuse', reason: 'number_not_found' });
       expect(await resolve({ kind: 'number', calledNumber: ddi(4), trunkId: TRUNK })).toMatchObject({ action: 'refuse', reason: 'number_not_routed' });
       expect(await resolve({ kind: 'number', calledNumber: ddi(1), trunkId: 'another-trunk' })).toMatchObject({ action: 'refuse', reason: 'number_not_found' });
-      expect(await resolve({ kind: 'dialled', fromEndpoint: 'lnobodyhasthisname', digits: '101' })).toMatchObject({ action: 'refuse', reason: 'line_not_found' });
+      expect(await resolve({ kind: 'dialled', fromEndpoint: 'lnobodyhasthisname', digits: '131' })).toMatchObject({ action: 'refuse', reason: 'line_not_found' });
       expect((await post('ownerA', '/agent-db/pbx/resolve', { request: { kind: 'teleport' } })).status).toBe(400);
     });
 
@@ -455,7 +471,7 @@ describe('phone system directory API', () => {
       expect(dry.effect).toMatchObject({ phonesAffected: 1, linesAdded: 1, linesRemoved: 0, keysMoved: 0, summary: 'Adds 1 line on 1 phone.' });
       expect(dry.effect.phones[0]).toMatchObject({ phoneId: made.robDesk.id, sipAccounts: { create: 1, remove: 0 } });
       expect(dry.effect.phones[0].after.map((key) => [key.key, key.label, key.lineNumber === null]))
-        .toEqual([[1, 'Rob P. 100', false], [2, 'Sales', false], [3, 'Support', true]]);
+        .toEqual([[1, 'Rob P. 130', false], [2, 'Sales', false], [3, 'Support', true]]);
       expect(dry.effect.affectedUsers).toEqual([{ entryId: made.rob.entry.id, name: 'Rob Parkinson' }]);
 
       const real = await ok(post('ownerA', `/directory/extensions/${support.extension.id}/members`, { entryId: made.rob.entry.id }), 201);
@@ -471,7 +487,7 @@ describe('phone system directory API', () => {
 
     test('a key that moves keeps its line, its number and its SIP account', async () => {
       const before = await ok(get('ownerA', `/phones/${made.robDesk.id}`));
-      expect(keys(before)).toEqual(['100', '200', '210']);
+      expect(keys(before)).toEqual(['130', '200', '210']);
       const endpointsBefore = Object.fromEntries((await db.Line.findAll({ where: { phoneId: made.robDesk.id } })).map((line) => [line.id, line.endpointId]));
 
       const moved = await ok(put('ownerA', `/directory/entries/${made.rob.entry.id}/key-order`, { extensionIds: [made.support.extension.id, made.sales.extension.id] }));
@@ -479,7 +495,7 @@ describe('phone system directory API', () => {
       expect(moved.effect).toMatchObject({ phonesAffected: 1, linesAdded: 0, linesRemoved: 0, keysMoved: 2, summary: 'Moves 2 keys on 1 phone.' });
 
       const after = await ok(get('ownerA', `/phones/${made.robDesk.id}`));
-      expect(keys(after)).toEqual(['100', '210', '200']);
+      expect(keys(after)).toEqual(['130', '210', '200']);
       for (const line of before.lines) {
         const same = after.lines.find((candidate) => candidate.id === line.id);
         expect(same).toMatchObject({ number: line.number, lineNumber: line.lineNumber });
@@ -487,12 +503,12 @@ describe('phone system directory API', () => {
       const endpointsAfter = Object.fromEntries((await db.Line.findAll({ where: { phoneId: made.robDesk.id } })).map((line) => [line.id, line.endpointId]));
       expect(endpointsAfter).toEqual(endpointsBefore);
       // Priya's phone is untouched: the order belongs to Rob.
-      expect(keys(await ok(get('ownerA', `/phones/${made.priyaDesk.id}`)))).toEqual(['101', '200']);
+      expect(keys(await ok(get('ownerA', `/phones/${made.priyaDesk.id}`)))).toEqual(['131', '200']);
 
       const { changes } = await ok(get('ownerA', `/phones/${made.robDesk.id}/changes`));
       expect(changes[0]).toMatchObject({ cause: { kind: 'key_order', entryId: made.rob.entry.id }, actorKind: 'user', resync: 'none' });
-      expect(changes[0].before.map((key) => key.label)).toEqual(['Rob P. 100', 'Sales', 'Support']);
-      expect(changes[0].after.map((key) => key.label)).toEqual(['Rob P. 100', 'Support', 'Sales']);
+      expect(changes[0].before.map((key) => key.label)).toEqual(['Rob P. 130', 'Sales', 'Support']);
+      expect(changes[0].after.map((key) => key.label)).toEqual(['Rob P. 130', 'Support', 'Sales']);
 
       expect((await put('ownerA', `/directory/entries/${made.rob.entry.id}/key-order`, { extensionIds: [made.sales.extension.id] })).body.code).toBe('key_order_mismatch');
     });
@@ -515,23 +531,23 @@ describe('phone system directory API', () => {
       expect(await db.Line.count()).toBe(lines);
       const { changes } = await ok(get('ownerA', `/phones/${made.priyaDesk.id}/changes`));
       expect(changes[0].cause.kind).toBe('labels');
-      expect((await ok(get('ownerA', `/phones/${made.priyaDesk.id}`))).lines.map((line) => line.label)).toEqual(['Priya N. 101', 'Sales team']);
+      expect((await ok(get('ownerA', `/phones/${made.priyaDesk.id}`))).lines.map((line) => line.label)).toEqual(['Priya N. 131', 'Sales team']);
       await ok(patch('ownerA', `/directory/entries/${made.sales.entry.id}`, { name: 'Sales' }));
     });
 
     test('more extensions than keys puts the rest on one overflow key', async () => {
-      // The phone carries 4 lines. Rob has 100, Support and Sales. Two more make 5.
+      // The phone carries 4 lines. Rob has 130, Support and Sales. Two more make 5.
       const returns = await team('ownerA', 'Returns', '240');
       const deliveries = await team('ownerA', 'Deliveries', '250');
       await ok(post('ownerA', `/directory/extensions/${returns.extension.id}/members`, { entryId: made.rob.entry.id }), 201);
-      expect(keys(await ok(get('ownerA', `/phones/${made.robDesk.id}`)))).toEqual(['100', '210', '200', '240']);
+      expect(keys(await ok(get('ownerA', `/phones/${made.robDesk.id}`)))).toEqual(['130', '210', '200', '240']);
       const returnsLine = await db.Line.findOne({ where: { phoneId: made.robDesk.id, extensionId: returns.extension.id } });
 
       const overflow = await ok(post('ownerA', `/directory/extensions/${deliveries.extension.id}/members`, { entryId: made.rob.entry.id }), 201);
       expect(overflow.effect).toMatchObject({ linesAdded: 1, linesRemoved: 1, keysMoved: 0 });
       expect(overflow.effect.phones[0].sipAccounts).toEqual({ create: 1, remove: 1 });
       const phone = await ok(get('ownerA', `/phones/${made.robDesk.id}`));
-      expect(keys(phone)).toEqual(['100', '210', '200', 'other(2)']);
+      expect(keys(phone)).toEqual(['130', '210', '200', 'other(2)']);
       expect(phone.lines[3]).toMatchObject({ kind: 'other', label: 'Other', covers: [returns.extension.id, deliveries.extension.id] });
       // The key that became the overflow key has a new line and a new account.
       expect(await db.Line.findByPk(returnsLine.id)).toBeNull();
@@ -547,7 +563,7 @@ describe('phone system directory API', () => {
       // Leaving one of the two gives the other its own key back.
       const left = await ok(del('ownerA', `/directory/extensions/${deliveries.extension.id}/members/${made.rob.entry.id}`));
       expect(left.effect).toMatchObject({ linesAdded: 1, linesRemoved: 1 });
-      expect(keys(await ok(get('ownerA', `/phones/${made.robDesk.id}`)))).toEqual(['100', '210', '200', '240']);
+      expect(keys(await ok(get('ownerA', `/phones/${made.robDesk.id}`)))).toEqual(['130', '210', '200', '240']);
       await ok(del('ownerA', `/directory/extensions/${returns.extension.id}/members/${made.rob.entry.id}`));
       await ok(del('ownerA', `/directory/extensions/${deliveries.extension.id}`));
       await ok(del('ownerA', `/directory/extensions/${returns.extension.id}`));
@@ -585,7 +601,7 @@ describe('phone system directory API', () => {
     });
 
     test('a phone takes one person fewer than it has lines', async () => {
-      const c = await person('ownerA', 'Ellie Brook', '105');
+      const c = await person('ownerA', 'Ellie Brook', '135');
       const d = await person('ownerA', 'Tom Okafor', '106');
       await ok(post('ownerA', `/phones/${made.warehouse.id}/people`, { entryId: c.entry.id }), 201);
       const full = await ok(get('ownerA', `/phones/${made.warehouse.id}`));
@@ -656,7 +672,7 @@ describe('phone system directory API', () => {
       const group = await ok(post('ownerA', '/directory/entries', { kind: 'service', name: 'Out of hours' }), 201);
       const ext = (body) => post('ownerA', '/directory/extensions', body);
       const cases = [
-        [await ext({ number: '100', type: 'ring_all', entryId: spare.entry.id }), 409, 'extension_number_taken'],
+        [await ext({ number: '130', type: 'ring_all', entryId: spare.entry.id }), 409, 'extension_number_taken'],
         [await ext({ number: '9991', type: 'ring_all', entryId: spare.entry.id }), 400, 'extension_number_reserved'],
         [await ext({ number: '12a', type: 'ring_all', entryId: spare.entry.id }), 400, 'invalid_extension'],
         [await ext({ number: '120', type: 'ring_all', entryId: made.rob.entry.id }), 409, 'entry_has_extension'],
@@ -693,6 +709,47 @@ describe('phone system directory API', () => {
       const priya = await ok(get('ownerA', `/directory/extensions/${made.priya.extension.id}`));
       expect(priya.members.map((member) => [member.name, member.owner])).toEqual([['Priya Nair', true], ['Tom Okafor', false]]);
       expect((await del('ownerA', `/directory/entries/${made.priya.entry.id}`)).body).toMatchObject({ code: 'owned_extension_in_use', detail: { members: [made.tom.entry.id], numbers: [`+${ddi(2)}`] } });
+    });
+
+    test('a short code cannot be an extension, but one already on it keeps working', async () => {
+      const entry = async (name) => (await ok(post('ownerA', '/directory/entries', { kind: 'service', name }), 201)).entry;
+      const ext = (body) => post('ownerA', '/directory/extensions', body);
+      const edit = (id, body) => patch('ownerA', `/directory/extensions/${id}`, body);
+      const helpdesk = await entry('Helpdesk');
+
+      const refused = await ext({ number: '111', type: 'ring_all', entryId: helpdesk.id });
+      expect([refused.status, refused.body]).toEqual([400, {
+        code: 'extension_number_reserved', field: 'number', error: '111 is kept for a national service, so it cannot be an extension.',
+      }]);
+      expect((await ext({ number: '116123', type: 'ring_all', entryId: helpdesk.id })).body.code).toBe('extension_number_reserved');
+      // Only the code itself: a longer number that begins with it is free.
+      const longer = await ok(ext({ number: '1110', type: 'ring_all', entryId: helpdesk.id }), 201);
+      const renumbered = await edit(longer.extension.id, { number: '101' });
+      expect([renumbered.status, renumbered.body.code]).toEqual([400, 'extension_number_reserved']);
+
+      // A connection is dialled on the organisation's own system, so 101 is fine there.
+      const theirs = await ok(ext({ number: '101', type: 'connection', entryId: (await entry('Their switchboard')).id }), 201);
+      expect((await edit(theirs.extension.id, { type: 'ring_all' })).body.code).toBe('extension_number_reserved');
+
+      // An extension that was on 105 before short codes were reserved.
+      const before = await ok(ext({ number: '260', type: 'ring_all', entryId: (await entry('Old reception')).id }), 201);
+      await db.Extension.update({ number: '105' }, { where: { id: before.extension.id }, validate: false });
+      const saved = await ok(edit(before.extension.id, { params: { ringSeconds: 25 } }));
+      expect(saved.extension).toMatchObject({ number: '105', type: 'ring_all' });
+      expect((await edit(before.extension.id, { number: '155' })).body.code).toBe('extension_number_reserved');
+      const row = await db.Extension.findByPk(before.extension.id);
+      await row.update({ params: { ringSeconds: 30 } });
+      await expect(row.update({ number: '123' })).rejects.toThrow('123 is kept for a national service');
+      await expect(db.Extension.create({ organisationId: orgs.a, entryId: helpdesk.id, number: '159', type: 'ring_all' }))
+        .rejects.toThrow('159 is kept for a national service');
+
+      const listed = (await reservedExtensions(db.Extension)).filter((item) => item.organisationId === orgs.a);
+      expect(listed).toEqual([{ organisationId: orgs.a, extensionId: before.extension.id, number: '105', type: 'ring_all' }]);
+      const printed = await adminTool('reserved-extensions');
+      expect(printed.code).toBe(0);
+      expect(JSON.parse(printed.stdout)).toEqual(expect.arrayContaining(listed));
+      await ok(edit(before.extension.id, { number: '261' }));
+      expect((await reservedExtensions(db.Extension)).filter((item) => item.organisationId === orgs.a)).toEqual([]);
     });
 
     test('removing a user takes their lines away and frees their extension number', async () => {
@@ -791,12 +848,12 @@ describe('phone system directory API', () => {
       await ok(put('operator', `/organisations/${orgs.a}/capabilities`, { capabilities: [] }));
       expect(await resolve({ kind: 'number', calledNumber: ddi(3), trunkId: TRUNK })).toMatchObject({ action: 'refuse', reason: 'phone_system_disabled' });
       // An emergency call is still answered.
-      const sos = await resolve({ kind: 'dialled', fromEndpoint: await usernameOf(lineOn(made.priyaDesk, '101')), digits: '112' });
+      const sos = await resolve({ kind: 'dialled', fromEndpoint: await usernameOf(lineOn(made.priyaDesk, '131')), digits: '112' });
       expect(sos).toMatchObject({ action: 'emergency', emergency: { presentNumber: `+${ddi(2)}` } });
-      expect(await resolve({ kind: 'dialled', fromEndpoint: await usernameOf(lineOn(made.priyaDesk, '101')), digits: '200' })).toMatchObject({
+      expect(await resolve({ kind: 'dialled', fromEndpoint: await usernameOf(lineOn(made.priyaDesk, '131')), digits: '200' })).toMatchObject({
         action: 'refuse',
         reason: 'phone_system_disabled',
-        from: { extensionNumber: '101', presentNumber: `+${ddi(2)}` },
+        from: { extensionNumber: '131', presentNumber: `+${ddi(2)}` },
       });
       expect((await get('ownerA', '/phones')).body.code).toBe('phone_system_disabled');
       expect(await db.Line.count({ where: { organisationId: orgs.a } })).toBe(lines);
@@ -806,14 +863,14 @@ describe('phone system directory API', () => {
 
     test('a deactivated organisation\'s phones take no calls, and 999 and 112 still go out', async () => {
       const fromSales = await usernameOf(lineOn(made.robDesk, '200'));
-      const fromRob = await usernameOf(lineOn(made.robDesk, '100'));
+      const fromRob = await usernameOf(lineOn(made.robDesk, '130'));
       const callIn = { kind: 'number', calledNumber: ddi(3), trunkId: TRUNK, callerId: '+447700900123' };
       await ok(del('operator', `/organisations/${orgs.a}`));
       try {
         const refused = { action: 'refuse', reason: 'organisation_deactivated', organisationId: orgs.a };
         const refusedOut = await resolve({ kind: 'dialled', fromEndpoint: fromSales, digits: '02079460999' });
         expect(refusedOut).toMatchObject(refused);
-        expect(await resolve({ kind: 'dialled', fromEndpoint: fromRob, digits: '101' })).toMatchObject(refused);
+        expect(await resolve({ kind: 'dialled', fromEndpoint: fromRob, digits: '131' })).toMatchObject(refused);
         expect(await resolve(callIn)).toMatchObject(refused);
         expect(await resolve({ kind: 'extension', organisationId: orgs.a, extensionId: made.sales.extension.id })).toMatchObject(refused);
         for (const digits of ['999', '112']) {

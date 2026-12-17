@@ -354,13 +354,14 @@ describe('the directory API completed', () => {
   });
 
   describe('next-number', () => {
-    test('offers the lowest free number of the usual length, or of the length asked for', async () => {
+    test('offers the first free number from 200 of the usual length, or of the length asked for', async () => {
       const used = (await ok(get('ownerOn', '/directory/extensions'))).extensions.map((e) => e.number);
       expect(used).toEqual(expect.arrayContaining(['106', '107', '200', '230', '240']));
-      expect(await ok(get('ownerOn', '/directory/extensions/next-number'))).toEqual({ number: '100' });
-      await ok(post('ownerOn', '/directory/entries', { kind: 'team', name: 'Front desk', extension: '100' }), 201);
-      expect(await ok(get('ownerOn', '/directory/extensions/next-number?near=105'))).toEqual({ number: '101' });
-      expect(await ok(get('ownerOn', '/directory/extensions/next-number?near=4000'))).toEqual({ number: '1000' });
+      expect(used).not.toContain('201');
+      expect(await ok(get('ownerOn', '/directory/extensions/next-number'))).toEqual({ number: '201' });
+      await ok(post('ownerOn', '/directory/entries', { kind: 'team', name: 'Front desk', extension: '201' }), 201);
+      expect((await ok(get('ownerOn', '/directory/extensions/next-number?near=105'))).number).toBe('202');
+      expect((await ok(get('ownerOn', '/directory/extensions/next-number?near=4000'))).number).toBe('2000');
       expect((await get('ownerOn', '/directory/extensions/next-number?near=abc')).status).toBe(400);
     });
   });
