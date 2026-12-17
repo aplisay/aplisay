@@ -125,6 +125,10 @@ describe('SIP REFER on a trunk call', () => {
       expect(await referAllowedOnTrunk(await makeTrunk({ chargeable: true }), org)).toBe(false);
     });
 
+    test('refuses a trunk that nobody has marked', async () => {
+      expect(await referAllowedOnTrunk(await makeTrunk({ chargeable: null }), org)).toBe(false);
+    });
+
     test('refuses a trunk assigned to another organisation only', async () => {
       const trunk = await makeTrunk({ organisations: [otherOrg] });
       expect(await referAllowedOnTrunk(trunk, org)).toBe(false);

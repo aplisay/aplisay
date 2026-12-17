@@ -69,6 +69,12 @@ phone system, needs the rate card's `extension` line and the trunk flags
 first: the order is in
 [billing calls from usage](../billing-calls-from-usage.md#the-phone-system).
 
+Schema 86 changes data: each trunk not flagged `chargeable` that is not a
+registration trunk is left with no owner, and the phone system refuses calls
+out on it until an operator marks it. Before you run it, list those trunks
+with `tools/agent-admin.js unmarked-trunks`, and after it mark each one
+([whose trunk it is](../outbound-call-authorisation.md#whose-trunk-it-is)).
+
 Setting `DB_FORCE_SYNC=true` for one start of the API server does the same
 work. Remove it afterwards. Do not leave it set in production.
 

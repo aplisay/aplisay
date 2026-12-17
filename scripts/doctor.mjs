@@ -42,8 +42,8 @@ async function checkDatabase(env) {
 }
 
 /**
- * Trunks that phone system legs leave by but that are not flagged chargeable.
- * A leg on one is not charged and skips the organisation's outbound policy.
+ * Trunks that phone system legs leave by but that nobody has marked as the
+ * platform's or a customer's own. The phone system refuses calls out on them.
  */
 async function checkPhoneSystemTrunks(env) {
   const client = new pg.Client({
@@ -80,10 +80,10 @@ console.log(`Database\n  ${database.ok ? 'ok' : 'FAILED'}  ${database.detail}`);
 if (database.ok) {
   const checked = await checkPhoneSystemTrunks(process.env);
   if (checked.ok && checked.trunks.length) {
-    console.log('Phone system trunks not flagged chargeable (legs on them are not charged and skip the outbound policy)');
+    console.log('Phone system trunks not marked as the platform\'s or a customer\'s (calls out on them are refused; mark each with tools/agent-admin.js set-trunk-owner)');
     for (const t of checked.trunks) console.log(`  ${t.id}${t.name ? ` (${t.name})` : ''}: ${t.reason}${t.numbers ? `, ${t.numbers} number(s)` : ''}`);
   } else if (checked.ok) {
-    console.log('Phone system trunks\n  ok  every trunk that phone system numbers use is flagged chargeable');
+    console.log('Phone system trunks\n  ok  every trunk that phone system numbers use is marked');
   }
 }
 if (!status.runtimes.some((r) => r.enabled && r.name !== 'text')) {

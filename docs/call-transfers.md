@@ -114,7 +114,7 @@ Whether a transfer is completed by **bridging** (media stays on the platform) or
 A transfer on a trunk call can use SIP REFER only when all of these hold for the trunk:
 
 - an operator has set `canRefer: true` or `forceReferTransfer: true` in the trunk's `flags`;
-- the trunk is not chargeable;
+- the trunk is marked as a customer's own (its `owner` is `customer`);
 - the trunk is assigned to the organisation of the agent on the call.
 
 For a call in, the trunk is the one the call arrived on. For a call the platform placed, it is the one the call left by.
