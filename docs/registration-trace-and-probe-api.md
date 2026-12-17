@@ -255,9 +255,10 @@ Both routes answer `503` unless the deployment is configured to reach nodes:
 
 ### The node address is untrusted input
 
-`b2bua_id` is normally written by the node that claimed the row, but
-`PUT /phone-endpoints/{id}` also permits writing it — that is the
-per-registration migration lever, and it means the value is caller-influenced.
+`b2bua_id` is normally written by the node that claimed the row. An operator
+may also write it through `PUT /phone-endpoints/{id}` to move one registration,
+and rows written before only operators could set it may hold any value. So the
+value is treated as untrusted.
 Dialling it unchecked would make this facade an SSRF gadget that hands the node
 bearer token to whatever host was named.
 

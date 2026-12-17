@@ -214,6 +214,15 @@ A phone registration normally has the platform register *out* to the customer's 
 - `registrar` is `REGSERVER_REGISTRAR` on the deployment (503 code `registrar_unavailable` when it is unset), and is also the digest realm. `username` is unique across every organisation, since one realm serves them all.
 - `GET /api/phone-endpoints/{id}` returns `mode`, `kind`, and for a registrar account `bindings` (the PBX sockets the owning node last mirrored onto the row: `contact`, `received`, `transport`, `userAgent`, `registeredAt`, `expiresAt`, `node`) and `bindingsUpdatedAt`. Never the password.
 - `PUT` refuses `registrar`, `username`, `password` and `b2buaId` on a registrar account (400 code `registrar_identity_immutable`) and refuses a change of `mode` on any registration (400 code `mode_immutable`).
+
+### Which node serves a registration (`b2buaId`)
+
+`b2buaId` names the node that serves a registration. The node that takes a client-mode registration writes it, so a create or update normally leaves it out.
+
+- Only an operator (`phoneEndpoint:assign`) may set it on create or change it on update, for example to move a registration to another node.
+- Anyone else who sends a value on create, or a different value on update, gets 403 with code `b2bua_id_operator_only`. Null or an empty string on create is accepted.
+- On update, the value already stored is accepted and changes nothing, so a client that reads a registration and writes it back still works.
+- `tools/agent-admin.js registrations-off-node` lists client-mode registrations whose `b2buaId` names no node in `b2bua_nodes`. It reads only.
 - `GET /api/phone-endpoints/{id}/credentials` reveals the credentials again (`phoneEndpoint:update`; every call is audit-logged). `POST /api/phone-endpoints/{id}/credentials` mints a new password, returns the credentials once and resets the state to `initial`; the PBX's next REGISTER with the old password is refused. Both answer 404 for a client-mode registration.
 - `GET /api/phone-endpoints/{id}/bindings` returns the mirror; `?live=1` asks the owning node through the node API (same proxying and status codes as the trace routes).
 

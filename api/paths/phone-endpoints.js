@@ -8,6 +8,13 @@ import { registrarRealm, REGISTRAR_PORT, REGISTRAR_TRANSPORT } from '../../lib/r
 import { notADeviceLine } from '../../lib/pbx/line-accounts.js';
 import { internalErrorBody } from '../../lib/error-answers.js';
 
+/** Only an operator names the node that serves a registration (`b2buaId`). Nodes write it themselves. */
+export const mayPlaceOnNode = (user) => can(user, 'phoneEndpoint', 'assign');
+export const B2BUA_ID_OPERATOR_ONLY = Object.freeze({
+  error: 'b2buaId is set by the platform: only an operator may set or change it',
+  code: 'b2bua_id_operator_only',
+});
+
 let appParameters, log;
 
 export default function (logger, voices, wsServer) {
@@ -467,6 +474,9 @@ const createPhoneEndpoint = async (req, res) => {
           error: 'Validation failed',
           details: [...validation.errors, ...trunkErrors]
         });
+      }
+      if (mode === 'client' && data.b2buaId != null && String(data.b2buaId).trim() && !mayPlaceOnNode(res.locals.user)) {
+        return res.status(403).send(B2BUA_ID_OPERATOR_ONLY);
       }
       // A registration trunk owns a trunks row. Its id defaults to reg-<uuid>;
       // naming it is a super's privilege (an SBC trunk being migrated keeps its

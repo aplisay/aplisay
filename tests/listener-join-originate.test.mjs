@@ -261,7 +261,6 @@ describe('Listener Join and Originate Endpoints Test', () => {
         registrar: 'sip:test.example.com:5060',
         username: 'testuser',
         password: 'testpass',
-        b2buaId: '127.0.0.1',
         options: { region: 'us-east', transport: 'tcp' }
       }
     });
@@ -270,6 +269,8 @@ describe('Listener Join and Originate Endpoints Test', () => {
 
     await createPhoneEndpoint(registrationReq, registrationRes);
     testRegistrationId = registrationRes._body.id;
+    // As the node that takes the registration would.
+    await PhoneRegistration.update({ b2buaId: '127.0.0.1' }, { where: { id: testRegistrationId } });
     return testRegistrationId;
   };
 

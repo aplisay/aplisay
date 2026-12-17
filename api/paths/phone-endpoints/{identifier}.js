@@ -1,6 +1,6 @@
 import { PhoneNumber, PhoneRegistration, Trunk, Organisation, Op } from '../../../lib/database.js';
 import { normalizeE164, validateSipUri, isPlausibleSipHost, hasRoutableRegisterProxy, validateRegistrationTrunkFields } from '../../../lib/validation.js';
-import { createRegistrationTrunk } from '../phone-endpoints.js';
+import { createRegistrationTrunk, mayPlaceOnNode, B2BUA_ID_OPERATOR_ONLY } from '../phone-endpoints.js';
 import { TELEPHONY_HANDLER_NAMES } from '../../../lib/handlers/index.js';
 import { isDeviceLine } from '../../../lib/pbx/line-accounts.js';
 import { routeNumber } from '../../../lib/pbx/directory.js';
@@ -450,6 +450,13 @@ const updatePhoneEndpoint = async (req, res) => {
           return res.status(400).send({ error: 'b2buaId must be a non-empty string when provided' });
         } else {
           updateFields.b2buaId = updateFields.b2buaId.trim();
+        }
+        if (!mayPlaceOnNode(res.locals.user)) {
+          // The value read back may be written back: a read followed by a full write must still save.
+          if (updateFields.b2buaId !== ((registration.b2buaId || '').trim() || null)) {
+            return res.status(403).send(B2BUA_ID_OPERATOR_ONLY);
+          }
+          delete updateFields.b2buaId;
         }
       }
 
