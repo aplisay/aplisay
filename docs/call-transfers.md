@@ -61,6 +61,7 @@ The decision on which to use is transparent to the LLM tools call and the most a
 - The Agent simply sees the call drop as if the original caller had hungup.
 - All billing from the AI platform stops as the call is now gone off the platform.
 - Some PBXs report a completed REFER as a failure: a SIP 500 as the transfer result, or the caller's leg ending before the result arrives. The platform treats these cases as a successful transfer.
+- The LiveKit worker sends each REFER and each dial once. The LiveKit server SDK would otherwise send a request again to another LiveKit Cloud region after a 5xx error or a timeout, and the second REFER's error would replace the first.
 
 **Advantages:**
 - More efficient - the transfer happens at the SIP level
