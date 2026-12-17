@@ -110,7 +110,8 @@ describe('billing for the phone system', () => {
       capabilities: ['phoneSystem'], balance: 10_000_000, rateHistory: [{ name: card, startDate: new Date('2026-11-20T14:00:00Z') }],
     });
     // Filters wide enough that the policy and the balance decide.
-    await Trunk.create({ id: PLATFORM, name: 'Platform, not flagged', outbound: true, chargeable: false, outboundCallFilter: '^\\+\\d{8,15}$' });
+    // Made with no owner: nobody has said whose it is.
+    await Trunk.create({ id: PLATFORM, name: 'Platform, not marked', outbound: true, outboundCallFilter: '^\\+\\d{8,15}$' });
     await Trunk.create({
       id: REGISTRATION, name: 'Customer', outbound: true, chargeable: false, flags: { provider: 'registration', registrationId: randomUUID() },
     });
@@ -655,7 +656,7 @@ describe('billing for the phone system', () => {
       await expect(decide(orgs.phone, CARRIER)).resolves.toMatchObject({ allowed: true });
     });
 
-    test('the trunks phone system numbers use that are not flagged are listed, and a leg on one is logged', async () => {
+    test('the trunks phone system numbers use that are not marked are listed, and a leg on one is refused', async () => {
       const ddi = (n) => `4420795${stamp.slice(0, 3)}${n}`;
       await PhoneNumber.create({ number: ddi(1), handler: 'pbx', organisationId: orgs.phone, aplisayId: PLATFORM, outbound: true });
       await PhoneNumber.create({ number: ddi(2), handler: 'pbx', organisationId: orgs.phone, aplisayId: CARRIER, outbound: true });
@@ -673,8 +674,7 @@ describe('billing for the phone system', () => {
       const { default: route } = await import('../api/paths/agent-db/pbx/outbound-authorisation.js');
       const res = { status() { return this; }, send(body) { this.body = body; return this; } };
       await route({ ...log, warn }).POST({ body: { calledId: '+442079460123', organisationId: orgs.phone, presentNumber: `+${ddi(1)}` } }, res);
-      expect(res.body).toMatchObject({ allowed: true, chargeable: false, trunkId: PLATFORM });
-      expect(warn).toHaveBeenCalledWith(expect.objectContaining({ trunkId: PLATFORM }), expect.stringMatching(/not flagged chargeable/));
+      expect(res.body).toMatchObject({ allowed: false, code: 'trunk_not_marked', trunkId: PLATFORM });
     });
   });
 

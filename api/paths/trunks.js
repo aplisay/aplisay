@@ -2,6 +2,7 @@ import { Trunk, Organisation, Op } from '../../lib/database.js';
 import { requirePermission } from '../../lib/auth/permissions.js';
 import { TELEPHONY_HANDLER_NAMES } from '../../lib/handlers/index.js';
 import { validateOutboundCallFilter, DEFAULT_TRUNK_OUTBOUND_FILTER } from '../../lib/outbound-filter.js';
+import { trunkOwner, chargeableFromRequest } from '../../lib/trunk-owner.js';
 
 const TRUNK_ATTRS = ['id', 'name', 'handler', 'outbound', 'chargeable', 'outboundCallFilter', 'flags'];
 const withOrgs = { include: [{ model: Organisation, attributes: ['id'], through: { attributes: [] } }] };
@@ -11,6 +12,7 @@ const projectWithOrgs = (t) => ({
   handler: t.handler ?? null,
   outbound: !!t.outbound,
   chargeable: !!t.chargeable,
+  owner: trunkOwner(t),
   outboundCallFilter: t.outboundCallFilter ?? null,
   flags: t.flags ?? null,
   organisationIds: (t.Organisations || []).map((o) => o.id),
@@ -95,7 +97,7 @@ const TRUNK_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
  */
 const createTrunk = async (req, res) => {
   if (!requirePermission(res, 'trunk', 'create')) return;
-  const { id, name, handler, outbound, chargeable, outboundCallFilter, provider, organisationIds } = req.body || {};
+  const { id, name, handler, outbound, chargeable, owner, outboundCallFilter, provider, organisationIds } = req.body || {};
 
   const trunkId = typeof id === 'string' ? id.trim() : '';
   if (!TRUNK_ID_RE.test(trunkId)) {
@@ -110,9 +112,8 @@ const createTrunk = async (req, res) => {
   if (outbound !== undefined && typeof outbound !== 'boolean') {
     return res.status(400).send({ message: 'outbound must be a boolean' });
   }
-  if (chargeable !== undefined && typeof chargeable !== 'boolean') {
-    return res.status(400).send({ message: 'chargeable must be a boolean' });
-  }
+  const stored = chargeableFromRequest({ owner, chargeable });
+  if (stored.status) return res.status(stored.status).send({ message: stored.message, code: stored.code });
   if (outboundCallFilter !== undefined && outboundCallFilter !== null) {
     const filterError = validateOutboundCallFilter(outboundCallFilter);
     if (filterError) return res.status(400).send({ message: filterError });
@@ -146,7 +147,7 @@ const createTrunk = async (req, res) => {
         name: typeof name === 'string' && name.trim() ? name.trim() : null,
         handler: handler ?? null,
         outbound: !!outbound,
-        chargeable: !!chargeable,
+        chargeable: stored.value,
         outboundCallFilter: (typeof outboundCallFilter === 'string' && outboundCallFilter.trim())
           ? outboundCallFilter.trim()
           : null,
@@ -223,6 +224,7 @@ listTrunks.apiDoc = {
                     handler: { type: 'string', nullable: true, description: 'Telephony handler for this trunk (e.g. livekit, jambonz)' },
                     outbound: { type: 'boolean', description: 'Whether this trunk can be used for outbound calls' },
                     chargeable: { type: 'boolean', description: 'Whether outbound minutes on this trunk are destination-billed to the org (our carrier trunks); false for BYO/inbound/registration trunks' },
+                    owner: { type: 'string', enum: ['platform', 'customer'], nullable: true, description: 'Whose trunk it is: `platform` (chargeable), `customer` (a customer\'s own), or null when an operator has not said. The phone system refuses calls out on a trunk with no owner' },
                     outboundCallFilter: { type: 'string', nullable: true, description: `Operator allow-pattern (regex) for outbound destinations carried on this trunk, applied to the canonical +E.164 form. Authoritative on a chargeable trunk: an agent's own options.outboundCallFilter may only narrow it. Null = the UK geographic/mobile default (${DEFAULT_TRUNK_OUTBOUND_FILTER})` },
                     flags: { type: 'object', nullable: true, description: 'JSON object containing trunk flags (e.g., canRefer, provider, sendPai, sendRpid, fromOriginalCaller, useTelUriId)' },
                     organisationIds: { type: 'array', items: { type: 'string' }, description: 'Organisations this trunk is assigned to (only present for scope=all)' }
@@ -266,7 +268,8 @@ createTrunk.apiDoc = {
             name: { type: 'string', nullable: true, description: 'Free-form human name' },
             handler: { type: 'string', enum: TELEPHONY_HANDLER_NAMES, nullable: true, description: 'Telephony handler this trunk routes via' },
             outbound: { type: 'boolean', default: false, description: 'Whether the trunk supports outbound calls' },
-            chargeable: { type: 'boolean', default: false, description: 'Shared carrier trunk whose outbound minutes are destination-billed' },
+            chargeable: { type: 'boolean', description: 'True makes it a shared carrier trunk of the platform, whose outbound minutes are destination-billed (owner `platform`). False marks nothing: use `owner`' },
+            owner: { type: 'string', nullable: true, description: '`platform` or `customer`: whose trunk it is. Without it, or `chargeable: true`, the trunk has no owner, and the phone system refuses calls out on it until an operator sets one. `customer` needs the schema 86 upgrade (503 `trunk_owner_not_ready` before it)' },
             outboundCallFilter: { type: 'string', nullable: true, description: `Operator allow-pattern (regex) for outbound destinations on this trunk, matched against the canonical +E.164 destination. Only meaningful on a chargeable trunk, where it overrides any wider agent-supplied filter. Null/omitted = the UK geographic/mobile default (${DEFAULT_TRUNK_OUTBOUND_FILTER})` },
             provider: { type: 'string', nullable: true, description: 'Numbering provider a chargeable trunk fronts (stored under flags.provider)' },
             organisationIds: { type: 'array', items: { type: 'string' }, description: 'Organisations to assign this trunk to' }
@@ -279,6 +282,7 @@ createTrunk.apiDoc = {
     201: { description: 'Created trunk (with organisationIds)' },
     400: { description: 'Bad request', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
     409: { description: 'A trunk with this id already exists', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
+    503: { description: '`trunk_owner_not_ready`: the database needs the schema 86 upgrade to mark a customer\'s trunk', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
     default: { description: 'An error occurred', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } }
   }
 };

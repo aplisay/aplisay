@@ -9,13 +9,20 @@ function upgradedRows() {
   return Object.values(GUARDED_STEPS).flatMap((step) => [
     ...step.tables.map((table) => ({ table_name: table, column_name: 'id' })),
     ...Object.entries(step.columns).flatMap(([table, names]) => names.map((name) => ({ table_name: table, column_name: name }))),
+    ...Object.entries(step.nullable || {}).flatMap(([table, names]) => names.map((name) => ({ table_name: table, column_name: name, not_null: false }))),
   ]);
 }
 
 describe('guarded schema steps', () => {
-  test('registrar HA1, the phone system, brands, phone provisioning, the outbound policy, call redaction, the extension charge, phone resync, emergency records, transcript speakers and edit versions, in version order', () => {
+  test('registrar HA1, the phone system, brands, phone provisioning, the outbound policy, call redaction, the extension charge, phone resync, emergency records, transcript speakers, edit versions and trunk owners, in version order', () => {
     expect(Object.entries(GUARDED_STEPS).map(([name, step]) => [name, step.version]))
-      .toEqual([['registrarHA1', 72], ['phoneSystem', 73], ['brands', 74], ['phoneProvisioning', 76], ['outboundPolicy', 77], ['callRedaction', 78], ['extensionCharge', 79], ['phoneResync', 80], ['emergencyRecords', 81], ['transcriptSpeaker', 82], ['editVersions', 84]]);
+      .toEqual([['registrarHA1', 72], ['phoneSystem', 73], ['brands', 74], ['phoneProvisioning', 76], ['outboundPolicy', 77], ['callRedaction', 78], ['extensionCharge', 79], ['phoneResync', 80], ['emergencyRecords', 81], ['transcriptSpeaker', 82], ['editVersions', 84], ['trunkOwner', 86]]);
+  });
+
+  test('a schema 84 database, where trunks.chargeable is still NOT NULL, lacks only the trunk owner step', () => {
+    const rows = upgradedRows().map((row) => (row.table_name === 'trunks' ? { ...row, not_null: true } : row));
+    for (const step of Object.keys(GUARDED_STEPS).filter((name) => name !== 'trunkOwner')) expect(missingParts(step, rows)).toEqual([]);
+    expect(missingParts('trunkOwner', rows)).toEqual(['trunks.chargeable']);
   });
 
   test('a schema 83 database lacks only the edit versions step', () => {

@@ -166,9 +166,9 @@ describe('emergency address records', () => {
     keys.knowledge = await newKey('knowledge', 'knowledgeService', null, 'knowledgeService');
     keys.billing = await newKey('billing', 'billingService', null, 'billingService');
 
-    await Trunk.create({ id: CARRIER, name: 'Carrier trunk', outbound: true, flags: { provider: 'magrathea' } });
-    await Trunk.create({ id: CARRIER_2, name: 'Carrier trunk, second', outbound: true, flags: { provider: 'magrathea' } });
-    await Trunk.create({ id: OWN_TRUNK, name: 'A customer\'s own trunk', outbound: true });
+    await Trunk.create({ id: CARRIER, name: 'Carrier trunk', outbound: true, chargeable: false, flags: { provider: 'magrathea' } });
+    await Trunk.create({ id: CARRIER_2, name: 'Carrier trunk, second', outbound: true, chargeable: false, flags: { provider: 'magrathea' } });
+    await Trunk.create({ id: OWN_TRUNK, name: 'A customer\'s own trunk', outbound: true, chargeable: false });
 
     app = express();
     app.use(express.json());

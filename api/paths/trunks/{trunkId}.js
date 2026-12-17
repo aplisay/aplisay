@@ -1,6 +1,7 @@
 import { Trunk, Organisation } from '../../../lib/database.js';
 import { requirePermission } from '../../../lib/auth/permissions.js';
 import { validateOutboundCallFilter, DEFAULT_TRUNK_OUTBOUND_FILTER } from '../../../lib/outbound-filter.js';
+import { trunkOwner, chargeableFromRequest } from '../../../lib/trunk-owner.js';
 
 /**
  * /api/trunks/{trunkId} (item) — superAdmin-only trunk administration.
@@ -24,6 +25,7 @@ export default function (logger) {
     handler: trunk.handler ?? null,
     outbound: !!trunk.outbound,
     chargeable: !!trunk.chargeable,
+    owner: trunkOwner(trunk),
     outboundCallFilter: trunk.outboundCallFilter ?? null,
     flags: trunk.flags ?? null,
     organisationIds: (trunk.Organisations || []).map((o) => o.id),
@@ -54,7 +56,9 @@ export default function (logger) {
     const trunk = await Trunk.findByPk(req.params.trunkId, withOrgs);
     if (!trunk) return res.status(404).send({ message: `Trunk ${req.params.trunkId} not found` });
 
-    const { name, chargeable, outboundCallFilter, organisationIds, provider } = req.body || {};
+    const { name, chargeable, owner, outboundCallFilter, organisationIds, provider } = req.body || {};
+    const stored = chargeableFromRequest({ owner, chargeable }, trunk);
+    if (stored.status) return res.status(stored.status).send({ message: stored.message, code: stored.code });
 
     if (provider !== undefined && provider !== null && typeof provider !== 'string') {
       return res.status(400).send({ message: 'provider must be a string, or null to clear it' });
@@ -82,7 +86,7 @@ export default function (logger) {
       await Trunk.sequelize.transaction(async (transaction) => {
         // name is nullable in the model; treat an empty string as "clear it".
         if (name !== undefined) trunk.name = typeof name === 'string' && name.trim() ? name.trim() : null;
-        if (chargeable !== undefined) trunk.chargeable = !!chargeable;
+        if (stored.set) trunk.chargeable = stored.value;
         // Operator allow-pattern for destinations carried on this trunk; empty/null
         // clears it back to the UK geographic/mobile default.
         if (outboundCallFilter !== undefined) {
@@ -123,7 +127,8 @@ export default function (logger) {
             type: 'object',
             properties: {
               name: { type: 'string', nullable: true, description: 'Free-form human name; empty clears it' },
-              chargeable: { type: 'boolean', description: 'Whether outbound minutes are destination-billed to the org' },
+              chargeable: { type: 'boolean', description: 'True makes it a platform trunk whose outbound minutes are destination-billed (owner `platform`). False on a platform trunk leaves it with no owner; on any other trunk it changes nothing' },
+              owner: { type: 'string', nullable: true, description: '`platform` or `customer`: whose trunk it is; null clears it. The phone system refuses calls out on a trunk with no owner. `customer` needs the schema 86 upgrade (503 `trunk_owner_not_ready` before it)' },
               outboundCallFilter: { type: 'string', nullable: true, description: `Operator allow-pattern (regex) for outbound destinations carried on this trunk, matched against the canonical +E.164 destination. On a chargeable trunk this is authoritative — an agent's options.outboundCallFilter may only narrow it. Empty/null clears it back to the UK geographic/mobile default (${DEFAULT_TRUNK_OUTBOUND_FILTER}).` },
               provider: { type: 'string', nullable: true, description: 'Numbering provider this chargeable trunk fronts (stored under flags.provider, e.g. "magrathea"); the Buy-number flow lands a bought number on the chargeable trunk whose provider matches the carrier it was bought from. Empty/null clears it.' },
               organisationIds: {
@@ -141,6 +146,7 @@ export default function (logger) {
       200: { description: 'Updated trunk' },
       400: { description: 'Bad request', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
       404: { description: 'Not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/NotFound' } } } },
+      503: { description: '`trunk_owner_not_ready`: the database needs the schema 86 upgrade to mark a customer\'s trunk', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
       default: { description: 'An error occurred', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
     },
   };

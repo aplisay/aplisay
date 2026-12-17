@@ -37,6 +37,34 @@ unchanged from before this policy existed:
   number in any of the accepted dialled forms, without 070 and 076 but with
   07624 (`^(\+44|44|0)(?!70|76(?!24))[1237]\d{6,15}$`). See [Narrowings](#narrowings).
 
+### Whose trunk it is
+
+`Trunk.chargeable` says whose a trunk is. The trunk routes show it as `owner`.
+
+| `chargeable` | `owner` | Meaning |
+|---|---|---|
+| `true` | `platform` | One of our carrier trunks: case 2 below |
+| `false` | `customer` | A customer's own trunk, or a registration trunk: case 1 |
+| `null` | `null` | Nobody has said |
+
+Only an operator sets it: `tools/agent-admin.js add-trunk --trunk <id> --owner
+platform|customer` makes a trunk and must be told whose it is,
+`set-trunk-owner` changes it, and `unmarked-trunks` lists the trunks with no
+owner. The trunk routes take `owner` too. `chargeable: false` on those routes
+never marks a trunk as a customer's: on a platform trunk it clears the owner,
+and on any other trunk it changes nothing.
+
+A trunk with no owner gets case 1, as before, and an agent call on it logs a
+warning that names the trunk, at most once a day for each trunk. A phone
+system call out on it is refused with `trunk_not_marked`. An emergency call is
+always placed.
+
+Schema 86 lets the column hold `null`. The upgrade turns each `false` that is
+not a registration trunk into `null`, because nobody said it was a customer's
+own. Until the upgrade has run and the API server has restarted, `false` reads
+as "not said", and `owner: customer` is refused with 503
+`trunk_owner_not_ready`.
+
 ### 2. Our chargeable carrier trunk — the operator's policy is authoritative
 
 A leg that egresses a trunk with `Trunk.chargeable = true` is carried at our cost
@@ -240,9 +268,10 @@ refused for it.
 **Phone system legs and the trunk.** A leg that call control places passes
 this policy only on a trunk flagged `chargeable`, like any other leg. The one
 exception is a leg that stays inside the platform: it names no trunk, and it
-counts in the calls a minute. A
-platform trunk that is not flagged lets phone system legs out with no charge
-and no policy; `yarn doctor` lists such trunks, and the server logs them.
+counts in the calls a minute. A leg on a trunk that is not marked as the
+platform's or a customer's own ([whose trunk it is](#whose-trunk-it-is)) is
+refused with `trunk_not_marked`. An emergency call never is.
+`yarn doctor` lists such trunks, and the server logs them when it starts.
 
 **The notice.** Each decision is written to `outbound_events`. The first refusal
 by a limit on a day for an organisation sends one `outboundLimitReached` event
@@ -396,6 +425,7 @@ The decision returns `{ allowed, code, reason, chargeable, trunkId, destination 
 | `balance_empty` | The organisation's credit balance is at zero or below |
 | `outbound_policy_unavailable` | The policy could not decide, or waited more than a second for the organisation's lock, so the call is refused |
 | `outbound_policy_not_ready` | The database lacks the schema 77 upgrade |
+| `trunk_not_marked` | Call control only. The leg would leave by a trunk that is not marked as the platform's or a customer's own ([whose trunk it is](#whose-trunk-it-is)). Never given for 999, 112 or the emergency stand-in |
 
 The originate API returns these as a `400` with `error` and `code`. In a worker
 the refusal surfaces to the model as the `transfer` tool's failure reason, so the
