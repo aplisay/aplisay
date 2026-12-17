@@ -557,7 +557,7 @@ class CallSession:
                     try:
                         await self.gateway_session.transfer(
                             TransferRequest(
-                                destination=fallback_cfg["number"],
+                                destination=fallback_decision.dial,
                                 operation="blind",
                                 can_refer=False,
                                 force_bridged=True,
@@ -2486,6 +2486,8 @@ class CallSession:
         )
         if not decision.allowed:
             return self._transfer_failed(decision.failure_message)
+        # Every path below dials the number the check returned.
+        args = {**args, "number": decision.dial}
 
         op = args.get("operation", "blind")
         # Legacy callers may pass "consult" or "bridged"; normalize for

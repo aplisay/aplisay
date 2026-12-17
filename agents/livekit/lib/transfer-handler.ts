@@ -21,6 +21,7 @@ import {
   type PhoneRegistrationInfo,
 } from "./api-client.js";
 import { resolveUsageVendors } from "./usage-vendors.js";
+import { dialNumber } from "../agent-lib/dial-number.js";
 import { sipAttribute } from "./sip-attributes.js";
 import { isReferFalseFailure } from "./refer-quirks.js";
 import {
@@ -298,6 +299,24 @@ export function canParticipantRefer(
 }
 
 /**
+ * The number a transfer dials: the one the platform's check returned. An older
+ * API server returns none, so the worker then cleans the number itself, by the
+ * same rule (agent-lib/dial-number.js). Throws when there is no number to dial.
+ */
+export function dialFromDecision(
+  decision: Pick<OutboundAuthorisation, "dial">,
+  requested: unknown,
+): string {
+  const dial = typeof decision?.dial === "string" && decision.dial
+    ? decision.dial
+    : dialNumber(requested);
+  if (!dial) {
+    throw new Error(`Invalid number: transfer target ${String(requested)} is not a phone number`);
+  }
+  return dial;
+}
+
+/**
  * Validates transfer arguments and resolves effective caller ID
  */
 interface RegistrationEgress {
@@ -316,6 +335,8 @@ async function validateTransferArgs(
 ): Promise<{
   effectiveCallerId: string;
   effectiveAplisayId: string;
+  /** The number to dial, as the check returned it. */
+  dial: string;
   /** Set when the caller-ID is a phone_registration: the B-leg must egress via its B2BUA gateway. */
   registrationEgress?: RegistrationEgress;
   /** Set when args.callerId moves the leg onto another egress: that egress's identity flags. */
@@ -487,6 +508,7 @@ async function validateTransferArgs(
   return {
     effectiveCallerId,
     effectiveAplisayId,
+    dial: dialFromDecision(decision, args.number),
     ...(registrationEgress ? { registrationEgress } : {}),
     ...(egressIdentityFlags !== undefined ? { egressIdentityFlags } : {}),
   };
@@ -2204,7 +2226,6 @@ export async function handleTransfer(
 ): Promise<TransferResult> {
   const {
     participant,
-    args,
     agent,
     calledId,
     aplisayId,
@@ -2220,7 +2241,7 @@ export async function handleTransfer(
   // Guard: Check if a transfer is already in progress
   if (getConsultInProgress()) {
     logger.warn(
-      { roomName: room.name, number: args.number, operation: args.operation },
+      { roomName: room.name, number: context.args.number, operation: context.args.operation },
       "Transfer request rejected: transfer already in progress"
     );
     return {
@@ -2230,11 +2251,14 @@ export async function handleTransfer(
     };
   }
 
-  const operation = args.operation || "blind";
+  const operation = context.args.operation || "blind";
 
   // Validate and resolve transfer arguments
-  const { effectiveCallerId, effectiveAplisayId, registrationEgress, egressIdentityFlags } =
-    await validateTransferArgs(args, agent, calledId, aplisayId, registrationOriginated);
+  const { effectiveCallerId, effectiveAplisayId, dial, registrationEgress, egressIdentityFlags } =
+    await validateTransferArgs(context.args, agent, calledId, aplisayId, registrationOriginated);
+  // Every path below, and the consult finalise later, reads the number from context.args.
+  const args: TransferArgs = { ...context.args, number: dial };
+  context.args = args;
   context.sipIdentity = transferSipIdentity(context, effectiveCallerId, egressIdentityFlags);
 
   // A registration caller-ID must egress via the registration's B2BUA gateway

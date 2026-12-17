@@ -647,6 +647,8 @@ export interface OutboundAuthorisation {
   destination: string | null;
   tariff?: string;
   prefix?: string;
+  /** The number to dial, from the check. Absent from an older API server. */
+  dial?: string;
 }
 
 /**

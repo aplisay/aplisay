@@ -436,7 +436,7 @@ def test_the_number_step_transfers_the_live_call_and_saves_one_log(monkeypatch) 
     seen = _stub_run(monkeypatch, [lambda _s: _Service(fail="fatal")])
 
     async def authorise_destination(**_kwargs):  # noqa: ANN003
-        return SimpleNamespace(allowed=True, srtp=None, failure_message=None)
+        return SimpleNamespace(allowed=True, srtp=None, failure_message=None, dial="+441234567890")
 
     monkeypatch.setattr(outbound_filter, "authorise_destination", authorise_destination)
     session = _session({"number": "+441234567890"}, _ws_transport())
@@ -447,6 +447,46 @@ def test_the_number_step_transfers_the_live_call_and_saves_one_log(monkeypatch) 
     assert request.destination == "+441234567890"
     assert seen["ended"] == []
     assert seen["flushed"] == ["call-1"], "the failed attempt's log is saved once, after the transfer"
+
+
+def _platform_allows(monkeypatch, response: dict) -> list:
+    from pipecat_aplisay import api_client
+
+    asked: list = []
+
+    async def authorise_outbound_destination(**kwargs):  # noqa: ANN003
+        asked.append(kwargs["called_id"])
+        return response
+
+    monkeypatch.setattr(api_client, "authorise_outbound_destination", authorise_outbound_destination)
+    return asked
+
+
+def test_the_number_step_dials_the_number_the_check_returned(monkeypatch) -> None:
+    _stub_run(monkeypatch, [lambda _s: _Service(fail="fatal")])
+    asked = _platform_allows(monkeypatch, {"allowed": True, "code": "ok", "dial": "02079460810"})
+    session = _session({"number": "020 7946 0810"}, _ws_transport())
+
+    asyncio.run(session.run(system_prompt="test"))
+
+    assert asked == ["020 7946 0810"]
+    [request] = session.gateway_session.transfers
+    assert request.destination == "02079460810"
+
+
+def test_the_number_step_refuses_a_sip_address_when_the_platform_gives_no_number(monkeypatch) -> None:
+    _stub_run(monkeypatch, [lambda _s: _Service(fail="fatal")])
+    _platform_allows(monkeypatch, {"allowed": True, "code": "ok"})
+    session = _session({"number": "sip:+442079460810@example.com"}, _ws_transport())
+
+    async def run() -> None:
+        try:
+            await session.run(system_prompt="test")
+        except SessionStartFailed:
+            return
+
+    asyncio.run(run())
+    assert session.gateway_session.transfers == []
 
 
 def _stub_agent_fetch(monkeypatch, fetch: Callable[[str], dict]) -> list:

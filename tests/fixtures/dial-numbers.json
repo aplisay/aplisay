@@ -1,0 +1,33 @@
+{
+  "description": "Destinations and the number dialled for each, or null when it is refused. Read by tests/dial-number.test.mjs, agents/livekit/test/dial-number.test.ts and agents/pipecat/tests/test_dial_number.py.",
+  "cases": [
+    { "in": "+442079460810", "dial": "+442079460810" },
+    { "in": "02079460810", "dial": "02079460810" },
+    { "in": " +44 20 7946 0810 ", "dial": "+442079460810" },
+    { "in": "020-7946-0810", "dial": "02079460810" },
+    { "in": "(020) 7946.0810", "dial": "02079460810" },
+    { "in": "2001", "dial": "2001" },
+    { "in": "999", "dial": "999" },
+    { "in": "+12345678901234567890", "dial": "+12345678901234567890" },
+    { "in": "123456789012345678901", "dial": null },
+    { "in": "", "dial": null },
+    { "in": "+", "dial": null },
+    { "in": "++442079460810", "dial": null },
+    { "in": "44+2079460810", "dial": null },
+    { "in": "sip:+442079460810@example.com", "dial": null },
+    { "in": "sips:442079460810@example.com:5061;transport=tls", "dial": null },
+    { "in": "sip:0@x207946815.example", "dial": null },
+    { "in": "tel:+442079460810", "dial": null },
+    { "in": "+442079460810@example.com", "dial": null },
+    { "in": "442079460810;transport=tcp", "dial": null },
+    { "in": "+442079460810?Replaces=abc", "dial": null },
+    { "in": "*72", "dial": null },
+    { "in": "2001#", "dial": null },
+    { "in": "+44 20 7946 0810 x123", "dial": null },
+    { "in": "WebRTC", "dial": null },
+    { "in": "3f1c8a2e-6b1d-4d1a-9a7e-2b2c8d4e5f60", "dial": null },
+    { "in": "+442079460810\n", "dial": "+442079460810" },
+    { "in": "+44 2079460810", "dial": "+442079460810" },
+    { "in": "+４４２０７９４６０８１０", "dial": null }
+  ]
+}
