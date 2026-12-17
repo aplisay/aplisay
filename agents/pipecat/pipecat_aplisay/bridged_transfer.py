@@ -51,8 +51,8 @@ from typing import Any, Awaitable, Callable, Optional
 
 from loguru import logger
 
-from . import api_client
-from .constants import BRIDGED_CALL_MODEL
+from . import api_client, call_max_length
+from .constants import BRIDGED_CALL_MODEL, DISCONNECT_REASONS
 
 # Matches the server-side validation in lib/database.js — 1-8 chars of
 # the keypad symbols RFC 4733 carries (A-D are unsupported end-to-end).
@@ -235,6 +235,8 @@ class BtaContext:
     recording_key: Optional[str] = None
     # time.monotonic() when the bridge was up: how much of it a recording misses.
     bridged_at: Optional[float] = None
+    # The call's deadline (call_max_length.py), carried to a hand-back.
+    call_deadline: Optional[float] = None
 
 
 @dataclass
@@ -254,6 +256,8 @@ class TakeoverPayload:
     # threaded onto the takeover CallSession so its ``transfer_summary``
     # builtin can await it. None when the map entry has no summaryAgent.
     summary_future: Optional[Any] = None
+    # The call's deadline: a hand-back does not restart the clock.
+    call_deadline: Optional[float] = None
 
 
 def bta_context_from_session(
@@ -296,6 +300,7 @@ def bta_context_from_session(
         consult_transcript=consult_transcript,
         recording_enabled=bool(getattr(recording, "enabled", False)),
         recording_key=getattr(recording, "key", None),
+        call_deadline=getattr(session, "call_deadline", None),
     )
 
 
@@ -407,6 +412,14 @@ async def end_bridged_record(
         await api_client.end_call(ctx.bridged_call, reason=reason, ended_at=ended_at)
     except Exception as e:  # noqa: BLE001
         logger.warning(f"bridged transfer: ending bridged record failed: {e}")
+
+
+def bridge_end_reason(ctx: BtaContext) -> str:
+    """The bridged record's end reason: the call's longest length when the
+    bridge ended at its deadline, else a plain end."""
+    if call_max_length.near_deadline(ctx.call_deadline):
+        return DISCONNECT_REASONS["CALL_MAX_LENGTH"]
+    return "Bridged call ended"
 
 
 # Per-transcript cap for the ``aplisay.transfer.*`` metadata keys: protects
@@ -616,6 +629,7 @@ async def prepare_takeover(
         instance=ctx.instance,
         call=call,
         summary_future=summary_future,
+        call_deadline=ctx.call_deadline,
     )
 
 
@@ -709,7 +723,7 @@ async def arm_voiceblender_bta_watch(
         )
 
     async def bridge_ended(listeners: Optional[Any]) -> None:
-        await end_bridged_record(ctx, "Bridged call ended")
+        await end_bridged_record(ctx, bridge_end_reason(ctx))
         await finish_recording(listeners)
 
     def on_gone() -> None:
@@ -985,6 +999,6 @@ async def run_sipbridge_bta_watch(
             matcher.cancel()
         await stop_transcription()
         # Idempotent — a takeover already ended it with its own reason.
-        await end_bridged_record(ctx, "Bridged call ended", ended_at)
+        await end_bridged_record(ctx, bridge_end_reason(ctx), ended_at)
         await finalise_bridge_recorder(recorder, ctx)
         logger.info("bridged transfer: sipbridge monitor loop finished")

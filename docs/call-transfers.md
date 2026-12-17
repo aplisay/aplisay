@@ -785,6 +785,17 @@ A rate card prices these rows only with `stt-bridge` lines. `GET /api/rate-compo
 
 The `summaryAgent` / `transfer_summary` pre-fired summariser and the `aplisay.transfer.*` metadata seeding are implemented on the **Pipecat** topologies (both gateways — they ride the takeover machinery, not the tap).
 
+## The longest call
+
+An agent call ends `AGENT_CALL_MAX_SECONDS` after it was answered (14400, 4 hours, by default; 0 for no limit). It is a platform setting of the LiveKit and Pipecat workers, not an agent option.
+
+- **The clock starts once.** A transfer, a hand-back from a person, or a handover to another agent does not restart it. A consult leg and the bridge after it end at the same time as the caller's leg.
+- **The agent on the call.** It ends as for the agent's own `maxDuration`: on LiveKit the provider's farewell (`timeExceededMessage` on Ultravox) is spoken first. The agent's own `maxDuration` still applies when it is shorter.
+- **Two people talking.** After a blind bridged transfer, or a consult that ended in a bridge, the call ends at the deadline with no announcement. Both legs get a BYE.
+- **The record.** The record open at the end (the bridged-call record during a bridge) ends with the reason `Call reached the longest length allowed`.
+- **Who holds the time.** On LiveKit, the job that runs the call. The SIP legs it dials also carry the time left plus a minute, so LiveKit's SIP service ends them if that job has gone. On Pipecat, the call's session; after a bridge, sipbridge holds it for its bridge, and the worker holds it for a voiceblender bridge. A voiceblender bridge loses its limit if the worker restarts during it.
+- **Not covered.** A transfer by REFER hands the call to the far end and leaves the platform, so no limit applies after it. Jambonz agents have no such limit.
+
 ## Outbound Call Filter
 
 The `outboundCallFilter` option provides security by restricting which phone numbers can be called via transfers or the originate endpoint. This prevents abuse, such as transferring calls to premium rate numbers.

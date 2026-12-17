@@ -54,7 +54,7 @@ import httpx
 from loguru import logger
 from pipecat.transports.base_transport import BaseTransport
 
-from .. import http_client
+from .. import call_max_length, http_client
 from .base import (
     ConsultStateMixin,
     GatewaySession,
@@ -84,6 +84,13 @@ class _SbGatewaySession(GatewaySession):
     # open) WS for ``source: "transfer_target"`` DTMF events after the
     # pipeline ends. See ``bridged_transfer.py``.
     bta_context: Optional[Any] = None
+    # The call's deadline (call_max_length.py). The bridge ends both legs then.
+    call_deadline: Optional[float] = None
+
+    def _max_seconds(self) -> dict:
+        """``max_seconds`` for a bridge: the time left in the call."""
+        left = call_max_length.seconds_left(self.call_deadline)
+        return {} if left is None else {"max_seconds": left}
 
     async def hangup(self, reason: str) -> None:
         if self.bridged:
@@ -224,6 +231,7 @@ class _SbGatewaySession(GatewaySession):
                     "custom_headers": _transfer_egress_headers(req),
                     "monitor_dtmf": req.monitor_dtmf,
                     "tap_audio": req.tap_audio,
+                    **self._max_seconds(),
                 },
             )
             self.bridged = True
@@ -357,6 +365,7 @@ class _SbGatewaySession(GatewaySession):
                 "mode": "bridged",
                 "monitor_dtmf": monitor_dtmf,
                 "tap_audio": tap_audio,
+                **self._max_seconds(),
             },
         )
         self.bridged = True

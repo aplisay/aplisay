@@ -19,6 +19,9 @@ DISCONNECT_REASONS = {
     # so a call reclaimed deliberately is not confused with one that simply ran
     # out the model's maxDuration. Mirrors the LiveKit worker's string exactly.
     "INACTIVITY_TIMEOUT": "Inactivity timeout",
+    # The call reached AGENT_CALL_MAX_SECONDS from its answer (call_max_length.py).
+    # Mirrors the LiveKit worker's string exactly.
+    "CALL_MAX_LENGTH": "Call reached the longest length allowed",
 }
 
 PLATFORM = "pipecat"

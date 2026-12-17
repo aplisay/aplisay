@@ -702,9 +702,13 @@ func (m *Manager) Transfer(ctx context.Context, callID, target, mode string, opt
 //     transcription (options.bridgedTransferTranscribe). See tap.go.
 //
 // Either flag keeps the A leg's WS open.
+//
+//   - MaxSeconds ends both legs that many seconds after the bridge is up
+//     (the time left in the agent call). 0 means no limit.
 type BridgeOptions struct {
 	MonitorDTMF bool
 	TapAudio    bool
+	MaxSeconds  int
 }
 
 // BridgeRelay puts two existing calls into peer-to-peer media-relay
@@ -770,6 +774,12 @@ func (m *Manager) BridgeRelay(callA, callB string, opts BridgeOptions) error {
 	}
 	a.SetPeer(b, keepWS)
 	b.SetPeer(a, false)
+	if opts.MaxSeconds > 0 {
+		a.limitBridge(time.Duration(opts.MaxSeconds)*time.Second, func() {
+			log.Info().Str("call_a", callA).Str("call_b", callB).Msg("call: bridge reached its longest length")
+			_ = m.Hangup(context.Background(), callA)
+		})
+	}
 	log.Info().
 		Str("call_a", callA).
 		Str("call_b", callB).
@@ -1792,6 +1802,10 @@ type Call struct {
 	// both states).
 	mediaTimeoutStop context.CancelFunc
 
+	// maxTimer ends a bridge at the agent call's longest length (see
+	// limitBridge). Guarded by mu.
+	maxTimer *time.Timer
+
 	// hangup is the manager-level teardown for this call — BYE
 	// upstream, registry delete, peer teardown, media release —
 	// closed over the Manager at construction. The failure paths deep
@@ -1905,6 +1919,10 @@ func (c *Call) SetPeer(peer *Call, keepWS bool) {
 // restarting the jitter-release loop — see Manager.Unbridge.
 func (c *Call) ClearPeer() {
 	c.mu.Lock()
+	if c.maxTimer != nil {
+		c.maxTimer.Stop()
+		c.maxTimer = nil
+	}
 	c.peer = nil
 	c.dtmfMonitor = false
 	tap := c.tap
@@ -1913,6 +1931,20 @@ func (c *Call) ClearPeer() {
 	if tap != nil {
 		tap.Stop()
 	}
+}
+
+// limitBridge runs end after d, unless the bridge is undone or the call
+// closes first. A repeated bridge replaces the timer.
+func (c *Call) limitBridge(d time.Duration, end func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.done {
+		return
+	}
+	if c.maxTimer != nil {
+		c.maxTimer.Stop()
+	}
+	c.maxTimer = time.AfterFunc(d, end)
 }
 
 // hasPeer reports whether the call is currently in media-relay mode.
@@ -2296,6 +2328,10 @@ func (c *Call) Close() {
 	}
 	c.done = true
 	close(c.closed)
+	if c.maxTimer != nil {
+		c.maxTimer.Stop()
+		c.maxTimer = nil
+	}
 	tap := c.tap
 	c.tap = nil
 	ws := c.ws
