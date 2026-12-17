@@ -90,7 +90,15 @@ A batch holds at most 500 ops. When one is refused nothing is changed, and the a
 
 Removing an entry or an extension keeps it for 30 days. `POST /directory/entries/{id}/restore` brings an entry back with the extension removed with it, and with its memberships and phones. `POST /directory/extensions/{id}/restore` brings back an extension on its own. A restore is refused when the extension's number has been taken since. After 30 days the server purges removed rows for good.
 
-`GET /directory/extensions/next-number` gives the lowest free number of the usual length, or of the length of `?near=`.
+`GET /directory/extensions/next-number` gives the first free number from 200 up, of the usual length or of the length of `?near=`: from 20 for two digits, from 2000 for four. When every number from there up is taken, it gives the first free one below. It never gives one of the reserved numbers below.
+
+## Numbers an extension cannot use
+
+An extension cannot be or begin with 999, 112 or 911. It cannot be a UK short code either, so that someone who dials 111 for medical help never reaches a colleague. The short codes are 100, 101, 105, 111, 116, 118, 119, 123, 141, 155, 159, 195, 1470 to 1479, 1571 and 18000 to 18009, and every six-digit number that begins with 116 or 118. A short code is reserved only as it is: 101 is reserved, 1010 is not. The list comes from Ofcom's National Telephone Numbering Plan. It lives in `lib/pbx/reserved-numbers.js`.
+
+A write that would put an extension on one of them is refused with 400 `extension_number_reserved`. An extension of type `connection` is exempt: its digits are dialled on the organisation's own phone system.
+
+An extension that was already on a short code before it was reserved keeps working. Edits of its other fields save as before. Only a change of its number, or of its type from `connection`, is checked. To list such extensions, run `tools/agent-admin.js reserved-extensions`. It reads and changes nothing.
 
 `GET /directory/extensions/{id}/rings-now` shows what a call to an extension would ring now, phone by phone, with each phone that is not registered marked offline. Whether a phone is in a call is not known there.
 
@@ -114,7 +122,7 @@ H="Authorization: Bearer $KEY"
 
 # A person with their own extension, and a team they belong to
 curl -s -H "$H" -H 'Content-Type: application/json' $API/directory/entries \
-  -d '{"kind":"person","name":"Ada Byron","extension":"100","extensionType":"ring_all"}'
+  -d '{"kind":"person","name":"Ada Byron","extension":"201","extensionType":"ring_all"}'
 curl -s -H "$H" -H 'Content-Type: application/json' $API/directory/entries \
   -d '{"kind":"team","name":"Sales","extension":"200","extensionType":"ring_all"}'
 curl -s -H "$H" -H 'Content-Type: application/json' \
