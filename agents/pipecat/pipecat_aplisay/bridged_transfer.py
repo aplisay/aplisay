@@ -233,6 +233,8 @@ class BtaContext:
     # bridged call record, encrypted with the same client key.
     recording_enabled: bool = False
     recording_key: Optional[str] = None
+    # time.monotonic() when the bridge was up: how much of it a recording misses.
+    bridged_at: Optional[float] = None
 
 
 @dataclass
@@ -652,7 +654,7 @@ async def arm_voiceblender_bta_watch(
 
     # The recording of the bridged part: started below, once the watch is armed.
     room = getattr(gw_session, "bridge_room_id", None)
-    bridged_at = time.monotonic()
+    bridged_at = ctx.bridged_at if ctx.bridged_at is not None else time.monotonic()
     recorder: Optional[Any] = None
     joiner: Optional[Any] = None
     listener: Optional[str] = None

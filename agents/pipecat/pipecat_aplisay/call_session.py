@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Optional
@@ -2634,6 +2635,7 @@ class CallSession:
             prepare_bridge_monitor,
         )
 
+        bridged_at = time.monotonic()
         ctx = bta_context_from_session(
             self,
             self._bta_targets,
@@ -2646,6 +2648,7 @@ class CallSession:
                 else None
             ),
         )
+        ctx.bridged_at = bridged_at
         # Bridged-segment call record (+ transcript collector when
         # transcription is on) — LiveKit parity for the post-transfer
         # segment. Best-effort: the bridge proceeds without it.

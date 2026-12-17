@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 import types
 
 import pytest
@@ -415,6 +416,25 @@ def test_each_party_of_the_bridge_is_recorded_until_a_leg_ends(watch):
         ("recording", "bridge-1", "recordings/bridge-1"),
     ]
     assert watch.listeners == {}
+
+
+def test_the_log_says_how_much_of_the_bridge_the_recording_misses(watch):
+    seen: list = []
+    log = logger.add(lambda m: seen.append(m.record["extra"]), level="INFO",
+                     filter=lambda r: "recording of the bridged part is joined" in r["message"])
+
+    async def run():
+        ctx = _ctx(bridged_at=time.monotonic() - 1.5)
+        await arm_voiceblender_bta_watch(watch, _bridge(), ctx, platform="pipecat")
+        watch.gone["leg-target"]()
+        await _settled(watch, "recording")
+
+    try:
+        asyncio.run(run())
+    finally:
+        logger.remove(log)
+    assert 1500 <= seen[0]["starts_after_bridge_ms"] < 2500
+    assert seen[0]["caller"]["frames"] == seen[0]["target"]["frames"] == 1
 
 
 def test_a_hand_back_to_an_agent_ends_the_recording(watch, monkeypatch):
