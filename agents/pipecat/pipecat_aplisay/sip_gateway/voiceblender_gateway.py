@@ -283,7 +283,7 @@ class _VbGatewaySession(GatewaySession):
             "app_id": self._gateway.app_id,
             "custom_data": {"bridge_of": self.leg_id},
         }
-        auth = self._gateway._sip_auth()
+        auth = self._gateway._sip_auth(body["to"], req.b2bua_gateway_ip)
         if auth:
             body["auth"] = auth
         # No SRTP offer of our own here: this leg's answer is not waited for,
@@ -382,7 +382,7 @@ class _VbGatewaySession(GatewaySession):
             "app_id": self._gateway.app_id,
             "custom_data": {"consult_of": self.leg_id},
         }
-        auth = self._gateway._sip_auth()
+        auth = self._gateway._sip_auth(body["to"])
         if auth:
             body["auth"] = auth
         route = _srtp_route(req.aplisay_id, req.registration_endpoint_id, body["to"])
@@ -1112,7 +1112,9 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
             # Carry our call id through so it shows up downstream for correlation.
             "custom_data": {"aplisay_call_id": params.call_id},
         }
-        auth = self._sip_auth()
+        auth = self._sip_auth(
+            to_uri, params.b2bua_gateway_ip if params.registration_endpoint_id else None
+        )
         if auth:
             body["auth"] = auth
         # SRTP unless the trunk forbids it, as sipbridge offers it.
@@ -1294,11 +1296,28 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
             del body["srtp"]
             return await self._call_api("POST", "/v1/legs", body)
 
-    def _sip_auth(self) -> Optional[dict[str, str]]:
-        """Digest credentials for the outbound INVITE (401/407 challenge from
-        the SBC), from the ``PIPECAT_SIP_*`` triple. ``None`` when unset."""
+    def _sip_auth(
+        self, to: str, b2bua: Optional[str] = None
+    ) -> Optional[dict[str, str]]:
+        """Digest credentials for a leg to ``to``, from the ``PIPECAT_SIP_*``
+        triple. Only for a leg to ``PIPECAT_SIP_OUTBOUND`` (the SBC), or to
+        the registration's B2BUA at ``b2bua``, which challenges with the same
+        credentials. The engine answers any challenge on the way with them,
+        so a ``sip:`` destination given as it is gets none. ``None`` when
+        unset."""
         if not self.sip_password:
             return None
+        target = _sip_socket(to)
+        known = []
+        if self.outbound_sbc:
+            known.append(_sip_socket(f"sip:{_strip_sip_scheme(self.outbound_sbc)}"))
+        if target is None or target not in known:
+            b2bua_host = _strip_sip_scheme(b2bua or "").split(";", 1)[0]
+            if not b2bua_host or _sip_socket(f"sip:{b2bua_host}") is None:
+                return None
+            # The B2BUA listens on several platform ports: the host decides.
+            if target is None or target[0] != _sip_socket(f"sip:{b2bua_host}")[0]:
+                return None
         return {"username": self.sip_username or "", "password": self.sip_password}
 
     async def _await_connected(self, leg_id: str, *, timeout: float) -> None:
@@ -2005,6 +2024,39 @@ def _transfer_headers_for(req: TransferRequest) -> dict[str, str]:
     if req.origin_caller_id:
         h["X-Aplisay-Origin-Caller-Id"] = req.origin_caller_id
     return h
+
+
+def _sip_socket(uri: str) -> Optional[tuple[str, int, str]]:
+    """Host, port and transport of a ``sip:``/``sips:`` URI, with the
+    defaults the engine fills in. ``None`` for anything else."""
+    scheme, sep, rest = (uri or "").strip().partition(":")
+    scheme = scheme.lower()
+    if not sep or scheme not in ("sip", "sips"):
+        return None
+    if "@" in rest:
+        rest = rest.split("@", 1)[1]
+    rest = rest.split("?", 1)[0]
+    hostport, _, params = rest.partition(";")
+    transport = ""
+    for p in params.split(";"):
+        k, _, v = p.partition("=")
+        if k.lower() == "transport" and v:
+            transport = v.lower()
+    transport = transport or ("tls" if scheme == "sips" else "udp")
+    if hostport.startswith("["):
+        end = hostport.find("]")
+        if end < 0:
+            return None
+        host, port_s = hostport[: end + 1], hostport[end + 1 :].lstrip(":")
+    else:
+        host, _, port_s = hostport.partition(":")
+    if not host:
+        return None
+    try:
+        port = int(port_s) if port_s else (5061 if transport == "tls" else 5060)
+    except ValueError:
+        return None
+    return host.lower(), port, transport
 
 
 def _strip_sip_scheme(authority: str) -> str:
