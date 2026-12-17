@@ -1,0 +1,110 @@
+# A bearer token in front of voiceblender's API, for when something outside
+# the pod (call control) drives the engine. voiceblender has no token of its
+# own, and it runs on the host network, which a NetworkPolicy does not reach.
+#
+# The proxy (engine-proxy, built in aplisay-b2bua, regclient/cmd/engine-proxy)
+# listens where the API listened, $(HOST_IP):8080, keeps ALLOWED_IPS as a
+# first check, wants the token on every request but GET /health/live,
+# /health/ready and /metrics, and passes each request to voiceblender on
+# 127.0.0.1:8081. The worker, in the same pod, talks to 127.0.0.1:8081
+# straight, and so does the engine's preStop hook. Call control sends the
+# same token (aplisay-b2bua deploy/k8s/engine-api-token/callctl).
+#
+# Needs voiceblender v1.0.0 or later (the readiness probe reads
+# /health/live), and the Secret first:
+#
+#     kubectl -n pipecat create secret generic engine-api-token \
+#       --from-literal=token=<the token call control has>
+#
+# To change the token with no break: put the old one in the key "previous"
+# and the new one in "token", wait two minutes (the proxy reads the Secret
+# again every 30 s), restart call control, then remove "previous".
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+patches:
+  - target:
+      version: v1
+      kind: ConfigMap
+      name: voiceblender-config
+    patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: voiceblender-config
+      data:
+        # voiceblender listens here only: start.sh refuses another address.
+        ENGINE_API_LISTEN: "127.0.0.1:8081"
+  - target:
+      group: apps
+      version: v1
+      kind: DaemonSet
+      name: pipecat-sip
+    patch: |-
+      apiVersion: apps/v1
+      kind: DaemonSet
+      metadata:
+        name: pipecat-sip
+      spec:
+        template:
+          spec:
+            containers:
+              - name: pipecat-worker
+                env:
+                  - name: VOICEBLENDER_BASE_URL
+                    value: "http://127.0.0.1:8081"
+              - name: voiceblender
+                # Through the proxy, an open route. /v1/legs would want the
+                # token. Not /health/ready: a draining pod would leave the
+                # load balancer and pipecat-worker-peers.
+                readinessProbe:
+                  httpGet:
+                    path: /health/live
+                    port: 8080
+              - name: engine-proxy
+                image: europe-west1-docker.pkg.dev/llm-voice/containers/aplisay-b2bua/engine-proxy:next
+                env:
+                  - name: HOST_IP
+                    valueFrom:
+                      fieldRef:
+                        fieldPath: status.hostIP
+                  - name: ENGINE_PROXY_LISTEN
+                    value: "$(HOST_IP):8080"
+                  - name: ENGINE_PROXY_UPSTREAM
+                    value: "http://127.0.0.1:8081"
+                  # The same list as before. The proxy adds the node's own
+                  # address. Empty stops the proxy: set it in the target.
+                  - name: ENGINE_PROXY_ALLOWED_IPS
+                    valueFrom:
+                      configMapKeyRef:
+                        name: voiceblender-config
+                        key: ALLOWED_IPS
+                  - name: ENGINE_API_TOKEN_FILE
+                    value: /etc/engine-api-token/token
+                  - name: ENGINE_API_TOKEN_PREVIOUS_FILE
+                    value: /etc/engine-api-token/previous
+                volumeMounts:
+                  - name: engine-api-token
+                    mountPath: /etc/engine-api-token
+                    readOnly: true
+                # No hook: on SIGTERM it serves until voiceblender has
+                # stopped, so call control reaches a draining engine.
+                resources:
+                  requests:
+                    cpu: 20m
+                    memory: 16Mi
+                  limits:
+                    memory: 64Mi
+                securityContext:
+                  runAsNonRoot: true
+                  runAsUser: 65532
+                  runAsGroup: 65532
+                  allowPrivilegeEscalation: false
+                  readOnlyRootFilesystem: true
+                  capabilities:
+                    drop: ["ALL"]
+            volumes:
+              - name: engine-api-token
+                secret:
+                  secretName: engine-api-token
+                  defaultMode: 0440

@@ -9,7 +9,12 @@ set -u
 bb="${BUSYBOX:-/etc/node-meta/busybox}"
 
 limit="${ENGINE_DRAIN_SECONDS:-1200}"
-api="http://${HOST_IP}:${ENGINE_API_PORT:-8080}"
+# Behind the token proxy the hook asks voiceblender on the loopback address.
+if [ -n "${ENGINE_API_LISTEN:-}" ]; then
+  api="http://${ENGINE_API_LISTEN}"
+else
+  api="http://${HOST_IP}:${ENGINE_API_PORT:-8080}"
+fi
 
 # To the pod's log, which a hook's own output does not reach.
 say() {

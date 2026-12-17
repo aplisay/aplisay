@@ -51,10 +51,20 @@ export SIP_EXTERNAL_IP="$ext"
 
 # The API has no token, so it listens on the private address only. The node
 # itself is always on the list: the worker, the probe and the preStop hook
-# come from there.
-export HTTP_ADDR="$HOST_IP:${ENGINE_API_PORT:-8080}"
-api_list="$(flat "${ALLOWED_IPS:-}")"
-export ALLOWED_IPS="${api_list:+$api_list,}$HOST_IP"
+# come from there. Behind the token proxy (components/engine-api-token) it
+# listens on the loopback address only, and the proxy takes the private one.
+if [ -n "${ENGINE_API_LISTEN:-}" ]; then
+  case "$ENGINE_API_LISTEN" in
+    127.0.0.1:*) ;;
+    *) fail "ENGINE_API_LISTEN must be on 127.0.0.1: voiceblender has no token of its own" ;;
+  esac
+  export HTTP_ADDR="$ENGINE_API_LISTEN"
+  export ALLOWED_IPS="127.0.0.1"
+else
+  export HTTP_ADDR="$HOST_IP:${ENGINE_API_PORT:-8080}"
+  api_list="$(flat "${ALLOWED_IPS:-}")"
+  export ALLOWED_IPS="${api_list:+$api_list,}$HOST_IP"
+fi
 
 # The From host of calls out. An SBC may check it.
 if [ -z "${SIP_DOMAIN:-}" ] && [ -n "${PIPECAT_SIP_FROM_DOMAIN:-}" ]; then
