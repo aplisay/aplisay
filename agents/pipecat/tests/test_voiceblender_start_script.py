@@ -33,7 +33,8 @@ def start(tmp_path):
         "#!/bin/sh\n"
         'echo "voiceblender started with'
         ' DEEPGRAM_BASE_URL=${DEEPGRAM_BASE_URL:-}'
-        ' DEEPGRAM_MIP_OPT_OUT=${DEEPGRAM_MIP_OPT_OUT:-}"\n'
+        ' DEEPGRAM_MIP_OPT_OUT=${DEEPGRAM_MIP_OPT_OUT:-}'
+        ' HTTP_ADDR=${HTTP_ADDR:-} ALLOWED_IPS=${ALLOWED_IPS:-}"\n'
     )
     stub.chmod(0o755)
 
@@ -178,3 +179,25 @@ def test_the_configmap_values_start_it(start):
 
 def test_the_worker_gets_the_same_values():
     assert deepgram_values(WORKER_CONFIG) == deepgram_values(CONFIGMAP)
+
+
+@pytest.mark.parametrize(
+    "changes, addr, allowed",
+    [
+        pytest.param({}, "10.110.0.9:8080", "10.108.0.0/16,10.110.0.9", id="no proxy: the private address"),
+        pytest.param(
+            {"ENGINE_API_LISTEN": "127.0.0.1:8081"}, "127.0.0.1:8081", "127.0.0.1",
+            id="behind the token proxy: the loopback address only",
+        ),
+    ],
+)
+def test_where_the_api_listens(start, changes, addr, allowed):
+    code, out = start(**changes)
+    assert code == 0, out
+    assert f"HTTP_ADDR={addr} ALLOWED_IPS={allowed}" in out
+
+
+def test_behind_the_proxy_only_on_loopback(start):
+    assert_refused(
+        start(ENGINE_API_LISTEN="10.110.0.9:8081"), "start: ENGINE_API_LISTEN must be on 127.0.0.1"
+    )

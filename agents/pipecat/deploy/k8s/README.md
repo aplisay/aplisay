@@ -407,7 +407,10 @@ voiceblender's own variable names.
 - **`ALLOWED_IPS`: the API and the event stream.** The API listens on the
   node's private address only (port 8080), and the node itself is always on
   the list, which covers the worker. Add an address only for something else
-  that drives the engine, such as call control.
+  that drives the engine, such as call control. voiceblender has no token of
+  its own. For call control, add `components/engine-api-token`: a proxy in the
+  pod then wants a bearer token on the API, and voiceblender listens on
+  127.0.0.1 only. Its file says how to make and change the token.
 - **SIP listens on UDP and TCP 5060 and on TLS 5061.** The TLS certificate is
   the `pipecat-sip-tls` Secret when it exists. Without it the pod makes a
   self-signed pair when it starts.

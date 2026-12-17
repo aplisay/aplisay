@@ -46,9 +46,9 @@ for a in "$@"; do
 done
 echo $(($(cat "$STUB/clock") + $(cat "$STUB/takes"))) > "$STUB/clock"
 case "$method $url" in
-  "POST http://10.110.0.9:8080/v1/drain") name=drain ;;
-  "GET http://10.110.0.9:8080/health/live") name=live ;;
-  "GET http://10.110.0.9:8080/v1/legs") name=legs ;;
+  "POST $API/v1/drain") name=drain ;;
+  "GET $API/health/live") name=live ;;
+  "GET $API/v1/legs") name=legs ;;
   *) echo "$method $url" >> "$STUB/unknown"; exit 1 ;;
 esac
 echo "$name" >> "$STUB/calls"
@@ -81,9 +81,15 @@ run() {
   echo 1765000000 > "$tmp/stub/clock"
   echo "$takes" > "$tmp/stub/takes"
   takes=0
+  if [ "${loopback:-no}" = yes ]; then
+    set -- ENGINE_API_LISTEN=127.0.0.1:8081 API=http://127.0.0.1:8081
+  else
+    set -- API=http://10.110.0.9:8080
+  fi
+  loopback=no
   env -i PATH="/usr/bin:/bin" BUSYBOX="$tmp/bin/busybox" STUB="$tmp/stub" \
     HOST_IP="10.110.0.9" ENGINE_API_PORT="8080" ENGINE_DRAIN_SECONDS="$limit" \
-    ENGINE_HOOK_LOG="$tmp/stub/log" sh "$here/drain.sh"
+    ENGINE_HOOK_LOG="$tmp/stub/log" "$@" sh "$here/drain.sh"
   code=$?
   log="$(cat "$tmp/stub/log" 2>/dev/null)"
   got="exit $code, $(count drain) drain requests, $(count sleep) sleeps"
@@ -179,6 +185,14 @@ answers drain "$(live draining 1)"
 answers live "$(live draining 1)"
 answers legs '[{"id":"a"}]'
 run "a limit with a zero in front is read as that number" 010 "preStop: not drained after 10s: stopping anyway" 1 5
+
+# Behind the token proxy the hook asks voiceblender on the loopback address,
+# with no token.
+answers drain "$(live draining 0)"
+answers live "$(live drained 0)"
+answers legs "[]"
+loopback=yes
+run "behind the proxy the hook asks voiceblender on 127.0.0.1" 3600 "preStop: drained after 0s: stopping" 1 0
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures failed"
