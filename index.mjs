@@ -6,7 +6,7 @@ import openapi from 'express-openapi';
 import Voices from './lib/voices/index.js';
 import cors from "cors";
 import { corsOrigins } from './lib/cors-origins.js';
-import logger, { serializers as loggerSerializers } from './lib/logger.js';
+import logger, { serializers as loggerSerializers, requestRedaction } from './lib/logger.js';
 import PinoHttp from 'pino-http';
 import { createServer } from 'http';
 import createWsServer from './lib/ws-handler.js';
@@ -118,11 +118,8 @@ server.use('/api/tariffs', express.json({ limit: '48mb' }));
 server.use(express.json({ limit: '5mb' }));
 const pino = PinoHttp({
   logger,
-  // Never write credentials into Cloud Logging: /api/oauth-handoff (behind this
-  // logger) is cookie-authenticated with the better-auth session cookie, and
-  // every API request carries a bearer Authorization — the default req
-  // serializer would log both verbatim.
-  redact: { paths: ['req.headers.cookie', 'req.headers.authorization'], censor: '[redacted]' },
+  // The default serializers log every header of a request and its response.
+  redact: requestRedaction,
   serializers: loggerSerializers,
 });
 
