@@ -416,8 +416,11 @@ voiceblender's own variable names.
   self-signed pair when it starts.
 - **Addresses.** A peer inside `SIP_LOCAL_NETS` is told the node's private
   address. Every other peer is told its public address.
-- **RTP.** `RTP_PORT_MIN` to `RTP_PORT_MAX`, UDP, 10000 to 20000 unless you
-  change it. On a plain RTP leg voiceblender sends its audio to whoever last
+- **RTP.** `RTP_PORT_MIN` to `RTP_PORT_MAX`, UDP, 22000 to 23999 unless you
+  change it. `start.sh` refuses a range that overlaps 10000 to 20000
+  (sipbridge's range on the same host) or 32768 to 60999 (the kernel's ports
+  for outgoing connections), so a firewall rule for one never opens the
+  other. On a plain RTP leg voiceblender sends its audio to whoever last
   sent that port a packet. Open the range only to where audio comes from.
 - **Stopping.** The engine's preStop hook (`scripts/drain.sh`) asks for a
   drain (`POST /v1/drain`), then holds the pod until `/health/live` says
