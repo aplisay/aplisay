@@ -73,6 +73,18 @@ describe('balance-callback', () => {
     expect(calls.map((c) => c.body.event)).toContain('balanceNegative');
   });
 
+  it('sends no balance event when balanceEvents is false, and both when it is true or absent', async () => {
+    const off = [];
+    await fire(org({ billingConfig: { ...cfg, balanceEvents: false } }), 2_000_000, -100_000, off);
+    expect(off).toHaveLength(0);
+    const on = [];
+    await fire(org({ billingConfig: { ...cfg, balanceEvents: true } }), 2_000_000, -100_000, on);
+    expect(on.map((c) => c.body.event).sort()).toEqual(['balanceLow', 'balanceNegative']);
+    const absent = [];
+    await fire(org(), 2_000_000, -100_000, absent);
+    expect(absent).toHaveLength(2);
+  });
+
   it('does not fire without config, on an increase, or for an unsafe URL', async () => {
     const a = [];
     await fire({ id: 'o', billingConfig: null }, 2_000_000, 0, a);

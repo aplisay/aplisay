@@ -124,6 +124,7 @@ type Server struct {
 	// gateway, which don't authenticate).
 	authUsername string
 	authPassword string
+	outbound     string
 
 	// fromDomain is the host part presented in the From of outbound INVITEs
 	// (the From user is the per-call CLI). The upstream SBC gates outbound-
@@ -221,6 +222,8 @@ type Config struct {
 	// unauthenticated, e.g. an IP-allowlisted SBC or a registration B2BUA).
 	AuthUsername string
 	AuthPassword string
+	// Outbound is PIPECAT_SIP_OUTBOUND: see credentialsFor.
+	Outbound string
 
 	// FromDomain: host presented in the From of outbound INVITEs (user is the
 	// per-call CLI). Must be a handler domain the upstream SBC recognises for
@@ -329,6 +332,7 @@ func NewServer(cfg Config) (*Server, error) {
 		bindIP:        cfg.BindIP,
 		authUsername:  cfg.AuthUsername,
 		authPassword:  cfg.AuthPassword,
+		outbound:      cfg.Outbound,
 		fromDomain:    cfg.FromDomain,
 		traceEnabled:  cfg.TraceEnabled,
 	}
@@ -887,9 +891,10 @@ func (s *Server) Originate(
 	// (mirrors LiveKit's createSipOutboundTrunk authUsername/authPassword).
 	// Empty creds → no auth attempted (peer must accept unauthenticated).
 	var lastResp *sip.Response
+	authUser, authPass := s.credentialsFor(target, customHeaders)
 	if err := dlg.WaitAnswer(ctx, sipgo.AnswerOptions{
-		Username: s.authUsername,
-		Password: s.authPassword,
+		Username: authUser,
+		Password: authPass,
 		// Trace EVERY response (provisional, auth challenge, and final) as it
 		// arrives. Without this, a non-2xx final (e.g. 404/403) makes WaitAnswer
 		// return an error and we'd bail before logging the response — so the

@@ -63,7 +63,6 @@ import { voice } from "@livekit/agents";
 
 
 
-import type { TrunkInfo } from './api-client.js';
 import type { SipIdentityFlags } from './sip-identity.js';
 import type { LoggedTransactionLog } from './user-turn-corrections.js';
 
@@ -80,7 +79,8 @@ export interface CallScenario {
   outboundCall: boolean;
   outboundInfo: OutboundInfo | null;
   registrationOriginated?: boolean;
-  trunkInfo?: TrunkInfo | null;
+  // The server's answer for a trunk call: whether a transfer may use SIP REFER.
+  referAllowed?: boolean;
   // Identity flags of the trunk this call's own number is on: the inbound
   // trunk, or for an originated call the caller number's trunk.
   sipIdentityFlags?: SipIdentityFlags | null;
@@ -152,7 +152,7 @@ export interface SetupCallParams<TContext = any, TRoom = any> {
   // is a registration, handled by registrationOriginated). Absent/false for inbound.
   outbound?: boolean;
   registrationOriginated?: boolean;
-  trunkInfo?: TrunkInfo | null;
+  referAllowed?: boolean; // See CallScenario.referAllowed.
   sipIdentityFlags?: SipIdentityFlags | null; // See CallScenario.sipIdentityFlags.
   registrationRegistrar?: string | null;
   registrationTransport?: string | null;

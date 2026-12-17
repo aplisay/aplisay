@@ -509,9 +509,9 @@ charged.
 1. Give each rate card that should charge for extensions an `extension` line
    (below). A month whose charge finds no line is closed at nothing and never
    charged, so without the line the rest of the first month is free.
-2. Flag every platform trunk that phone system calls leave by `chargeable`
-   (below). `yarn doctor` lists those that are not. A leg on a trunk that is
-   not flagged goes out with no charge and no policy, and is logged.
+2. Mark every trunk that phone system calls leave by as the platform's or a
+   customer's own (below). `yarn doctor` lists those that are not marked.
+   A phone system leg on such a trunk is refused.
 3. Run `tools/agent-admin.js upgrade-db` ([upgrading](self-hosting/upgrading.md#the-database-schema-step)).
 4. Restart the API server.
 
@@ -526,16 +526,17 @@ and names no trunk, is written at nothing: `costMicros` 0 and `costStatus`
 `free`. A leg is charged by its trunk, whatever kind call control gives it.
 `GET /usage/records` shows those as `priceState: free`.
 
-**Platform trunks must be flagged.** A phone system leg is charged, and passes
+**Every trunk must be marked.** A phone system leg is charged, and passes
 the organisation's outbound policy, only on a trunk flagged `chargeable`
-(`PUT /trunks/{id}` with `"chargeable": true`). On each environment, flag every
-trunk that carries calls to a carrier we pay, and leave a customer's own trunk
-and every registration unflagged. Flagging a trunk applies to agents too:
-their legs on it then need a destination tariff and are charged for it.
-`yarn doctor` lists every trunk that phone system numbers use, or that
-`APLISAY_OUTBOUND_TRUNK_ID` names, which is not flagged and is not a
-registration. The server logs the same list when it starts, and a warning for
-each phone system leg placed on such a trunk.
+(`tools/agent-admin.js set-trunk-owner --trunk <id> --owner platform`). On
+each environment, mark every trunk that carries calls to a carrier we pay as
+the platform's, and a customer's own trunk as `--owner customer`. A phone
+system leg on a trunk that is not marked is refused
+([whose trunk it is](outbound-call-authorisation.md#whose-trunk-it-is)).
+Marking a trunk as the platform's applies to agents too: their legs on it
+then need a destination tariff and are charged for it. `yarn doctor` lists
+every trunk that phone system numbers use, or that `APLISAY_OUTBOUND_TRUNK_ID`
+names, which is not marked. The server logs the same list when it starts.
 
 **Only its own lines price it.** A phone system row (`pbx`, `extension`,
 `recording`, `transcription`) is priced only by a line whose `match` names

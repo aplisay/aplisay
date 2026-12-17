@@ -60,7 +60,7 @@ A key on the phone's first page that has no line is cleared.
 
 For each line: `user_name`, `user_pname`, `user_hash`, `user_host`, `user_outbound` (TLS), SRTP required, and a `line` key with the line's label. `user_hash` is the digest hash of the line's account. `user_pass` is empty: the file never holds a password, and neither does the database.
 
-The file also locks the phone's settings address, switches its web interface to HTTPS, and sets its admin and web password. That password is made from `CREDENTIALS_KEY` and the phone's id, and is stored nowhere. With `CREDENTIALS_KEY` unset it is random at each fetch.
+The file also locks the phone's settings address, switches its web interface to HTTPS, and sets its admin and web password. That password is made from `PROV_PHONE_ADMIN_KEY` and the phone's id, and is stored nowhere. With `PROV_PHONE_ADMIN_KEY` unset it is random at each fetch. The service does not hold `CREDENTIALS_KEY`.
 
 The file does not pin a firmware version.
 
@@ -138,7 +138,7 @@ The platform does not yet tell a registered phone to reset itself.
 yarn provisioning
 ```
 
-It needs the same `POSTGRES_*` settings and `CREDENTIALS_KEY` as the API server, and the database upgrade (`tools/agent-admin.js upgrade-db`, schema 76). It refuses to start when its settings are not safe.
+It needs the same `POSTGRES_*` settings as the API server, and `PROV_PHONE_ADMIN_KEY`, and the database upgrade (`tools/agent-admin.js upgrade-db`, schema 76). It refuses to start when its settings are not safe.
 
 The service can have a database user of its own, with far fewer rights than the API server's. Such a process must run with `DB_SKIP_SCHEMA_WORK=true`, so that it does no schema work at start. The rights are listed with the Kubernetes manifests (below).
 
@@ -149,6 +149,7 @@ The service can have a database user of its own, with far fewer rights than the 
 | `PROV_SNOM_CA_FILE` | PEM file with Snom's root and intermediate CA certificates |
 | `PROV_SNOM_CA_FINGERPRINTS` | SHA-256 fingerprints of the roots to trust. Unset means the root of Snom's SHA-256 CA |
 | `PROV_FETCH_LOG_DAYS` | Days a fetch log row is kept. Default 90 |
+| `PROV_PHONE_ADMIN_KEY` | Each phone's admin and web password is made from it. A new value changes the password at each phone's next fetch |
 | `PROV_TLS_CERT_FILE`, `PROV_TLS_KEY_FILE` | The service ends TLS itself and asks the phone for its certificate |
 | `PROV_CLIENT_CERT_HEADER`, `PROV_TRUSTED_PROXIES` | A proxy ends TLS and passes the phone's certificate in this header |
 

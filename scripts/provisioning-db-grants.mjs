@@ -70,10 +70,13 @@ export const RIGHTS = [
   },
   {
     table: 'phone_registrations',
-    select: true,
+    // Every column but these. `password` holds the sealed passwords of PBX and client accounts.
+    select: { except: ['password', 'previous_ha1'] },
     insert: true,
     delete: true,
-    why: 'Reads the SIP account of each line. Makes the account of a new line and removes the account of a removed one.',
+    // A row policy: the user sees, makes and removes the accounts of desk phone lines and no others.
+    rows: "kind = 'device' AND mode = 'registrar'",
+    why: 'Reads the SIP account of each line. Makes the account of a new line and removes the account of a removed one. Only line accounts, and never the sealed password.',
   },
   {
     table: 'phone_changes',
@@ -101,12 +104,20 @@ export const quoteIdent = (name) => `"${String(name).replace(/"/g, '""')}"`;
 export function describe(right) {
   if (right.sequence) return 'USAGE';
   return [
-    right.select && 'SELECT',
+    right.select && (right.select.except ? `SELECT (every column but ${right.select.except.join(', ')})` : 'SELECT'),
     right.insert && 'INSERT',
     right.update && `UPDATE (${right.update.join(', ')})`,
     right.delete && 'DELETE',
+    right.rows && `rows where ${right.rows}`,
   ].filter(Boolean).join(', ');
 }
+
+export const quoteLiteral = (value) => `'${String(value).replace(/'/g, "''")}'`;
+
+// The permissive policy that keeps every other user's reads and writes as they were once row
+// security is on. The table's owner (the API server) is not subject to row security at all.
+export const EVERY_ROLE_POLICY = 'rows_for_every_role';
+export const rowPolicyName = (role) => `rows_for_${role}`.slice(0, 63);
 
 /** The statements --apply runs, in order. */
 export function grantStatements({ role, schema = 'public', database }) {
@@ -120,9 +131,28 @@ export function grantStatements({ role, schema = 'public', database }) {
   ];
   for (const right of TABLES) {
     const on = `${inSchema}.${quoteIdent(right.table)}`;
-    const whole = [right.select && 'SELECT', right.insert && 'INSERT', right.delete && 'DELETE'].filter(Boolean);
-    statements.push(`GRANT ${whole.join(', ')} ON ${on} TO ${to}`);
+    const whole = [right.select === true && 'SELECT', right.insert && 'INSERT', right.delete && 'DELETE'].filter(Boolean);
+    if (whole.length) statements.push(`GRANT ${whole.join(', ')} ON ${on} TO ${to}`);
+    // The columns are read from the catalogue when the statement runs, so a printed list stays right.
+    if (right.select?.except) {
+      statements.push([
+        'DO $grant$ BEGIN EXECUTE format(\'GRANT SELECT (%s) ON %I.%I TO %I\', (',
+        'SELECT string_agg(quote_ident(a.attname), \', \' ORDER BY a.attnum) FROM pg_attribute a',
+        ` WHERE a.attrelid = to_regclass(${quoteLiteral(on)}) AND a.attnum > 0 AND NOT a.attisdropped`,
+        ` AND a.attname <> ALL (ARRAY[${right.select.except.map(quoteLiteral).join(', ')}])`,
+        `), ${quoteLiteral(schema)}, ${quoteLiteral(right.table)}, ${quoteLiteral(role)}); END $grant$`,
+      ].join(''));
+    }
     if (right.update) statements.push(`GRANT UPDATE (${right.update.map(quoteIdent).join(', ')}) ON ${on} TO ${to}`);
+    if (right.rows) {
+      statements.push(
+        `ALTER TABLE ${on} ENABLE ROW LEVEL SECURITY`,
+        `DROP POLICY IF EXISTS ${quoteIdent(EVERY_ROLE_POLICY)} ON ${on}`,
+        `CREATE POLICY ${quoteIdent(EVERY_ROLE_POLICY)} ON ${on} AS PERMISSIVE FOR ALL TO PUBLIC USING (true) WITH CHECK (true)`,
+        `DROP POLICY IF EXISTS ${quoteIdent(rowPolicyName(role))} ON ${on}`,
+        `CREATE POLICY ${quoteIdent(rowPolicyName(role))} ON ${on} AS RESTRICTIVE FOR ALL TO ${to} USING (${right.rows}) WITH CHECK (${right.rows})`,
+      );
+    }
   }
   for (const right of SEQUENCES) {
     statements.push(`GRANT USAGE ON SEQUENCE ${inSchema}.${quoteIdent(right.sequence)} TO ${to}`);
@@ -136,7 +166,7 @@ const SEQUENCE_RIGHTS = ['USAGE', 'SELECT', 'UPDATE'];
 
 function wanted(right, privilege, column) {
   if (!right) return false;
-  if (privilege === 'SELECT') return Boolean(right.select);
+  if (privilege === 'SELECT') return right.select?.except ? !right.select.except.includes(column) : Boolean(right.select);
   if (privilege === 'INSERT') return Boolean(right.insert);
   if (privilege === 'UPDATE') return Boolean(right.update?.includes(column));
   if (privilege === 'DELETE') return Boolean(right.delete);
@@ -225,6 +255,10 @@ export async function checkRights(client, { role, schema = 'public' }) {
     }
   }
 
+  for (const right of TABLES.filter((entry) => entry.rows && present.has(entry.table))) {
+    found.push(...await checkRowPolicies(client, { role, schema, right }));
+  }
+
   const { rows: sequences } = await client.query(
     `SELECT c.relname AS name, c.relowner = $1::oid AS owned,
             ${SEQUENCE_RIGHTS.map((p) => `has_sequence_privilege($2, c.oid, '${p}') AS "${p}"`).join(', ')}
@@ -243,6 +277,39 @@ export async function checkRights(client, { role, schema = 'public' }) {
       const want = privilege === 'USAGE' && listedSequences.has(sequence.name);
       if (sequence[privilege] && !want) found.push(`more than the list: ${privilege} on sequence ${sequence.name}`);
       if (!sequence[privilege] && want) found.push(`less than the list: ${privilege} on sequence ${sequence.name}`);
+    }
+  }
+  return found;
+}
+
+/** Row security on a table of the list: on, the policy for every role, and the user's own restrictive one. */
+async function checkRowPolicies(client, { role, schema, right }) {
+  const found = [];
+  const { rows: [table] } = await client.query(
+    `SELECT c.relrowsecurity AS on FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = $1 AND c.relname = $2`,
+    [schema, right.table],
+  );
+  if (!table?.on) found.push(`less than the list: row security is off on ${right.table}`);
+  const { rows: policies } = await client.query(
+    `SELECT policyname, permissive, roles::text[] AS roles, cmd, qual, with_check
+       FROM pg_policies WHERE schemaname = $1 AND tablename = $2`,
+    [schema, right.table],
+  );
+  const every = policies.find((policy) => policy.policyname === EVERY_ROLE_POLICY);
+  if (!every || every.permissive !== 'PERMISSIVE' || every.cmd !== 'ALL' || every.roles.join() !== 'public' || every.qual !== 'true') {
+    found.push(`less than the list: the policy ${EVERY_ROLE_POLICY} on ${right.table}, which keeps other users' rows as they were`);
+  }
+  // Postgres prints an expression back in its own form, with brackets and casts: compare the bare words.
+  const bare = (text) => String(text ?? '').toLowerCase().replace(/::[a-z ]+/g, '').replace(/[^a-z0-9=]/g, '');
+  const same = (text) => bare(text) === bare(right.rows);
+  const own = policies.find((policy) => policy.policyname === rowPolicyName(role));
+  if (!own || own.permissive !== 'RESTRICTIVE' || own.cmd !== 'ALL' || own.roles.join() !== role || !same(own.qual) || !same(own.with_check)) {
+    found.push(`less than the list: rows of ${right.table} limited to ${right.rows}`);
+  }
+  for (const policy of policies) {
+    if (policy.policyname !== EVERY_ROLE_POLICY && policy.policyname !== rowPolicyName(role) && policy.roles.includes(role)) {
+      found.push(`more than the list: the policy ${policy.policyname} on ${right.table}`);
     }
   }
   return found;

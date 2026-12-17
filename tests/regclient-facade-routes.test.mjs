@@ -200,8 +200,8 @@ describe('GET /phone-endpoints/{identifier}/trace', () => {
   });
 
   it('refuses to dial a node address that is not routable for this deployment', async () => {
-    // `b2buaId` is writable through the public update API, so a hostile value
-    // must not become an SSRF request carrying the node bearer token.
+    // An older row may hold any `b2buaId`, so a bad value must not become a
+    // request that carries the node bearer token.
     makeReg({ b2buaId: '169.254.169.254' });
     const res = await callTrace();
     expect(res._status).toBe(502);

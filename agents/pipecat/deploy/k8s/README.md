@@ -407,21 +407,44 @@ voiceblender's own variable names.
 - **`ALLOWED_IPS`: the API and the event stream.** The API listens on the
   node's private address only (port 8080), and the node itself is always on
   the list, which covers the worker. Add an address only for something else
-  that drives the engine, such as call control.
+  that drives the engine, such as call control. voiceblender has no token of
+  its own. For call control, add `components/engine-api-token`: a proxy in the
+  pod then wants a bearer token on the API, and voiceblender listens on
+  127.0.0.1 only. Its file says how to make and change the token.
 - **SIP listens on UDP and TCP 5060 and on TLS 5061.** The TLS certificate is
   the `pipecat-sip-tls` Secret when it exists. Without it the pod makes a
   self-signed pair when it starts.
 - **Addresses.** A peer inside `SIP_LOCAL_NETS` is told the node's private
   address. Every other peer is told its public address.
-- **RTP.** `RTP_PORT_MIN` to `RTP_PORT_MAX`, UDP, 10000 to 20000 unless you
-  change it. On a plain RTP leg voiceblender sends its audio to whoever last
+- **RTP.** `RTP_PORT_MIN` to `RTP_PORT_MAX`, UDP, 22000 to 23999 unless you
+  change it. `start.sh` refuses a range that overlaps 10000 to 20000
+  (sipbridge's range on the same host) or 32768 to 60999 (the kernel's ports
+  for outgoing connections), so a firewall rule for one never opens the
+  other. On a plain RTP leg voiceblender sends its audio to whoever last
   sent that port a packet. Open the range only to where audio comes from.
-- **Stopping.** A preStop hook holds the pod while the engine has calls, for
-  at most `ENGINE_DRAIN_SECONDS`. The hook does not use voiceblender's drain
-  mode: new calls still arrive at a pod that is waiting to stop.
+- **Stopping.** The engine's preStop hook (`scripts/drain.sh`) asks for a
+  drain (`POST /v1/drain`), then holds the pod until `/health/live` says
+  `drained`, for at most `ENGINE_DRAIN_SECONDS`. While it drains the engine
+  answers a new INVITE with 503 and serves the calls it has; the API may
+  still make legs and rooms for those calls. Then SIGTERM gives the engine
+  `SHUTDOWN_TIMEOUT_SECONDS` to end each leg and upload its recordings. An
+  engine before v1.0.0 has no drain mode: the hook then holds the pod while
+  it has legs, and new calls still arrive. `terminationGracePeriodSeconds`
+  must cover both limits.
 - **The engine runs as a user that is not root, with a read-only root file
   system.** This was run with an image built from voiceblender's source. It
   was not run with the Docker Hub image.
+- **The SBC's certificate.** Put your SBC's CA in a ConfigMap `sbc-ca`, key
+  `ca.crt`. The engine then checks the SBC's certificate on calls out, with
+  the system's own CAs beside it. Without the ConfigMap nothing changes.
+  `start.sh` refuses the CA together with `SIP_TLS_INSECURE_SKIP_VERIFY` on.
+  Name the SBC by a host name its certificate carries in
+  `PIPECAT_SIP_OUTBOUND`: dialled by address, the engine checks the chain of
+  the certificate but not the name in it.
+- **`components/engine-pool`** puts the engines in a pool of their own for
+  call control: namespace `pipecat-engine`, nodes labelled and tainted
+  `aplisay.com/pipecat-engine`, no load balancer, and every TLS certificate
+  checked. Its file lists what a target adds.
 - **`pipecat-engine`** is a headless Service with one address for each engine.
   It is for call control and for a SIP edge. Nothing here uses it.
 - **Deepgram.** `DEEPGRAM_BASE_URL=https://api.eu.deepgram.com` and
@@ -432,6 +455,14 @@ voiceblender's own variable names.
 With call control in front of the engine, set `VOICEBLENDER_INBOUND=dispatch`
 on the worker: see
 [voiceblender-integration.md](../../../../docs/voiceblender-integration.md#behind-call-control).
+
+`VOICEBLENDER_ENGINE_TRUNK=1` has the engine hold `PIPECAT_SIP_USERNAME` and
+`PIPECAT_SIP_PASSWORD` as an `ip_ip` trunk, made when the worker connects to
+it. A leg to `PIPECAT_SIP_OUTBOUND` then names the trunk and carries no
+credentials. A leg that cannot have the trunk within 1.5 seconds, or that
+goes anywhere else, carries them as before. Anyone who can reach the engine's
+API can use the trunk, so keep that API closed to all but the worker and call
+control.
 
 ### Speech to Deepgram
 

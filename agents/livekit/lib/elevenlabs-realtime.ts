@@ -22,6 +22,7 @@ import { WebSocket } from "ws";
 import type { Agent } from "./api-client.js";
 import * as el from "./elevenlabs-agents.js";
 import { ElevenLabsAgentsClient } from "./elevenlabs-agents-client.js";
+import { cappedSeconds } from "./call-max-length.js";
 import { FrameAccumulator } from "../plugins/ultravox/src/realtime/frame_accumulator.js";
 
 type Dict = Record<string, unknown>;
@@ -335,7 +336,7 @@ export class ElevenLabsRealtimeSession extends llm.RealtimeSession {
     return el.conversationOverrides(this.#opts.agent, {
       systemPrompt: this.instructions || this.#opts.instructions,
       firstMessage,
-      maxDurationSecs: el.maxDurationSeconds(this.#opts.agent),
+      maxDurationSecs: cappedSeconds(el.maxDurationSeconds(this.#opts.agent)),
     });
   }
 

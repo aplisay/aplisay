@@ -166,6 +166,38 @@ describe('outbound destination authorisation', () => {
     });
   });
 
+  describe('a destination is a phone number', () => {
+    const SIP_FORMS = [
+      'sip:+447700900123@example.com',
+      'sips:447700900123@example.com:5061;transport=tls',
+      'sip:0@x7700900123.example',
+      '+447700900123@example.com',
+      'tel:+447700900123',
+    ];
+
+    test.each(SIP_FORMS)('%s is refused on a chargeable trunk, with no agent filter', async (dialled) => {
+      await expect(authorise(dialled, { outboundTrunkId: chargeableTrunkId }))
+        .resolves.toMatchObject({ allowed: false, code: 'invalid_destination', reason: expect.stringMatching(/not a phone number/) });
+    });
+
+    test.each(SIP_FORMS)('%s is refused on a customer trunk, whatever the agent filter says', async (dialled) => {
+      await expect(authorise(dialled, { aplisayId: byoTrunkId, agentOptions: { outboundCallFilter: '.*' } }))
+        .resolves.toMatchObject({ allowed: false, code: 'invalid_destination' });
+    });
+
+    test('a registration leg is refused a sip: address too', async () => {
+      await expect(authorise('sip:8092@pbx.example.com', { registrationOriginated: true, agentOptions: { outboundCallFilter: '.*' } }))
+        .resolves.toMatchObject({ allowed: false, code: 'invalid_destination' });
+    });
+
+    test('an allowed decision names the number to dial, with the separators removed', async () => {
+      await expect(authorise('+44 7700 900-123', { outboundTrunkId: chargeableTrunkId }))
+        .resolves.toMatchObject({ allowed: true, chargeable: true, dial: '+447700900123', destination: '+447700900123' });
+      await expect(authorise('8092', { registrationOriginated: true, agentOptions: { outboundCallFilter: '^\\d{4}$' } }))
+        .resolves.toMatchObject({ allowed: true, dial: '8092' });
+    });
+  });
+
   describe('chargeable carrier trunk: operator policy wins', () => {
     test('a wide-open agent filter can no longer reach an unrated destination', async () => {
       const decision = await authorise('+18005550199', {

@@ -1,4 +1,4 @@
-import { getPhone } from '../../../../lib/pbx/directory-views.js';
+import { getPhone, withoutAddresses } from '../../../../lib/pbx/directory-views.js';
 import { directoryContext, attempt, sendNotFound } from '../../../../lib/pbx/route-helpers.js';
 import { PHONES_TAG, organisationIdQuery, pathId, errorResponses, ok, ref } from '../../../../lib/pbx/api-docs.js';
 
@@ -8,7 +8,7 @@ export default function (logger) {
     if (!ctx) return;
     const phone = await getPhone(ctx.organisation.id, req.params.phoneId);
     if (!phone) return sendNotFound(res, 'Phone not found');
-    res.send({ lines: phone.lines });
+    res.send({ lines: withoutAddresses(phone, res.locals.user).lines });
   });
   list.apiDoc = {
     summary: 'List the lines the system has worked out for a phone.',

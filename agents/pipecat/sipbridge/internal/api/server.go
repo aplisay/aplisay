@@ -203,6 +203,10 @@ type transferBody struct {
 	// (options.bridgedTransferTranscribe). The RTP relay fast path is
 	// unaffected.
 	TapAudio bool `json:"tap_audio"`
+	// MaxSeconds (modes "bridged" and "dial_bridge" only) ends both legs
+	// this many seconds after the bridge is up: the time left in the
+	// agent call. 0 means no limit.
+	MaxSeconds int `json:"max_seconds"`
 }
 
 func (s *Server) handleTransfer(w http.ResponseWriter, r *http.Request) {
@@ -237,6 +241,7 @@ func (s *Server) handleTransfer(w http.ResponseWriter, r *http.Request) {
 			Options: call.BridgeOptions{
 				MonitorDTMF: body.MonitorDTMF,
 				TapAudio:    body.TapAudio,
+				MaxSeconds:  body.MaxSeconds,
 			},
 		})
 		if err != nil {
@@ -255,6 +260,7 @@ func (s *Server) handleTransfer(w http.ResponseWriter, r *http.Request) {
 	if err := s.mgr.Transfer(ctx, id, body.Target, body.Mode, call.BridgeOptions{
 		MonitorDTMF: body.MonitorDTMF,
 		TapAudio:    body.TapAudio,
+		MaxSeconds:  body.MaxSeconds,
 	}); err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return

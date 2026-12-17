@@ -30,7 +30,7 @@ The phone system needs the schema 72 and 73 database upgrades (`tools/agent-admi
 
 The organisation's outbound policy also needs the schema 77 upgrade and then a restart of the API server. Until both are done, the outside calls of an organisation with the phone system are refused on the platform's own trunks with `outbound_policy_not_ready`, its agents' calls as well as its phones'. The policy, its limits and the brand's ceiling are in [outbound call authorisation](outbound-call-authorisation.md#the-organisations-outbound-policy).
 
-Billing for the phone system needs the schema 79 upgrade and then a restart of the API server. Until both are done nothing is charged, phone system calls write no usage, and an empty balance stops nothing. Charging starts on the day the upgrade ran, and no earlier day is charged. Each platform trunk that phone system calls leave by must be flagged `chargeable`; `yarn doctor` lists those that are not. The rate card's `extension` line and the trunk flags go in before the upgrade: the order is in [billing](billing-calls-from-usage.md#the-phone-system).
+Billing for the phone system needs the schema 79 upgrade and then a restart of the API server. Until both are done nothing is charged, phone system calls write no usage, and an empty balance stops nothing. Charging starts on the day the upgrade ran, and no earlier day is charged. Each trunk that phone system calls leave by must be marked as the platform's or a customer's own; a call out on a trunk that is not marked is refused with `trunk_not_marked`, and `yarn doctor` lists those trunks ([whose trunk it is](outbound-call-authorisation.md#whose-trunk-it-is)). The rate card's `extension` line and the trunk flags go in before the upgrade: the order is in [billing](billing-calls-from-usage.md#the-phone-system).
 
 Emergency address records need the schema 81 upgrade and then a restart of the API server. Until both are done the `/emergency-records` and `/emergency-addresses` routes answer 503 `emergency_records_not_ready`. See [emergency-records.md](emergency-records.md).
 
@@ -154,7 +154,49 @@ After an upgrade from a version that stored line passwords, `tools/agent-admin.j
 | `PBX_LINE_PASSWORD_RESET` | `true` lets an admin reset a line's SIP password and read the new one once. Unset means off |
 | `PROV_PUBLIC_URL` | The https address desk phones fetch their settings from. See [phone-provisioning.md](phone-provisioning.md) for the other `PROV_*` settings |
 | `CALLCTL_SHARED_TOKEN` | The token call control sends as `x-callctl-token` |
+| `PBX_SHORT_CODES` | The UK short codes a desk phone may call, such as `101,111`. See [Short codes](#short-codes). Unset means off |
+| `PBX_SHORT_CODE_TRUNK` | The trunk every short code goes out on. Unset means the trunk of the number the line shows |
 | `PBX_EMERGENCY_STAND_IN` | Digits that get the plan for 999. See [The emergency stand-in](#the-emergency-stand-in). Unset means off |
+| `SIPEDGE_LOCKOUT_TOKEN` | The token the SIP edge sends as `x-sipedge-token`. See [Line alarms](#line-alarms). Unset means the route is closed |
+| `PBX_LOCKOUT_KEEP_DAYS` | Days an alarm row is kept. Default 90 |
+
+## Line alarms
+
+The SIP edge (sipedge) and the provisioning service see things about a desk phone line that a person should know. Each is kept as a row against its line, phone and organisation.
+
+| Kind | From | When |
+|---|---|---|
+| `account_locked` | The SIP edge | Five wrong passwords for a line from one address in a minute |
+| `binding_contested` | The SIP edge | The line's registration goes back and forth between the same two addresses: two things hold the line's credential. One change of address is never one |
+| `wrong_device` | The provisioning service | A fetch of a phone's settings with a certificate that names another phone, or that is not the certificate the phone first fetched with |
+
+The edge also reports addresses it cooled or banned (`source_cooling`, `source_banned`, `ban_withheld`, `feed_listed`). They are kept, and name no line.
+
+**The alarm.** Each of the three kinds above, on a desk phone line or phone, sends one `phoneLineAlarm` event a day for each kind and line (or phone, for `wrong_device`), and at most five of a kind a day for the organisation, to the organisation's billing callback (`billingConfig.callbackUrl`). The front end sends the email to the organisation's admins and to the operator. The event is signed with the callback's `hashKey`: HMAC-SHA256 over `hashKey|organisationId|phoneLineAlarm|kind|subject|day`, where `subject` is the line's account id, or the device id for `wrong_device`, and `day` is the UTC day. Its fields:
+
+| Field | |
+|---|---|
+| `event` | `phoneLineAlarm` |
+| `organisationId`, `kind`, `subject`, `day`, `hash` | As above |
+| `phoneId`, `lineId`, `deviceId` | What the row names. `lineId` is null for `wrong_device` |
+| `address` | Where it came from. For `binding_contested`, the newest of the two addresses |
+| `otherAddress` | For `binding_contested`, the other address. Otherwise null |
+| `occurredAt`, `at` | When it happened, and when the event was sent |
+| `phoneLabel` | The phone's label as `GET /phones/{id}` gives it, read when the event is sent, up to 100 characters. Null when the phone is gone or the read fails. Not signed |
+| `lineLabel` | The line as a person sees it: the extension's number and name, such as `201 Reception`, or `Other`. Read when the event is sent, up to 100 characters. Null for `wrong_device`, when the line or phone is gone, or when the read fails. Not signed |
+| `lastToday` | True on the organisation's fifth alarm of this kind today: more are kept and not sent until tomorrow. False on the others. A retry keeps the value of its first send |
+
+The limit of five is for each organisation and kind, over all its lines, so an office whose every line trips at once sends five emails, not one for each line. The decision takes a lock for the organisation, kind and day, so two reports at once still send at most five, and only one marked last. The server logs a warning once when an organisation reaches it.
+
+If the send fails it is tried again after a minute, then 2, 4 and 8 minutes, up to an hour between tries, until it is sent or the day ends: by the next row of the same kind and line, or by the sweep below. The server also logs `phone alarm: raised` at warning level, for the operator's log alerts.
+
+**Where a line is registered from.** A line in `GET /phones`, `GET /phones/{id}` and `GET /phones/{id}/lines` has `registeredFrom`: the address and port the line's registration came from, what the phone said it is, and since when. An address is personal data, so it is shown only to those who may manage phones (`phone:update`). Others see null.
+
+**Cutting a line off.** Wipe the phone (`POST /phones/{phoneId}/wipe`): every line of it gets a new credential nobody holds, and the phone must be provisioned again.
+
+**Keeping the rows.** Rows are kept `PBX_LOCKOUT_KEEP_DAYS` days. `POST /api/agent-db/phone-alarms` (internal, `x-shared-token`) does one slice: it turns `wrong_device` fetches of the last two days into rows and alarms, raises the alarm of any row whose alarm was never decided (the server stopped, or the decision failed, after the row was kept), tries failed alarms again, and deletes rows past their time, at most `limit` (200) of each. A row the once-a-day rule or the limit of five left out is decided, and never raised later. It answers `done: false` while there is more: call it again. Run it every few minutes. Erasing a call does not touch these rows: they name lines, not calls.
+
+**Deploying it.** Schema 85 (`tools/agent-admin.js upgrade-db`), which also adds a partial index on `device_fetch_logs` for the sweep, then a restart. Until then the route answers 503 and the edge keeps its rows. Then set `SIPEDGE_LOCKOUT_TOKEN` here and the same token, with `SIPEDGE_LOCKOUT_URL` pointing at the route, in sipedge's settings.
 
 ## Internal routes for call control
 
@@ -171,6 +213,8 @@ These are under `/api/agent-db/pbx`. They take `x-callctl-token` only. The worke
 | `POST /agent-db/pbx/calls/{callId}/transcript` | What the parties of a call said. See [the transcript of a call](#the-transcript-of-a-call) |
 | `GET /agent-db/pbx/lines` | Every desk phone line with the number it shows. See [the list of lines](#the-list-of-lines) |
 | `POST /agent-db/pbx/resync/claim` | Which desk phones should be told to fetch their settings? The request may be held open. See [phone provisioning](phone-provisioning.md#telling-a-phone-that-its-settings-changed) |
+
+`POST /agent-db/pbx/lockouts` is under the same path but takes the SIP edge's `x-sipedge-token` only, and that token opens nothing else. See [Line alarms](#line-alarms).
 
 `resolve` always answers 200 with a plan for a request it could decide. `action` is one of:
 
@@ -190,7 +234,7 @@ An outside leg of a ring step, such as a person's mobile, has two numbers. `pres
 
 Every plan for digits dialled on a line has a `from` block: the line, its phone, the extension it calls as, and `from.presentNumber`, the number that line shows on a call out. It is there for an internal call too, so call control can keep it for an emergency call it has to place with no plan. It is null when the line has no number to show.
 
-A call out that would show a number the organisation does not hold, or holds on a trunk the leg may not show it on, is refused by the outbound authorisation with `caller_id_not_owned`, not by the plan ([the number a call shows](outbound-call-authorisation.md#the-number-a-call-shows)). One that would show a number that is not enabled for outbound calling (the `outbound` flag of the phone endpoint) is refused there with `caller_id_outbound_off`: that covers a call a line places and an outside leg of a ring step, such as a person's mobile. One that would show a number whose emergency address record was rejected is refused there too, with `emergency_record_rejected`. An emergency plan is never refused for any of these. A call that stays inside the platform is never refused with `caller_id_not_owned` or `caller_id_outbound_off` ([a call to a number the platform holds](#a-call-to-a-number-the-platform-holds)).
+A call out that would show a number the organisation does not hold, or holds on a trunk the leg may not show it on, is refused by the outbound authorisation with `caller_id_not_owned`, not by the plan ([the number a call shows](outbound-call-authorisation.md#the-number-a-call-shows)). One that would show a number that is not enabled for outbound calling (the `outbound` flag of the phone endpoint) is refused there with `caller_id_outbound_off`: that covers a call a line places and an outside leg of a ring step, such as a person's mobile. One that would show a number whose emergency address record was rejected is refused there too, with `emergency_record_rejected`. One that would leave by a trunk that is not marked as the platform's or a customer's own is refused there with `trunk_not_marked`. An emergency plan is never refused for any of these. A call that stays inside the platform is never refused with `caller_id_not_owned` or `caller_id_outbound_off` ([a call to a number the platform holds](#a-call-to-a-number-the-platform-holds)).
 
 A phone never rings for a call it places. When a line dials an extension that its own phone rings for, such as a team its user belongs to, the plan leaves that phone out and lists it in `skipped` with the reason `caller_phone`. The user's other phones still ring.
 
@@ -218,6 +262,17 @@ The lines stay registered and the phones still fetch their settings, so an emerg
 - **The record.** Call control marks the call `standIn: true` (see [What a call read shows](#what-a-call-read-shows)).
 
 Leave it unset. Set it for a route test only, and remove it straight after: while it is set, anyone on a desk phone who dials those digits calls the test number, and call control applies no outbound policy and no limits to the call.
+
+### Short codes
+
+`PBX_SHORT_CODES` lists the UK short codes a desk phone may call, such as `101,111`. It is empty by default, and a short code is then refused with `invalid_number`, as before.
+
+- **The form.** Each entry is a code, or a code and the form the trunk takes it in: `101`, `101=44101` or `101=+44101`. No other form is allowed, so an entry can only ever call its own code. The server does not start with a bad entry. It refuses 999, 112 and 911, which have their own path; anything that is not a UK short code (see [Numbers an extension cannot use](#numbers-an-extension-cannot-use)); directory enquiries (118); and the codes that act on the caller's own line at the exchange (141, 1470 to 1479, 1571).
+- **The plan.** Digits dialled on a line that are exactly a listed code get `action: "outside"`, with `outside.number` set to the code, `outside.presentNumber` to the number the line shows, and `outside.shortCode` (`code`, `dial`). A line that shows no number is refused with `no_caller_id`. The organisation's switches apply as to any call: a code is refused when the phone system is off, the organisation is deactivated, or its phones are stopped for an unpaid charge. 999, 112 and the emergency stand-in are decided before all of this, and do not change.
+- **Extensions.** A listed code wins over an extension on the same digits. Short codes are already kept from new extensions, but an older extension, or a `connection` extension, may still sit on one. `tools/agent-admin.js reserved-extensions` lists them.
+- **The authorisation.** Call control asks `outbound-authorisation` as for any call out. The leg is allowed with the code `short_code`, on the trunk named by `PBX_SHORT_CODE_TRUNK`, or else on the trunk of the number the line shows. The organisation's outbound policy, its limits and number filter, the trunk's filter and the `outbound` flag of the number do not refuse it. The decision is still written, so the limits count the call as they count any call out. It is refused with `phone_system_disabled`, with `no_caller_id` when the line shows no number of the organisation, and with `short_code_no_trunk` when no trunk is found.
+- **Agents.** An agent can never call or transfer to a short code. The setting does not change the workers' authorisation.
+- **The record and usage.** The call is a call out to the code: `direction: "out"`, the code as the number called, and `shortCode` on the call and its leg (see [What a call read shows](#what-a-call-read-shows)). The leg is metered as any call out on a `chargeable` trunk. A rate card's destination tariff prices it by the prefix `44` and the code, such as `44101`. A prefix such as `441` matches it too, so give each code its own prefix.
 
 ### A call that belongs to an agent
 
@@ -400,6 +455,7 @@ Call control sends these facts with the call's writes (`POST /agent-db/pbx/calls
 | `addressState` | An emergency call | The state of that number's 999 record when the call was placed |
 | `numberFrom` | An emergency call | `plan`, `kept` (from the line's last plan) or `none` |
 | `standIn` | An emergency call | `true` when it was a call to the [emergency stand-in](#the-emergency-stand-in): a route test, not an emergency call |
+| `shortCode` | A call out to a short code, and its leg | The code, such as `101`, when it was a call to one of the [short codes](#short-codes) |
 | `kind` | A leg | `line`, `external` (a mobile), `outside` (the leg of a call out), `emergency` |
 | `keyToAnswer`, `keyPressedAt` | A mobile leg | It had to wait for the key, and when the key came |
 | `entryId`, `phoneId`, `phoneLabel`, `lineId`, `lineNumber`, `key`, `number` | A leg | The person, phone, line and number it rang |

@@ -135,6 +135,47 @@ type Session struct {
 	// lock needed.
 	srtpFailures int
 	rtpFailures  int
+
+	// Sources of audio other than the SDP's address, seen on this call, for
+	// one log line each up to maxOtherSourcesLogged. Read-loop-local.
+	otherSources map[string]bool
+	// callID names the call in those lines. Set before Start.
+	callID string
+}
+
+// maxOtherSourcesLogged caps the lines a call can log about new sources
+// of audio.
+const maxOtherSourcesLogged = 5
+
+// SetCallID names the call in the session's log lines. Call before Start.
+func (s *Session) SetCallID(id string) { s.callID = id }
+
+// noteSource logs, once for each new address and up to a cap for each
+// call, audio that arrives from an address the SDP did not name. Carriers
+// often send media from another address than they signal, so it is only
+// noted: nothing is refused and the audio path does not change.
+func (s *Session) noteSource(from *net.UDPAddr) {
+	sdp := s.remoteAddr.Load()
+	if sdp == nil || from == nil || (from.IP.Equal(sdp.IP) && from.Port == sdp.Port) {
+		return
+	}
+	key := from.String()
+	if s.otherSources[key] || len(s.otherSources) >= maxOtherSourcesLogged {
+		return
+	}
+	if s.otherSources == nil {
+		s.otherSources = map[string]bool{}
+	}
+	s.otherSources[key] = true
+	ev := log.Info().
+		Str("call_id", s.callID).
+		Str("sdp", sdp.String()).
+		Str("source", key).
+		Int("sources", len(s.otherSources))
+	if len(s.otherSources) == maxOtherSourcesLogged {
+		ev = ev.Bool("last_logged", true)
+	}
+	ev.Msg("rtp: audio from an address the SDP did not name")
 }
 
 // maxConsecutiveSRTPFailures is how many back-to-back undecryptable
@@ -457,7 +498,7 @@ func (s *Session) readLoop(ctx context.Context) {
 		// SetReadDeadline lets us notice context cancellation between
 		// packets without leaking the goroutine on a long-quiet remote.
 		_ = s.conn.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
-		n, _, err := s.conn.ReadFromUDP(buf)
+		n, from, err := s.conn.ReadFromUDP(buf)
 		if err != nil {
 			var ne net.Error
 			if errors.As(err, &ne) && ne.Timeout() {
@@ -515,6 +556,7 @@ func (s *Session) readLoop(ctx context.Context) {
 			continue
 		}
 		s.rtpFailures = 0
+		s.noteSource(from)
 		if s.onPayload != nil {
 			s.onPayload(PayloadType(pkt.PayloadType), pkt.SequenceNumber, pkt.Payload, pkt.Marker)
 		}

@@ -245,7 +245,7 @@ describe('a call to a number the platform holds', () => {
       expect(outside).toMatchObject({ allowed: true, code: 'ok', chargeable: true, trunkId: CARRIER });
       for (const digits of [B_CARRIED, POOL, A_OWN, B_AGENT]) {
         const decision = await decide({ calledId: `+${digits}` });
-        expect({ digits, decision }).toEqual({ digits, decision: { ...outside, destination: `+${digits}` } });
+        expect({ digits, decision }).toEqual({ digits, decision: { ...outside, destination: `+${digits}`, dial: `+${digits}` } });
         expect(decision).not.toHaveProperty('inside');
         expect(await decide({ calledId: `+${digits}`, keepHeldInside: false })).toEqual(decision);
       }
@@ -540,7 +540,7 @@ describe('a call to a number the platform holds', () => {
 
       test('not asked to keep calls inside, nothing more is recorded and no answer changes', async () => {
         const outside = await decide();
-        expect(await decide({ calledId: `+${B_CARRIED}` })).toEqual({ ...outside, destination: `+${B_CARRIED}` });
+        expect(await decide({ calledId: `+${B_CARRIED}` })).toEqual({ ...outside, destination: `+${B_CARRIED}`, dial: `+${B_CARRIED}` });
         expect((await decisions()).map((row) => [row.allowed, row.code, row.trunkId, row.releasedAt])).toEqual([
           [true, 'ok', CARRIER, null], [true, 'ok', CARRIER, null],
         ]);
@@ -588,7 +588,7 @@ describe('a call to a number the platform holds', () => {
         if (value === undefined) off();
         else process.env[SETTING] = value;
         const answer = await authorise(leg(`+${B_CARRIED}`));
-        expect({ value, answer }).toEqual({ value, answer: { ...outside, destination: `+${B_CARRIED}` } });
+        expect({ value, answer }).toEqual({ value, answer: { ...outside, destination: `+${B_CARRIED}`, dial: `+${B_CARRIED}` } });
       }
     });
 

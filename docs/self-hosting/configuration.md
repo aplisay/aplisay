@@ -121,6 +121,7 @@ LiveKit Cloud or a self-hosted LiveKit server. Unset means the livekit models ar
 | `TRANSCRIPT_USER_TIME` | LiveKit, Pipecat |  | Set to arrival to time a caller's transcript row by when the text arrived rather than when speech started. |
 | `GOOGLE_SECRETENV_PATH` | LiveKit, Pipecat |  | Google Secret Manager path (projects/<n>/secrets/<name>) the image reads a secretenv pair from at start. Optional. |
 | `SECRETENV_FETCH_ATTEMPTS` | LiveKit | `3` | Attempts to read the secretenv pair from Secret Manager. |
+| `LIVEKIT_REFUSE_MODEL_TRANSFER_NUMBER` | LiveKit | `false` | true: refuse a transfer whose number the model supplies (a transfer function whose number has no static or metadata source). Unset: allow it and log a warning with the agent id. The next release turns this on. |
 
 ## LiveKit pipeline defaults
 
@@ -171,7 +172,7 @@ How the Pipecat worker reaches the phone network.
 | Variable | Components | Default | Description |
 |---|---|---|---|
 | `SIP_GATEWAY` | Pipecat |  | Telephony gateway: sipbridge, freeswitch, voiceblender or daily. |
-| `PIPECAT_SIP_OUTBOUND` | Pipecat |  | Outbound SBC for calls the sipbridge gateway places: host[:port][;transport=tls\|tcp\|udp]. |
+| `PIPECAT_SIP_OUTBOUND` | Pipecat, sipbridge |  | Outbound SBC for calls the sipbridge gateway places: host[:port][;transport=tls\|tcp\|udp]. PIPECAT_SIP_USERNAME and PIPECAT_SIP_PASSWORD answer a digest challenge only on a call to this address or to the call's registration B2BUA. When sipbridge has no value it answers every challenge, as before. |
 | `PIPECAT_SIP_USERNAME` | Pipecat, sipbridge |  | Digest user name the gateway presents to the outbound SBC. |
 | `PIPECAT_SIP_PASSWORD` | Pipecat, sipbridge |  | Digest password for the outbound SBC. Secret. |
 | `PIPECAT_SIP_FROM_DOMAIN` | Pipecat, sipbridge |  | Domain in the From header of outbound INVITEs. |
@@ -187,6 +188,7 @@ How the Pipecat worker reaches the phone network.
 | `VOICEBLENDER_WORKER_WS_BASE` | Pipecat | `ws://pipecat-worker:8082` | WebSocket base URL Voiceblender uses to reach the worker. |
 | `VOICEBLENDER_VSI_TOKEN` | Pipecat |  | Token for the Voiceblender event subscription. Falls back to VOICEBLENDER_API_KEY. Secret. |
 | `VOICEBLENDER_INBOUND` | Pipecat | `events` | Who acts on a ringing call in: `events` (the worker itself) or `dispatch` (call control, which then hands the call to the worker). |
+| `VOICEBLENDER_ENGINE_TRUNK` | Pipecat |  | `1`: Voiceblender holds PIPECAT_SIP_USERNAME and PIPECAT_SIP_PASSWORD as a trunk, and a leg to PIPECAT_SIP_OUTBOUND names the trunk in place of sending them. A leg that cannot have the trunk sends them as before. Needs all three PIPECAT_SIP_* settings. |
 | `DAILY_API_KEY` | Pipecat |  | Daily API key (SIP_GATEWAY=daily). Secret. |
 | `DAILY_API_URL` | Pipecat | `https://api.daily.co/v1` | Daily API URL. |
 
@@ -264,7 +266,11 @@ Phone numbers, trunks and SIP registrations.
 | `PBX_RELEASE` | API |  | Which phone system features the API accepts: 1, 1c, 2, 3 or 4. Unset means 1. An organisation also needs the phoneSystem capability. |
 | `PBX_LINE_PASSWORD_RESET` | API |  | Set to true to let an admin reset the SIP password of a desk phone line and read the new one once, to set a phone up by hand. Unset means off. Leave it off where every phone is provisioned. |
 | `PBX_HELD_NUMBERS_STAY_INSIDE` | API |  | Set to true to keep a phone system call to a number this platform holds inside the platform. The outbound authorisation then refuses the trunk leg with destination_held and names the number, for call control to deliver as a call in. A number answered by an agent on any runtime but Pipecat is still called through the trunk. Unset means off. Turn it on only when call control handles that answer and sends the hand-over count (hop). Until it handles the answer, such a call is refused. Without the count, a chain of numbers that forward to each other is ended only by the calls a minute limit of the outbound policy, which cuts a fast chain only. |
+| `PBX_SHORT_CODES` | API |  | The UK short codes a desk phone may call, such as 101,111. Each entry is a code, or a code and the form the trunk takes it in: 101, 101=44101 or 101=+44101. Entries are separated by commas or spaces. A listed code goes out on the trunk of the number the line shows, showing that number, and is not refused by the outbound policy's limits or filters. It wins over an extension on the same digits. 999, 112 and 911 are refused: they have their own path. So are codes that are not UK short codes, directory enquiries (118) and codes that act on the caller's own line (141, 1470 to 1479, 1571). The server does not start with a bad list. Unset means off: short codes are refused as before. Agents can never call a short code. |
+| `PBX_SHORT_CODE_TRUNK` | API |  | The id of the trunk every call to a short code in PBX_SHORT_CODES goes out on. Unset means the trunk of the number the calling line shows. |
 | `PBX_EMERGENCY_STAND_IN` | API |  | Digits a desk phone dials to test the emergency route without dialling 999 or 112. The call gets the plan a 999 call gets. 3 to 8 digits that do not start with 0 or 1 and do not begin with 999 or 911: the server does not start otherwise. Set the same digits in call control, which sends the call to a test number. Unset means off. For a route test only: remove it straight after. While it is set, no new extension can take these digits. |
+| `SIPEDGE_LOCKOUT_TOKEN` | API |  | The token the SIP edge sends as x-sipedge-token to report lock-outs (POST /api/agent-db/pbx/lockouts). It opens that route and nothing else. The same value as SIPEDGE_LOCKOUT_TOKEN in sipedge's settings. Unset means the route is closed. Secret. |
+| `PBX_LOCKOUT_KEEP_DAYS` | API | `90` | Days a phone line alarm row (a lock-out, a line contested between two addresses, a phone refused another's settings) is kept. Each holds a source address. POST /api/agent-db/phone-alarms deletes older rows. |
 | `PROV_PUBLIC_URL` | API |  | The https address desk phones fetch their settings from, for example https://prov.example.net. The API server puts it in each phone's settings address, and the provisioning service (provisioning.mjs) needs it to start. Unset means phones cannot be provisioned. |
 | `PROV_PORT` | API | `4010` | Provisioning service: listen port. |
 | `PROV_SNOM_CA_FILE` | API |  | Provisioning service: path of a PEM file with the Snom CA certificates (root and intermediate) that sign the factory certificates of Snom phones. |
@@ -274,6 +280,7 @@ Phone numbers, trunks and SIP registrations.
 | `PROV_CLIENT_CERT_HEADER` | API |  | Provisioning service: the header a TLS proxy puts the phone's certificate in (PEM, URL-encoded), for example ssl-client-cert. The proxy must remove any copy a client sends. Set with PROV_TRUSTED_PROXIES. Not with PROV_TLS_CERT_FILE. |
 | `PROV_TRUSTED_PROXIES` | API |  | Provisioning service: comma-separated addresses or CIDR ranges of the proxy. The certificate header is read only on connections from these. |
 | `PROV_FETCH_LOG_DAYS` | API | `90` | Provisioning service: days a row of the fetch log is kept before the daily purge deletes it. |
+| `PROV_PHONE_ADMIN_KEY` | API |  | Provisioning service: key from which each desk phone's own admin and web password is made, so the password is the same at every fetch and support can work it out. Its own key, not CREDENTIALS_KEY: the service does not hold that. Make one with openssl rand -base64 32. Unset means each fetch gives the phone a new admin password that nobody knows. A new value changes every phone's admin password at its next fetch. Secret. |
 | `SNOM_SRAPS_KEY_ID` | API |  | Snom redirection service (SRAPS): the access key id of a company API token. With SNOM_SRAPS_KEY_SECRET and SNOM_SRAPS_COMPANY_ID it lets a factory-reset Snom phone find its settings address by itself. Unset means the address is typed into the phone. |
 | `SNOM_SRAPS_KEY_SECRET` | API |  | Snom redirection service: the secret of the company API token. Secret. |
 | `SNOM_SRAPS_COMPANY_ID` | API |  | Snom redirection service: the id of the SRAPS company the phones are added to. |
@@ -367,6 +374,7 @@ Limits and timeouts. The defaults suit most installs.
 | `TEXT_CHAT_HEARTBEAT_MS` | API | `60000` | How often a process marks its chat sessions as alive. |
 | `TEXT_CHAT_LIVENESS_GRACE_MS` | API | `300000` | Missed heartbeat time after which another process may take a session. |
 | `USAGE_STALE_SESSION_HOURS` | API | `24` | Age after which an unfinished usage session is closed. |
+| `AGENT_CALL_MAX_SECONDS` | LiveKit, Pipecat | `14400` | The longest an agent call lasts, in seconds, counted from the answer. It holds through transfers and handovers between agents, and after a bridged transfer when two people are talking. The agent's own options.maxDuration still applies when it is shorter. A transfer by REFER leaves the platform and is not limited. 0: no limit. |
 | `APLISAY_STUB_MODEL` | API |  | Set to 1 to list text:stub/echo, a text model that repeats its input and needs no provider key. For smoke tests only: never set it in production. |
 
 ## Diagnostics

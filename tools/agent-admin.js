@@ -22,7 +22,10 @@ const optionDefinitions = [
   { name: 'execute', type: Boolean },
   { name: 'limit', type: Number },
   { name: 'file', alias: 'f', type: String },
-  { name: 'includeNoMethod', type: Boolean }
+  { name: 'includeNoMethod', type: Boolean },
+  { name: 'trunk', type: String },
+  { name: 'owner', type: String },
+  { name: 'name', type: String }
 ];
 const options = commandLineArgs(optionDefinitions);
 const configArgs = options.path && { path: dir.resolve(process.cwd(), options.path) };
@@ -34,7 +37,7 @@ let started;
 
 if (!command) {
   console.log(`Usage: ${process.argv[1]} --command <command> [options]`);
-  console.log(`Commands: add-org, usage, add-user, add-authkey, list-authkeys, delete-authkey, upgrade-db, normalise-orgs, purge-invocation-logs, purge-ultravox-calls, auth-census, identity-snapshot, set-user-email, import-firebase-verified, mark-firebase-verified, reserved-extensions`);
+  console.log(`Commands: add-org, usage, add-user, add-authkey, list-authkeys, delete-authkey, upgrade-db, normalise-orgs, purge-invocation-logs, purge-ultravox-calls, auth-census, identity-snapshot, set-user-email, import-firebase-verified, mark-firebase-verified, reserved-extensions, registrations-off-node`);
   console.log(`Options: --path <path> -p <path> - specify the path to the.env file`);
   console.log(`Options: --email <email> -e <email> - specify the email address`);
   console.log(`Options: --orgName <orgName> -o <orgName> - specify the organisation name`);
@@ -49,6 +52,10 @@ if (!command) {
   console.log(`Options: --file <path> -f <path> - import-firebase-verified: the JSON user export to read`);
   console.log(`Options: --execute - import-firebase-verified, mark-firebase-verified: really write; without it the command only reports`);
   console.log(`Options: --includeNoMethod - mark-firebase-verified: also rows with no signup_method (made before the column existed)`);
+  console.log(`Commands for trunks: add-trunk, set-trunk-owner, unmarked-trunks`);
+  console.log(`Options: --trunk <id> - add-trunk, set-trunk-owner: the trunk id`);
+  console.log(`Options: --owner platform|customer - add-trunk, set-trunk-owner: whose trunk it is (required)`);
+  console.log(`Options: --name <name> - add-trunk: the trunk's name`);
 
   exit(1);
 }
@@ -237,6 +244,14 @@ async function main() {
         console.log(JSON.stringify(await reservedExtensions(Extension), null, 2));
         break;
       }
+      // Client registrations whose b2buaId names no known node. Reads only.
+      case 'registrations-off-node': {
+        const { registrationsOffNode } = await import('../lib/registration-node-check.js');
+        const { sequelize } = Agent;
+        const rows = await registrationsOffNode((sql, replacements) => sequelize.query(sql, { replacements, type: sequelize.QueryTypes.SELECT }));
+        console.log(JSON.stringify(rows, null, 2));
+        break;
+      }
       case 'identity-snapshot': {
         const { identitySnapshot } = await import('../lib/account-move.js');
         for (const line of await identitySnapshot(User.sequelize)) console.log(line);
@@ -265,6 +280,28 @@ async function main() {
         const report = await markFirebaseVerified(User.sequelize, { execute: !!options.execute, includeNoMethod: !!options.includeNoMethod });
         console.log(`mark-firebase-verified: ${options.execute ? 'EXECUTED' : 'DRY RUN, nothing written (add --execute to write)'}`);
         console.log(JSON.stringify(report, null, 2));
+        break;
+      }
+
+      // Whose trunk it is: the phone system refuses calls out on a trunk nobody has marked.
+      case 'add-trunk': {
+        const { Trunk } = await import('../lib/database.js');
+        const { addTrunk } = await import('../lib/trunk-admin.js');
+        console.log(JSON.stringify(await addTrunk(Trunk, { id: options.trunk, owner: options.owner, name: options.name }), null, 2));
+        break;
+      }
+      case 'set-trunk-owner': {
+        const { Trunk } = await import('../lib/database.js');
+        const { setTrunkOwner } = await import('../lib/trunk-admin.js');
+        console.log(JSON.stringify(await setTrunkOwner(Trunk, { id: options.trunk, owner: options.owner }), null, 2));
+        break;
+      }
+      case 'unmarked-trunks': {
+        const { Trunk } = await import('../lib/database.js');
+        const { unmarkedTrunks } = await import('../lib/outbound-trunk-check.js');
+        const { sequelize } = Trunk;
+        const query = (sql, replacements) => sequelize.query(sql, { replacements, type: sequelize.QueryTypes.SELECT });
+        console.log(JSON.stringify(await unmarkedTrunks(query), null, 2));
         break;
       }
 

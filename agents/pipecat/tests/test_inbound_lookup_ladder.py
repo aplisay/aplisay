@@ -49,13 +49,34 @@ def _install(monkeypatch, *, by_id=None, by_number=None, instance_by_id=None, ca
 def test_number_lookup_carries_the_trunk(monkeypatch):
     calls = _install(
         monkeypatch,
-        by_number={"number": "445678", "instanceId": "i1", "trunk": {"flags": {"canRefer": True}}},
+        by_number={"number": "445678", "instanceId": "i1", "referAllowed": True},
         instance_by_id={"id": "i1", "Agent": {"id": "a"}},
     )
     instance, origin = _run(phone_registration=None, to_number="445678", aplisay_id="tk")
     assert instance == {"id": "i1", "Agent": {"id": "a"}}
     assert ("by_number", "445678", "tk") in calls
     assert origin.force_refer_transfer is True
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {},
+        {"referAllowed": False},
+        {"referAllowed": "true"},
+        {"trunk": {"flags": {"canRefer": True, "forceReferTransfer": True}}},
+        {"referAllowed": False, "trunk": {"flags": {"canRefer": True}}},
+    ],
+)
+def test_refer_on_a_trunk_call_goes_by_the_servers_answer_alone(monkeypatch, answer):
+    _install(
+        monkeypatch,
+        by_number={"number": "445678", "instanceId": "i1", **answer},
+        instance_by_id={"id": "i1", "Agent": {"id": "a"}},
+    )
+    _, origin = _run(phone_registration=None, to_number="445678", aplisay_id="tk")
+    assert origin.force_refer_transfer is None
+    assert origin.registration_originated is False
 
 
 def test_no_bare_number_rung_after_a_404(monkeypatch):

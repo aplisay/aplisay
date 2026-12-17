@@ -30,6 +30,7 @@ from loguru import logger
 from pipecat.pipeline.runner import PipelineRunner
 
 from . import api_client
+from . import call_max_length
 from . import invocation_log
 from .agent_tools import build_agent_tools
 from .gpt_live import (
@@ -241,6 +242,10 @@ class CallSession:
     registration_originated: bool = False
     force_refer_transfer: Optional[bool] = None
     force_bridged_transfer: Optional[bool] = None
+    # The server's answer for a trunk call the platform placed: whether a
+    # transfer may use SIP REFER. Such a call still defaults to a bridge. A
+    # call in carries the answer as ``force_refer_transfer``.
+    refer_allowed: bool = False
     # Registration trunk username (e.g. "8092"); presented as the calling
     # number toward the gateway on transfer legs so PBXs that reject an unknown
     # CLI (e.g. Wildix -> 603 Decline) accept the call. Mirrors LiveKit's
@@ -380,6 +385,12 @@ class CallSession:
     # TAKEOVER_OPENING_INSTRUCTION rather than the agent's greeting (see
     # ``_platform_opening``).
     _is_takeover: bool = False
+    # The call's deadline (call_max_length.py): set at the first answer, or
+    # carried from the parent, a hand-back or a handover. None: no limit.
+    call_deadline: Optional[float] = None
+    # Set when the call's longest length ended it: the reason for the records
+    # of legs bridged to this session.
+    _end_reason: Optional[str] = None
 
     def __post_init__(self):
         # Listener-level transfer overrides (instance columns) wholesale-replace
@@ -553,7 +564,7 @@ class CallSession:
                     try:
                         await self.gateway_session.transfer(
                             TransferRequest(
-                                destination=fallback_cfg["number"],
+                                destination=fallback_decision.dial,
                                 operation="blind",
                                 can_refer=False,
                                 force_bridged=True,
@@ -1177,6 +1188,7 @@ class CallSession:
         browser ``/webrtc/offer`` path drives ``run_prepared`` directly and
         tears the gateway down the moment it returns.
         """
+        self._start_call_clock()
         while True:
             await self._run_prepared_once(task, max_duration_secs)
             pending = self._pending_agent_handover
@@ -1244,8 +1256,14 @@ class CallSession:
             self._task = task
 
             timeout_task: Optional[asyncio.Task] = None
-            if max_duration_secs:
-                timeout_task = asyncio.create_task(self._timeout_watchdog(max_duration_secs))
+            limit_secs, limit_reason = call_max_length.session_limit(
+                max_duration_secs,
+                self.call_deadline,
+                timeout_reason=DISCONNECT_REASONS["SESSION_TIMEOUT"],
+                max_reason=DISCONNECT_REASONS["CALL_MAX_LENGTH"],
+            )
+            if limit_secs is not None:
+                timeout_task = asyncio.create_task(self._timeout_watchdog(limit_secs, limit_reason))
 
             kick_transport = self._handover_webrtc_kick
             self._handover_webrtc_kick = None
@@ -1381,7 +1399,9 @@ class CallSession:
                 await leg.gateway_session.shutdown()
             except Exception as e:  # noqa: BLE001
                 logger.warning(f"relay leg gateway shutdown raised: {e}")
-            await self._safe_end_call(leg.call, DISCONNECT_REASONS["ORIGINAL_PARTICIPANT"])
+            await self._safe_end_call(
+                leg.call, self._end_reason or DISCONNECT_REASONS["ORIGINAL_PARTICIPANT"]
+            )
         consult = self._consult_session
         if consult is not None:
             self._consult_session = None
@@ -1434,11 +1454,26 @@ class CallSession:
             self._start_gate = DisconnectGate(self.gateway_session.transport, window)
         await self.run_prepared(task, max_duration_secs)
 
-    async def _timeout_watchdog(self, seconds: int) -> None:
+    def _start_call_clock(self) -> None:
+        """Set the call's deadline once, and give it to the gateway session,
+        which holds it for a bridge after the agent has left."""
+        if self.call_deadline is None:
+            parent = self.parent_session
+            self.call_deadline = (
+                parent.call_deadline if parent is not None else call_max_length.new_deadline()
+            )
+        if hasattr(self.gateway_session, "call_deadline"):
+            self.gateway_session.call_deadline = self.call_deadline
+
+    async def _timeout_watchdog(
+        self, seconds: float, reason: str = DISCONNECT_REASONS["SESSION_TIMEOUT"]
+    ) -> None:
         try:
-            await asyncio.sleep(seconds)
-            logger.bind(seconds=seconds).warning("max duration reached, ending call")
-            await self._end(DISCONNECT_REASONS["SESSION_TIMEOUT"])
+            await call_max_length.clock.sleep(seconds)
+            logger.bind(seconds=seconds, reason=reason).warning("max duration reached, ending call")
+            if reason == DISCONNECT_REASONS["CALL_MAX_LENGTH"]:
+                self._end_reason = reason
+            await self._end(reason)
             await self.gateway_session.shutdown()
         except asyncio.CancelledError:
             pass
@@ -2394,15 +2429,26 @@ class CallSession:
         ``agents/livekit/lib/transfer-handler.ts``.
 
         Precedence (highest first):
-          1. per-transfer ``forceRefer`` arg → REFER
+          1. per-transfer ``forceRefer`` arg → REFER, where the call may use it
           2. per-transfer ``forceBridged`` arg → bridged
-          3. trunk option ``forceReferTransfer`` → REFER
+          3. the server allows REFER on this trunk call in → REFER
           4. registration option ``bridged_transfer`` (snake_case in
              API/storage; held here as ``force_bridged_transfer``) → bridged
           5. origin default: registration → REFER, trunk/other → bridged
+
+        A call may use REFER when it is a registration call, or a trunk call
+        the server allows it on. No transfer argument changes that.
         """
         if args.get("forceRefer") is True:
-            return True
+            if (
+                self.registration_originated is True
+                or self.force_refer_transfer is True
+                or self.refer_allowed is True
+            ):
+                return True
+            logger.bind(call_id=self.call.id).warning(
+                "transfer: forceRefer was asked for on a call that may not use SIP REFER, bridging"
+            )
         if args.get("forceBridged") is True:
             return False
         if self.force_refer_transfer is True:
@@ -2471,6 +2517,8 @@ class CallSession:
         )
         if not decision.allowed:
             return self._transfer_failed(decision.failure_message)
+        # Every path below dials the number the check returned.
+        args = {**args, "number": decision.dial}
 
         op = args.get("operation", "blind")
         # Legacy callers may pass "consult" or "bridged"; normalize for
@@ -3293,7 +3341,9 @@ class CallSession:
             return
         bridged = handover.result()
         if bridged is not None:
-            await self._safe_end_call(bridged, DISCONNECT_REASONS["ORIGINAL_PARTICIPANT"])
+            await self._safe_end_call(
+                bridged, self._end_reason or DISCONNECT_REASONS["ORIGINAL_PARTICIPANT"]
+            )
 
     # ---- Lifecycle ----
 
@@ -3909,6 +3959,7 @@ async def setup_takeover_call(
         call=payload.call,
         _pending_summary=payload.summary_future,
         _is_takeover=True,
+        call_deadline=getattr(payload, "call_deadline", None),
     )
 
 
@@ -3977,6 +4028,7 @@ async def setup_outbound_call(
     registration_endpoint_id: Optional[str] = None,
     b2bua_gateway_ip: Optional[str] = None,
     b2bua_gateway_transport: Optional[str] = None,
+    refer_allowed: bool = False,
     extra_session_params: Optional[dict] = None,
 ) -> CallSession:
     """Note: the originate side reserves the concurrency slot at the JS layer.
@@ -4039,6 +4091,7 @@ async def setup_outbound_call(
         # ...and its egress: a transfer off a registration-trunk call goes
         # back through the same B2BUA, presenting the same number.
         registration_originated=via_registration,
+        refer_allowed=refer_allowed,
         registration_endpoint_id=registration_endpoint_id if via_registration else None,
         b2bua_gateway_ip=b2bua_gateway_ip if via_registration else None,
         b2bua_gateway_transport=(b2bua_gateway_transport or "tcp") if via_registration else None,

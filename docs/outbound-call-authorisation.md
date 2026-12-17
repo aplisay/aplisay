@@ -24,6 +24,23 @@ up five figures in a day.
 
 So the policy splits on one question: **whose minutes are at risk?**
 
+## A destination is a phone number
+
+Before either case, the destination must be a phone number: an optional `+` and
+up to 20 digits, with spaces, `-`, `.` and brackets allowed between them. Anything
+else, such as a `sip:` or `tel:` address, is refused with `invalid_destination`,
+whatever trunk the leg would leave by and whatever the agent's filter says.
+
+An allowed decision carries `dial`: the destination with the spaces, `-`, `.` and
+brackets removed. The originate route sends that to the worker, and both workers
+dial it on every transfer path and for `fallback.number`, never the text they were
+given. The digits are not put in E.164 form, so a national number or a short
+extension on a customer's own PBX is dialled as it was written. An API server that
+returns no `dial` is older than the workers: the workers then clean the number by
+the same rule (`lib/dial-number.js`, and its copy `pipecat_aplisay/dial_number.py`,
+both tested against `tests/fixtures/dial-numbers.json`), and refuse it if it is not
+a phone number.
+
 ## The two cases
 
 ### 1. Not our carrier — the agent's filter is authoritative
@@ -36,6 +53,34 @@ unchanged from before this policy existed:
 * otherwise the historical default: a UK geographic, non-geographic or mobile
   number in any of the accepted dialled forms, without 070 and 076 but with
   07624 (`^(\+44|44|0)(?!70|76(?!24))[1237]\d{6,15}$`). See [Narrowings](#narrowings).
+
+### Whose trunk it is
+
+`Trunk.chargeable` says whose a trunk is. The trunk routes show it as `owner`.
+
+| `chargeable` | `owner` | Meaning |
+|---|---|---|
+| `true` | `platform` | One of our carrier trunks: case 2 below |
+| `false` | `customer` | A customer's own trunk, or a registration trunk: case 1 |
+| `null` | `null` | Nobody has said |
+
+Only an operator sets it: `tools/agent-admin.js add-trunk --trunk <id> --owner
+platform|customer` makes a trunk and must be told whose it is,
+`set-trunk-owner` changes it, and `unmarked-trunks` lists the trunks with no
+owner. The trunk routes take `owner` too. `chargeable: false` on those routes
+never marks a trunk as a customer's: on a platform trunk it clears the owner,
+and on any other trunk it changes nothing.
+
+A trunk with no owner gets case 1, as before, and an agent call on it logs a
+warning that names the trunk, at most once a day for each trunk. A phone
+system call out on it is refused with `trunk_not_marked`. An emergency call is
+always placed.
+
+Schema 86 lets the column hold `null`. The upgrade turns each `false` that is
+not a registration trunk into `null`, because nobody said it was a customer's
+own. Until the upgrade has run and the API server has restarted, `false` reads
+as "not said", and `owner: customer` is refused with 503
+`trunk_owner_not_ready`.
 
 ### 2. Our chargeable carrier trunk — the operator's policy is authoritative
 
@@ -240,9 +285,10 @@ refused for it.
 **Phone system legs and the trunk.** A leg that call control places passes
 this policy only on a trunk flagged `chargeable`, like any other leg. The one
 exception is a leg that stays inside the platform: it names no trunk, and it
-counts in the calls a minute. A
-platform trunk that is not flagged lets phone system legs out with no charge
-and no policy; `yarn doctor` lists such trunks, and the server logs them.
+counts in the calls a minute. A leg on a trunk that is not marked as the
+platform's or a customer's own ([whose trunk it is](#whose-trunk-it-is)) is
+refused with `trunk_not_marked`. An emergency call never is.
+`yarn doctor` lists such trunks, and the server logs them when it starts.
 
 **The notice.** Each decision is written to `outbound_events`. The first refusal
 by a limit on a day for an organisation sends one `outboundLimitReached` event
@@ -253,6 +299,15 @@ the first refusal by a limit after a minute, then after 2, 4 and 8 minutes, and
 so on up to an hour between tries, until it is sent or the day ends. The front
 end sends the email to the organisation's admins. Decisions are kept for 40
 days.
+
+**The callback without the balance events.** The same callback gets the
+`balanceLow` and `balanceNegative` events. A billing service that bills an
+organisation some other way, and does not want those events, sets
+`billingConfig.balanceEvents` to `false` (`PATCH
+/organisations/{organisationId}/billing`). The notice above is still sent. The
+field is true when absent, a PATCH that leaves it out keeps the stored value,
+and every read returns it. A client should read it back after a change: a
+server older than the field drops it without an error.
 
 **It fails closed.** If the policy cannot be read, or a count cannot be made, or
 the decision cannot be written, or the decision cannot take the organisation's
@@ -375,7 +430,7 @@ tests (`tests/outbound-policy.test.mjs`).
 
 ## Refusal codes
 
-The decision returns `{ allowed, code, reason, chargeable, trunkId, destination }`.
+The decision returns `{ allowed, code, reason, chargeable, trunkId, destination, dial }`.
 
 | `code` | Meaning |
 |--------|---------|
@@ -384,7 +439,7 @@ The decision returns `{ allowed, code, reason, chargeable, trunkId, destination 
 | `agent_filter` | Failed the agent's own `options.outboundCallFilter` |
 | `trunk_filter` | Failed the egress trunk's operator allow-pattern |
 | `not_rateable` | We hold no rate/tariff that prices this destination for this organisation |
-| `invalid_destination` | Not a dialable number at all |
+| `invalid_destination` | Not a phone number, such as a `sip:` address ([a destination is a phone number](#a-destination-is-a-phone-number)), or not a dialable number on a chargeable trunk |
 | `internal_extension_not_reachable` | The digits are the number of one of the organisation's phone system extensions, which only a phone system call can ring ([phone-system.md](phone-system.md)). Not checked until the database has the phone system schema |
 | `caller_id_not_owned` | The leg names a number the organisation does not hold, or one on a trunk that is neither the trunk the leg leaves by nor flagged `chargeable` ([the number a call shows](#the-number-a-call-shows)). Only for a caller that names one, which call control does. Never given for 999 or 112 |
 | `caller_id_outbound_off` | The leg names a number of the organisation that is not enabled for outbound calling: the `outbound` flag of its phone number row is off ([the number a call shows](#the-number-a-call-shows)). Only for a caller that names one, which call control does. Never given for 999 or 112 |
@@ -396,6 +451,7 @@ The decision returns `{ allowed, code, reason, chargeable, trunkId, destination 
 | `balance_empty` | The organisation's credit balance is at zero or below |
 | `outbound_policy_unavailable` | The policy could not decide, or waited more than a second for the organisation's lock, so the call is refused |
 | `outbound_policy_not_ready` | The database lacks the schema 77 upgrade |
+| `trunk_not_marked` | Call control only. The leg would leave by a trunk that is not marked as the platform's or a customer's own ([whose trunk it is](#whose-trunk-it-is)). Never given for 999, 112 or the emergency stand-in |
 
 The originate API returns these as a `400` with `error` and `code`. In a worker
 the refusal surfaces to the model as the `transfer` tool's failure reason, so the

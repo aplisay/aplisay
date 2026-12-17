@@ -212,11 +212,11 @@ describe('Phase 3: rate-history + balance + balance/credit', () => {
     const cfg = { callbackUrl: 'https://app.polite.ai/api/billing-callback', hashKey: 'k'.repeat(32), balanceLowPennies: 500 };
     const withCfg = await patch({ billingConfig: cfg });
     expect(withCfg.statusCode).toBe(200);
-    expect(withCfg.body.billingConfig).toEqual(cfg);
+    expect(withCfg.body.billingConfig).toEqual({ ...cfg, balanceEvents: true });
 
     const read = mockReqRes({ role: 'billingService', params: { organisationId: orgId } });
     await billingGET(read.req, read.res);
-    expect(read.res.body).toEqual({ billingBlocked: true, billingConfig: cfg, chargeableNumberLimit: 3, agentLimit: null, customVoiceLimit: 3 });
+    expect(read.res.body).toEqual({ billingBlocked: true, billingConfig: { ...cfg, balanceEvents: true }, chargeableNumberLimit: 3, agentLimit: null, customVoiceLimit: 3 });
 
     // balance read (own-org member) surfaces the block flag
     const bal = mockReqRes({ role: 'owner', organisationId: orgId, params: { organisationId: orgId } });
@@ -322,6 +322,37 @@ describe('Phase 3: rate-history + balance + balance/credit', () => {
 
     // Same gate as the rest of the billing controls.
     expect((await patch({ agentLimit: 99 }, 'owner')).statusCode).toBe(403);
+  });
+
+  it('billing PATCH keeps balanceEvents: set, returned, kept when left out, checked', async () => {
+    const patch = (body) => {
+      const { req, res } = mockReqRes({ role: 'billingService', params: { organisationId: orgId }, body });
+      return billingPATCH(req, res).then(() => res);
+    };
+    const cfg = { callbackUrl: 'https://app.example.com/api/billing-callback', hashKey: 'k'.repeat(32), balanceLowPennies: 500 };
+    const off = await patch({ billingConfig: { ...cfg, balanceEvents: false } });
+    expect(off.statusCode).toBe(200);
+    expect(off.body.billingConfig.balanceEvents).toBe(false);
+    expect((await Organisation.findByPk(orgId)).billingConfig.balanceEvents).toBe(false);
+
+    // A client that does not know the field must not turn the events back on.
+    const kept = await patch({ billingConfig: { ...cfg, balanceLowPennies: 700 } });
+    expect(kept.body.billingConfig).toEqual({ ...cfg, balanceLowPennies: 700, balanceEvents: false });
+
+    const on = await patch({ billingConfig: { ...cfg, balanceEvents: true } });
+    expect(on.body.billingConfig.balanceEvents).toBe(true);
+
+    expect((await patch({ billingConfig: { ...cfg, balanceEvents: 'no' } })).statusCode).toBe(400);
+    expect((await Organisation.findByPk(orgId)).billingConfig.balanceEvents).toBe(true);
+
+    // A config stored before the field existed reads as true.
+    await Organisation.update({ billingConfig: cfg }, { where: { id: orgId } });
+    const read = mockReqRes({ role: 'billingService', params: { organisationId: orgId } });
+    await billingGET(read.req, read.res);
+    expect(read.res.body.billingConfig).toEqual({ ...cfg, balanceEvents: true });
+    // After a clear, a new config starts with the events on.
+    await patch({ billingConfig: null });
+    expect((await patch({ billingConfig: cfg })).body.billingConfig.balanceEvents).toBe(true);
   });
 
   it('billing PATCH validates: unsafe URL, short hashKey, bad types, empty body, owner 403', async () => {

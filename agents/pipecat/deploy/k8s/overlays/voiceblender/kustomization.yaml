@@ -30,4 +30,4 @@ configMapGenerator:
     namespace: pipecat
     files:
       - scripts/start.sh
-      - scripts/wait-for-calls.sh
+      - scripts/drain.sh

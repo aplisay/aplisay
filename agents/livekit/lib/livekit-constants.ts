@@ -33,6 +33,8 @@ export const DISCONNECT_REASONS = {
   // A pipeline LLM kept failing (e.g. a revoked key), so the caller was told and the call ended.
   // See llm-error-hangup.ts.
   LLM_ERROR: "LLM error",
+  // The call reached AGENT_CALL_MAX_SECONDS from its answer (call-max-length.ts).
+  CALL_MAX_LENGTH: "Call reached the longest length allowed",
 } as const;
 
 /**

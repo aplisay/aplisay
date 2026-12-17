@@ -53,6 +53,7 @@ import {
 import { GptLiveRealtimeModel } from "./gpt-live-model.js";
 import { ElevenLabsRealtimeModel } from "./elevenlabs-realtime.js";
 import { isElevenLabsModelName } from "./elevenlabs-agents.js";
+import { cappedMaxDuration } from "./call-max-length.js";
 import type {
   UltravoxAgentReaction,
   UltravoxInactivityMessage,
@@ -405,7 +406,8 @@ export function buildRealtimeLlmOptions(
   { opening }: { opening?: string } = {},
 ): Record<string, unknown> {
   const providerModelName = parseProviderModelName(modelName);
-  const maxDurationString: string = agent?.options?.maxDuration || "305s";
+  // The agent's own maxDuration, or the time left in the call when that is shorter.
+  const maxDurationString: string = cappedMaxDuration(agent?.options?.maxDuration);
   // Text-output mode (realtime-tts.ts): the agent names a TTS vendor other than
   // the model's own, so the model emits text only and the session's TTS speaks
   // it. `options.tts.voice` then names the TTS voice, never the model's.

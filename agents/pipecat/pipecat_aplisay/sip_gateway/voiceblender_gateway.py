@@ -80,7 +80,7 @@ import websockets
 from loguru import logger
 from pipecat.transports.base_transport import BaseTransport
 
-from .. import http_client
+from .. import call_max_length, http_client
 from .base import (
     ConsultStateMixin,
     GatewaySession,
@@ -92,6 +92,7 @@ from .base import (
     collect_sip_headers,
     normalise_display_name,
 )
+from .engine_trunk import HeldTrunk, HeldTrunkSpec
 
 
 # ---------------------------------------------------------------------------
@@ -177,6 +178,8 @@ class _VbGatewaySession(GatewaySession):
     bridge_room_id: Optional[str] = None
     bridge_peer_leg_id: Optional[str] = None
     _agent_removal: Optional[asyncio.Task] = None
+    # The call's deadline (call_max_length.py). The gateway ends a bridge then.
+    call_deadline: Optional[float] = None
 
     async def hangup(self, reason: str) -> None:
         if self.bridged:
@@ -283,9 +286,6 @@ class _VbGatewaySession(GatewaySession):
             "app_id": self._gateway.app_id,
             "custom_data": {"bridge_of": self.leg_id},
         }
-        auth = self._gateway._sip_auth()
-        if auth:
-            body["auth"] = auth
         # No SRTP offer of our own here: this leg's answer is not waited for,
         # so a far end that refuses SRTP could not be dialled again.
         if req.srtp is False:
@@ -294,7 +294,7 @@ class _VbGatewaySession(GatewaySession):
             original_leg_id=self.leg_id, target=req.destination, mode="dial_bridge"
         ).info("voiceblender transfer (native dial+bridge): dialing target")
 
-        resp = await self._gateway._post_leg(body)
+        resp = await self._gateway._post_out_leg(body, b2bua=req.b2bua_gateway_ip)
         new_leg_id = (resp or {}).get("id") or (resp or {}).get("leg_id")
         if not new_leg_id:
             raise RuntimeError(
@@ -382,9 +382,6 @@ class _VbGatewaySession(GatewaySession):
             "app_id": self._gateway.app_id,
             "custom_data": {"consult_of": self.leg_id},
         }
-        auth = self._gateway._sip_auth()
-        if auth:
-            body["auth"] = auth
         route = _srtp_route(req.aplisay_id, req.registration_endpoint_id, body["to"])
         body["srtp"] = self._gateway._offers_srtp(req.srtp, route)
         logger.bind(
@@ -394,7 +391,7 @@ class _VbGatewaySession(GatewaySession):
         ).info("voiceblender consultative: dialing third party")
 
         try:
-            resp = await self._gateway._post_leg(body, refused=refused)
+            resp = await self._gateway._post_out_leg(body, refused=refused)
         except Exception:
             self._gateway.clear_consult_session(consult_session_id)
             raise
@@ -607,6 +604,7 @@ class _VbGatewaySession(GatewaySession):
                 gw._bridging.pop(leg_id, None)
         for leg_id in legs:
             gw._bridge_rooms[leg_id] = room_id
+        gw._limit_bridge(room_id, self.call_deadline)
         return room_id
 
     async def takeover_to_agent(self, *, agent_ws_session_id: str) -> None:
@@ -620,6 +618,9 @@ class _VbGatewaySession(GatewaySession):
         room = self.bridge_room_id
         # Forget the bridge first: the target's leg ending must not end this one.
         self._gateway._bridge_rooms.pop(self.leg_id, None)
+        if room:
+            # The incoming agent's session keeps the call's deadline.
+            self._gateway._cancel_bridge_limit(room)
         if peer:
             self._gateway._bridge_rooms.pop(peer, None)
             await self._gateway._call_api(
@@ -719,6 +720,25 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
         self.sip_username = os.environ.get("PIPECAT_SIP_USERNAME")
         self.sip_password = os.environ.get("PIPECAT_SIP_PASSWORD")
         self.sip_from_domain = os.environ.get("PIPECAT_SIP_FROM_DOMAIN")
+        # VOICEBLENDER_ENGINE_TRUNK: the engine holds the credentials as a
+        # trunk, and a leg to the SBC names it in place of sending them.
+        self.held_trunk: Optional[HeldTrunk] = None
+        self._warm_task: Optional[asyncio.Task] = None
+        if (os.environ.get("VOICEBLENDER_ENGINE_TRUNK") or "").strip().lower() in ("1", "true", "yes", "on"):
+            if not (self.outbound_sbc and self.sip_username and self.sip_password):
+                raise RuntimeError(
+                    "VOICEBLENDER_ENGINE_TRUNK needs PIPECAT_SIP_OUTBOUND, "
+                    "PIPECAT_SIP_USERNAME and PIPECAT_SIP_PASSWORD"
+                )
+            self.held_trunk = HeldTrunk(
+                HeldTrunkSpec(
+                    owner="pipecat",
+                    peer=f"sip:{_strip_sip_scheme(self.outbound_sbc)}",
+                    username=self.sip_username,
+                    password=self.sip_password,
+                ),
+                lambda *a, **k: self._call_api(*a, **k),
+            )
 
         mode = (os.environ.get("VOICEBLENDER_INBOUND") or INBOUND_EVENTS).strip().lower()
         if mode not in (INBOUND_EVENTS, INBOUND_DISPATCH):
@@ -787,6 +807,9 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
         self._bridge_rooms: dict[str, str] = {}
         # Legs whose bridge is being set up. True once such a leg has ended.
         self._bridging: dict[str, bool] = {}
+        # room id -> the timer that ends the bridge at the call's deadline.
+        self._bridge_limits: dict[str, Any] = {}
+        self._bridge_limit_tasks: set[asyncio.Task] = set()
 
         # Human-to-agent transfer watchers (``options.bridgedTransferToAgent``):
         # async callbacks keyed by the TRANSFER-TARGET leg id. While a
@@ -1112,16 +1135,17 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
             # Carry our call id through so it shows up downstream for correlation.
             "custom_data": {"aplisay_call_id": params.call_id},
         }
-        auth = self._sip_auth()
-        if auth:
-            body["auth"] = auth
         # SRTP unless the trunk forbids it, as sipbridge offers it.
         route = _srtp_route(params.aplisay_id, params.registration_endpoint_id, to_uri)
         body["srtp"] = self._offers_srtp(params.srtp, route)
 
         leg_id: Optional[str] = None
         try:
-            resp = await self._post_leg(body, refused=refused)
+            resp = await self._post_out_leg(
+                body,
+                refused=refused,
+                b2bua=params.b2bua_gateway_ip if params.registration_endpoint_id else None,
+            )
             leg_id = (resp or {}).get("id") or (resp or {}).get("leg_id")
             if not leg_id:
                 raise RuntimeError(
@@ -1294,10 +1318,37 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
             del body["srtp"]
             return await self._call_api("POST", "/v1/legs", body)
 
-    def _sip_auth(self) -> Optional[dict[str, str]]:
-        """Digest credentials for the outbound INVITE (401/407 challenge from
-        the SBC), from the ``PIPECAT_SIP_*`` triple. ``None`` when unset."""
+    async def _post_out_leg(
+        self,
+        body: dict[str, Any],
+        *,
+        refused: Optional[BaseException] = None,
+        b2bua: Optional[str] = None,
+    ) -> Any:
+        """``POST /v1/legs`` for a leg out, with the digest credentials: as
+        ``auth``, or by the engine's trunk when that holds them and the leg
+        goes to ``PIPECAT_SIP_OUTBOUND``."""
+        auth = self._sip_auth(body.get("to", ""), b2bua)
+        if self.held_trunk is not None and self.held_trunk.spec.covers(body.get("to", "")):
+            return await self.held_trunk.post_leg(
+                body, auth, lambda b: self._post_leg(b, refused=refused)
+            )
+        if auth:
+            body["auth"] = auth
+        return await self._post_leg(body, refused=refused)
+
+    def _sip_auth(
+        self, to: str, b2bua: Optional[str] = None
+    ) -> Optional[dict[str, str]]:
+        """Digest credentials for a leg to ``to``, from the ``PIPECAT_SIP_*``
+        triple. Only for a leg to ``PIPECAT_SIP_OUTBOUND`` (the SBC), or to
+        the registration's B2BUA at ``b2bua``, which challenges with the same
+        credentials. The engine answers any challenge on the way with them,
+        so a ``sip:`` destination given as it is gets none. ``None`` when
+        unset."""
         if not self.sip_password:
+            return None
+        if not _credentials_allowed(to, self.outbound_sbc, b2bua):
             return None
         return {"username": self.sip_username or "", "password": self.sip_password}
 
@@ -1388,6 +1439,11 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
                     vsi_url, additional_headers=headers, max_size=None, ping_interval=30
                 ) as ws:
                     logger.info("voiceblender VSI subscriber connected")
+                    if self.held_trunk is not None:
+                        # The engine may be a new process, with no trunks.
+                        self._warm_task = asyncio.create_task(
+                            self.held_trunk.warm(), name="vb-engine-trunk"
+                        )
                     backoff = 1.0
                     async for raw in ws:
                         try:
@@ -1784,6 +1840,42 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
             return
         await self._answer_and_attach(leg_id, session_id)
 
+    def _limit_bridge(self, room_id: str, deadline: Optional[float]) -> None:
+        """End the bridge in ``room_id`` at the call's deadline. Held in this
+        process: a worker restart loses it."""
+        left = call_max_length.remaining(deadline)
+        if left is None:
+            return
+        self._cancel_bridge_limit(room_id)
+
+        def fire() -> None:
+            self._bridge_limits.pop(room_id, None)
+            task = asyncio.ensure_future(self._end_bridge_at_limit(room_id))
+            self._bridge_limit_tasks.add(task)
+            task.add_done_callback(self._bridge_limit_tasks.discard)
+
+        self._bridge_limits[room_id] = call_max_length.clock.call_later(left, fire)
+
+    def _cancel_bridge_limit(self, room_id: str) -> None:
+        handle = self._bridge_limits.pop(room_id, None)
+        if handle is not None:
+            handle.cancel()
+
+    async def _end_bridge_at_limit(self, room_id: str) -> None:
+        legs = [k for k, v in self._bridge_rooms.items() if v == room_id]
+        if not legs:
+            return
+        logger.bind(room=room_id, legs=legs).info(
+            "voiceblender: bridged call reached its longest length; ending both legs"
+        )
+        for leg_id in legs:
+            await self._call_api(
+                "DELETE",
+                f"/v1/legs/{leg_id}",
+                {"reason": "normal_clearing"},
+                raise_on_error=False,
+            )
+
     async def _on_leg_disconnected(self, event: dict) -> None:
         leg_id = event.get("leg_id") or event.get("id")
         if not leg_id:
@@ -1803,6 +1895,7 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
             self._bridging[leg_id] = True
         room_id = self._bridge_rooms.pop(leg_id, None)
         if room_id is not None:
+            self._cancel_bridge_limit(room_id)
             for other in [k for k, v in self._bridge_rooms.items() if v == room_id]:
                 self._bridge_rooms.pop(other, None)
             # The engine leaves the other leg in the room, and keeps the room.
@@ -2005,6 +2098,58 @@ def _transfer_headers_for(req: TransferRequest) -> dict[str, str]:
     if req.origin_caller_id:
         h["X-Aplisay-Origin-Caller-Id"] = req.origin_caller_id
     return h
+
+
+def _credentials_allowed(to: str, outbound_sbc: Optional[str], b2bua: Optional[str]) -> bool:
+    """Whether a leg to ``to`` may answer a digest challenge with the
+    ``PIPECAT_SIP_*`` credentials: it goes to the SBC (``outbound_sbc``), or
+    to the host of the call's registration B2BUA. sipbridge applies the same
+    rule; both test it against ``sipbridge/internal/sip/testdata/
+    credential_targets.json``."""
+    target = _sip_socket(to)
+    if target is None:
+        return False
+    if outbound_sbc and target == _sip_socket(f"sip:{_strip_sip_scheme(outbound_sbc)}"):
+        return True
+    host = _strip_sip_scheme(b2bua or "").split(";", 1)[0]
+    if not host:
+        return False
+    # The B2BUA listens on several platform ports: the host decides.
+    b = _sip_socket(f"sip:{host}")
+    return b is not None and b[0] == target[0]
+
+
+def _sip_socket(uri: str) -> Optional[tuple[str, int, str]]:
+    """Host, port and transport of a ``sip:``/``sips:`` URI, with the
+    defaults the engine fills in. ``None`` for anything else."""
+    scheme, sep, rest = (uri or "").strip().partition(":")
+    scheme = scheme.lower()
+    if not sep or scheme not in ("sip", "sips"):
+        return None
+    if "@" in rest:
+        rest = rest.split("@", 1)[1]
+    rest = rest.split("?", 1)[0]
+    hostport, _, params = rest.partition(";")
+    transport = ""
+    for p in params.split(";"):
+        k, _, v = p.partition("=")
+        if k.lower() == "transport" and v:
+            transport = v.lower()
+    transport = transport or ("tls" if scheme == "sips" else "udp")
+    if hostport.startswith("["):
+        end = hostport.find("]")
+        if end < 0:
+            return None
+        host, port_s = hostport[: end + 1], hostport[end + 1 :].lstrip(":")
+    else:
+        host, _, port_s = hostport.partition(":")
+    if not host:
+        return None
+    try:
+        port = int(port_s) if port_s else (5061 if transport == "tls" else 5060)
+    except ValueError:
+        return None
+    return host.lower(), port, transport
 
 
 def _strip_sip_scheme(authority: str) -> str:

@@ -505,6 +505,8 @@ export interface PhoneNumberInfo {
   outbound?: boolean;
   aplisayId?: string | null;
   trunk?: TrunkInfo | null;
+  /** The server's answer: whether a transfer on a call in to this number may use SIP REFER. */
+  referAllowed?: boolean;
   provisioned?: boolean;
   /**
    * Eagerly-loaded ownership view of the bound listener (set when
@@ -645,6 +647,8 @@ export interface OutboundAuthorisation {
   destination: string | null;
   tariff?: string;
   prefix?: string;
+  /** The number to dial, from the check. Absent from an older API server. */
+  dial?: string;
 }
 
 /**

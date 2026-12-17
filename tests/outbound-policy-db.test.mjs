@@ -675,6 +675,11 @@ describe('the outbound policy of an organisation', () => {
           hash: signOutboundNotice({ hashKey: 'k', organisationId: orgs.phone, code: 'daily_spend_limit', day: '2026-11-18' }),
         }),
       }));
+      // The balance events switched off do not stop this notice.
+      send.mockClear();
+      const noBalanceEvents = { ...organisation, billingConfig: { ...organisation.billingConfig, balanceEvents: false } };
+      await expect(sendOutboundNotice(noBalanceEvents, refusal, { log, send })).resolves.toBe(true);
+      expect(send).toHaveBeenCalledTimes(1);
       // The receiver refused it: the answer says so, to be tried again.
       await expect(sendOutboundNotice(organisation, refusal, { log, send: async () => false })).resolves.toBe(false);
       // No callback set: nothing is sent, and nothing throws.

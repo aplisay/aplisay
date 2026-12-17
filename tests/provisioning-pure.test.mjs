@@ -223,10 +223,18 @@ describe('addresses and the phone admin password', () => {
   });
 
   test('the admin password is the same at every fetch when a key is set, and differs by phone', () => {
-    const env = { CREDENTIALS_KEY: 'k' };
+    const env = { PROV_PHONE_ADMIN_KEY: 'k' };
     expect(deviceAdminPassword('device-1', env)).toBe(deviceAdminPassword('device-1', env));
     expect(deviceAdminPassword('device-1', env)).not.toBe(deviceAdminPassword('device-2', env));
     expect(deviceAdminPassword('device-1', env)).toHaveLength(20);
     expect(deviceAdminPassword('device-1', {})).not.toBe(deviceAdminPassword('device-1', {}));
+  });
+
+  test('the admin password comes from the service\'s own key, never from CREDENTIALS_KEY', () => {
+    const onlyCredentials = { CREDENTIALS_KEY: 'k' };
+    expect(deviceAdminPassword('device-1', onlyCredentials)).not.toBe(deviceAdminPassword('device-1', onlyCredentials));
+    const both = { CREDENTIALS_KEY: 'k', PROV_PHONE_ADMIN_KEY: 'p' };
+    expect(deviceAdminPassword('device-1', both)).toBe(deviceAdminPassword('device-1', { PROV_PHONE_ADMIN_KEY: 'p' }));
+    expect(deviceAdminPassword('device-1', { PROV_PHONE_ADMIN_KEY: 'k' })).not.toBe(deviceAdminPassword('device-1', { PROV_PHONE_ADMIN_KEY: 'p' }));
   });
 });

@@ -346,10 +346,9 @@ async def _lookup_instance_for_inbound(
         if endpoint and endpoint.get("instanceId"):
             instance = await _maybe(api_client.get_instance_by_id(endpoint["instanceId"]))
             if instance:
-                flags = ((endpoint.get("trunk") or {}).get("flags")) or {}
-                if "forceReferTransfer" in flags:
-                    origin.force_refer_transfer = bool(flags.get("forceReferTransfer"))
-                elif flags.get("canRefer") is True:
+                # The server's answer on whether a transfer on this trunk call
+                # may use REFER. The worker does not read the trunk's flags.
+                if endpoint.get("referAllowed") is True:
                     origin.force_refer_transfer = True
     return instance, origin
 
@@ -876,6 +875,7 @@ async def _handle_outbound_dispatch(app: FastAPI, payload: dict) -> dict:
         registration_endpoint_id=payload.get("registrationEndpointId"),
         b2bua_gateway_ip=payload.get("b2buaGatewayIp"),
         b2bua_gateway_transport=payload.get("b2buaGatewayTransport"),
+        refer_allowed=payload.get("referAllowed") is True,
         extra_session_params=extra_session_params or None,
     )
     app.state.live_calls[payload["callId"]] = session

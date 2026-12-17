@@ -17,6 +17,7 @@ import { clearPlaceholders } from './lib/env-placeholders.js';
 import { writeGoogleCredential } from './lib/google-credential.js';
 import { componentsForValidation } from './lib/openapi-validation-doc.js';
 import { emergencyStandIn, emergencyStandInProblem } from './lib/pbx/emergency-stand-in.js';
+import { shortCodes, shortCodesProblem } from './lib/pbx/short-codes.js';
 
 logger.info('starting up');
 // Which code is this? (baked BUILD_COMMIT/BRANCH/TAG in images, git in dev) —
@@ -43,6 +44,13 @@ dotenv.config();
     process.exit(1);
   } else if (emergencyStandIn()) {
     logger.warn(`PBX_EMERGENCY_STAND_IN is set: a desk phone that dials ${emergencyStandIn()} gets the plan for 999. For a route test only: remove it straight after`);
+  }
+  const shortCodeProblem = shortCodesProblem();
+  if (shortCodeProblem) {
+    logger.fatal(`cannot start: ${shortCodeProblem}`);
+    process.exit(1);
+  } else if (shortCodes().size) {
+    logger.info(`desk phones may call the short codes ${[...shortCodes().keys()].join(', ')}`);
   }
   const credential = writeGoogleCredential();
   if (credential.status === 'written') {
@@ -250,14 +258,14 @@ startDirectoryPurge({ log: logger });
 const { startExtensionCharges } = await import('./lib/extension-charge.js');
 const { databaseStarted: chargesReady, Trunk: trunkModel } = await import('./lib/database.js');
 startExtensionCharges({ log: logger, databaseStarted: chargesReady });
-// A phone system leg on a trunk not flagged chargeable is not charged and skips the outbound policy.
+// The phone system refuses calls out on a trunk nobody has marked as the platform's or a customer's own.
 {
   const { unflaggedPhoneSystemTrunks } = await import('./lib/outbound-trunk-check.js');
   const { sequelize } = trunkModel;
   chargesReady
     .then(() => unflaggedPhoneSystemTrunks((sql, replacements) => sequelize.query(sql, { replacements, type: sequelize.QueryTypes.SELECT })))
     .then((trunks) => {
-      if (trunks.length) logger.warn({ trunks }, 'phone system legs use trunks not flagged chargeable: flag each platform trunk (yarn doctor lists them)');
+      if (trunks.length) logger.warn({ trunks }, 'phone system legs use trunks that are not marked, and calls out on them are refused: mark each with tools/agent-admin.js set-trunk-owner (yarn doctor lists them)');
     })
     .catch((err) => logger.debug({ err: err?.message }, 'could not check the trunks of phone system numbers'));
 }

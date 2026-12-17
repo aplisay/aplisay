@@ -2,7 +2,7 @@
 #
 # It needs three things that are not made here, and the pod waits for each:
 #   - Secret provisioning-secretenv: the service's own settings bundle
-#     (POSTGRES_*, CREDENTIALS_KEY and three more). ../publish-settings.sh
+#     (POSTGRES_*, PROV_PHONE_ADMIN_KEY and three more). ../publish-settings.sh
 #     writes it.
 #   - Secret provisioning-tls: the certificate of the public host name. The
 #     target's cert-manager Certificate makes it.

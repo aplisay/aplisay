@@ -7,6 +7,7 @@ import { userOwnsRow, userOwnsPhoneNumber } from '../../../../lib/scope.js';
 import { normalizeE164 } from '../../../../lib/validation.js';
 import { requirePermission } from '../../../../lib/auth/permissions.js';
 import { authoriseOutboundDestination } from '../../../../lib/outbound-authorisation.js';
+import { referAllowedOnTrunk } from '../../../../lib/transfer-refer.js';
 
 let appParameters, log;
 
@@ -156,6 +157,8 @@ const originateCall = (async (req, res) => {
       );
       return res.status(400).send({ error: decision.reason, code: decision.code });
     }
+    // Dial the number the check approved, not the text sent in.
+    calledId = decision.dial;
 
     // Check if the handler for this model has a outbound handler
     let handler = await getHandler(agent.modelName);
@@ -165,8 +168,16 @@ const originateCall = (async (req, res) => {
       });
     }
 
+    // Whether a transfer on this call may use SIP REFER, decided for the trunk
+    // the call leaves by. A call through a registration has no such trunk.
+    const viaRegistration = !!callerPhoneRegistration || !!registrationEgress;
+    const referAllowed = !viaRegistration && !!decision.trunkId && await referAllowedOnTrunk(
+      await Trunk.findByPk(decision.trunkId, { attributes: ['id', 'flags', 'chargeable'] }),
+      instance.organisationId || agent.organisationId,
+    );
+
     const { callId } = await handler.outbound({
-      instance, callerId, calledId, metadata, aplisayId, srtp: decision.srtp, trunkFlags,
+      instance, callerId, calledId, metadata, aplisayId, srtp: decision.srtp, trunkFlags, referAllowed,
       ...(registrationEgress || {}),
     });
 
@@ -220,7 +231,9 @@ originateCall.apiDoc = {
           properties: {
             calledId: {
               type: "string",
-              description: "The phone number to call. Must be permitted by the agent's options.outboundCallFilter "
+              description: "The phone number to call: an optional + and digits, with spaces, dashes, dots and brackets "
+                + "allowed between them, which are removed before the call is placed. Anything else, such as a sip: address, "
+                + "is refused with 400 and the code invalid_destination. Must be permitted by the agent's options.outboundCallFilter "
                 + "(default: a UK geographic or mobile number). When the call egresses one of the platform's "
                 + "chargeable carrier trunks it must ALSO be permitted by that trunk's outboundCallFilter and be "
                 + "priced by the organisation's destination tariff; the agent's own filter can only narrow that.",

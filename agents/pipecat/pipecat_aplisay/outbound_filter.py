@@ -26,6 +26,7 @@ from typing import Optional
 from loguru import logger
 
 from . import api_client
+from .dial_number import dial_number
 
 
 @dataclass
@@ -44,6 +45,8 @@ class OutboundDecision:
     # transfer origin — inbound, outbound and WebRTC — passes through, so it is
     # where the contract is picked up for the leg. See ``TransferRequest.srtp``.
     srtp: Optional[bool] = None
+    # The number to dial, from the check. None from an older API server.
+    dial: Optional[str] = None
 
     @property
     def failure_message(self) -> str:
@@ -107,7 +110,15 @@ async def authorise_destination(
         # Only a real boolean counts: an absent or malformed value leaves the
         # historical behaviour rather than silently disabling encryption.
         srtp=raw.get("srtp") if isinstance(raw.get("srtp"), bool) else None,
+        dial=raw.get("dial") if isinstance(raw.get("dial"), str) and raw.get("dial") else None,
     )
+    if decision.allowed and not decision.dial:
+        # An older API server returns no number: clean it here, by the same rule.
+        decision.dial = dial_number(dialled)
+        if not decision.dial:
+            decision.allowed = False
+            decision.code = "invalid_destination"
+            decision.reason = f"destination {dialled} is not a phone number"
     if not decision.allowed:
         logger.bind(
             destination=dialled, code=decision.code,
