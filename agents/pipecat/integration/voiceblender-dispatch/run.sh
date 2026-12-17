@@ -9,7 +9,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 # The upstream commit the engine is built from.
-export VOICEBLENDER_COMMIT="${VOICEBLENDER_COMMIT:-c3cfd41e5fac3c83d9cc9328981adcd63787a499}"
+export VOICEBLENDER_COMMIT="${VOICEBLENDER_COMMIT:-fb9d81e7df3448223c201e00c63dbdb5bfeddcc9}"
 export RECORDINGS_DIR="${RECORDINGS_DIR:-$(mktemp -d)}"
 chmod 0777 "$RECORDINGS_DIR"
 compose=(docker compose -f "$here/compose.yml")
