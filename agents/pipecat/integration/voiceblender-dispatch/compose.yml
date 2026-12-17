@@ -47,6 +47,9 @@ services:
       RTP_PORT_MAX: "10100"
       SIP_ALLOWED_IPS: 172.31.78.20
       LOG_LEVEL: ${ENGINE_LOG_LEVEL:-info}
+      # Speech-to-text goes to a stand-in in calls.py, not to the vendor.
+      DEEPGRAM_API_KEY: integration-stt-key
+      DEEPGRAM_BASE_URL: http://host.docker.internal:${STT_PORT:-18085}
 
   far:
     <<: *engine
