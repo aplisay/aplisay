@@ -1,4 +1,4 @@
-import { getPhone } from '../../../lib/pbx/directory-views.js';
+import { getPhone, withoutAddresses } from '../../../lib/pbx/directory-views.js';
 import { releaseRedirect } from '../../../lib/provisioning/phones.js';
 import { updatePhone, deletePhone } from '../../../lib/pbx/directory.js';
 import { can } from '../../../lib/auth/permissions.js';
@@ -13,7 +13,7 @@ export default function (logger) {
     if (!ctx) return;
     const phone = await getPhone(ctx.organisation.id, req.params.phoneId);
     if (!phone) return sendNotFound(res, 'Phone not found');
-    res.send(phone);
+    res.send(withoutAddresses(phone, res.locals.user));
   });
   get.apiDoc = {
     summary: 'Read one phone, with its people and lines.',

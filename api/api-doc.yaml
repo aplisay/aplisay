@@ -3889,6 +3889,17 @@ components:
         lineNumber: { type: integer, description: "Unique across the platform. Stays the same when the key moves." }
         registered: { type: boolean }
         lastSeenAt: { type: string, format: date-time, nullable: true }
+        registeredFrom:
+          type: object
+          nullable: true
+          description: >-
+            Where the line is registered from now, as the SIP edge saw it. Null when it is not registered, and for a
+            reader who may not manage phones (`phone:update`): the address is personal data.
+          properties:
+            address: { type: string, description: The public address the phone's connection came from. }
+            port: { type: integer, nullable: true }
+            userAgent: { type: string, nullable: true, description: What the phone said it is. Anyone can send any value. }
+            since: { type: string, format: date-time, nullable: true, description: When the line was first seen at this address. Null when the SIP edge does not say. }
     Phone:
       type: object
       properties:
