@@ -125,7 +125,9 @@ services:
       SIPBRIDGE_API_TOKEN: ${SIPBRIDGE_API_TOKEN:-}
       # Outbound-trunk identity + auth (read by the Go bridge). FROM_DOMAIN must
       # equal the SBC's PIPECAT_HANDLER_DOMAIN; USERNAME/PASSWORD must match the
-      # SBC subscriber row in that realm.
+      # SBC subscriber row in that realm. The credentials answer a challenge
+      # only from PIPECAT_SIP_OUTBOUND or the call's registration B2BUA.
+      PIPECAT_SIP_OUTBOUND: ${PIPECAT_SIP_OUTBOUND:-}
       PIPECAT_SIP_FROM_DOMAIN: ${PIPECAT_SIP_FROM_DOMAIN:-}
       PIPECAT_SIP_USERNAME: ${PIPECAT_SIP_USERNAME:-}
       PIPECAT_SIP_PASSWORD: ${PIPECAT_SIP_PASSWORD:-}

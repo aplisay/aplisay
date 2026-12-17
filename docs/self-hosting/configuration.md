@@ -171,7 +171,7 @@ How the Pipecat worker reaches the phone network.
 | Variable | Components | Default | Description |
 |---|---|---|---|
 | `SIP_GATEWAY` | Pipecat |  | Telephony gateway: sipbridge, freeswitch, voiceblender or daily. |
-| `PIPECAT_SIP_OUTBOUND` | Pipecat |  | Outbound SBC for calls the sipbridge gateway places: host[:port][;transport=tls\|tcp\|udp]. |
+| `PIPECAT_SIP_OUTBOUND` | Pipecat, sipbridge |  | Outbound SBC for calls the sipbridge gateway places: host[:port][;transport=tls\|tcp\|udp]. PIPECAT_SIP_USERNAME and PIPECAT_SIP_PASSWORD answer a digest challenge only on a call to this address or to the call's registration B2BUA. When sipbridge has no value it answers every challenge, as before. |
 | `PIPECAT_SIP_USERNAME` | Pipecat, sipbridge |  | Digest user name the gateway presents to the outbound SBC. |
 | `PIPECAT_SIP_PASSWORD` | Pipecat, sipbridge |  | Digest password for the outbound SBC. Secret. |
 | `PIPECAT_SIP_FROM_DOMAIN` | Pipecat, sipbridge |  | Domain in the From header of outbound INVITEs. |

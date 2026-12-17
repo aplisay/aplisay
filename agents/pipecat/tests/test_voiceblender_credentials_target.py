@@ -132,3 +132,21 @@ def test_transfers_follow_the_same_rule(gateway, monkeypatch):
 def test_no_password_no_credentials(gateway, monkeypatch):
     gateway.sip_password = None
     assert "auth" not in originate(gateway, called_id="+442079460810")
+
+
+def _shared_cases():
+    import json
+    from pathlib import Path
+
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "sipbridge" / "internal" / "sip" / "testdata" / "credential_targets.json"
+    )
+    return json.loads(path.read_text())["cases"]
+
+
+@pytest.mark.parametrize("case", _shared_cases(), ids=lambda c: c["name"])
+def test_the_rule_matches_sipbridge(case):
+    from pipecat_aplisay.sip_gateway.voiceblender_gateway import _credentials_allowed
+
+    assert _credentials_allowed(case["to"], case["outbound"], case["b2bua"]) is case["want"]

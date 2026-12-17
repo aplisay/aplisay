@@ -104,6 +104,10 @@ type Config struct {
 	// up with the platform's PIPECAT_SIP_OUTBOUND route setting.
 	SIPAuthUsername string
 	SIPAuthPassword string
+	// SIPOutbound is the SBC (PIPECAT_SIP_OUTBOUND, host[:port][;transport=]).
+	// The credentials answer a challenge only from it, or from the
+	// registration B2BUA a call names. Empty: from any host, as before.
+	SIPOutbound string
 
 	// SIPFromDomain is the host presented in the From of outbound INVITEs (the
 	// From user is the per-call CLI). The upstream SBC gates outbound-trunk
@@ -149,6 +153,7 @@ func Load() (*Config, error) {
 		SRTPOutbound:      envBool("SIPBRIDGE_SRTP_OUTBOUND", true),
 		SIPAuthUsername:   env("PIPECAT_SIP_USERNAME", ""),
 		SIPAuthPassword:   env("PIPECAT_SIP_PASSWORD", ""),
+		SIPOutbound:       env("PIPECAT_SIP_OUTBOUND", ""),
 		SIPFromDomain:     env("PIPECAT_SIP_FROM_DOMAIN", ""),
 		MediaIP:           env("SIPBRIDGE_MEDIA_IP", ""),
 		MediaBindIP:       env("SIPBRIDGE_MEDIA_BIND_IP", ""),

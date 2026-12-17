@@ -1307,17 +1307,8 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
         unset."""
         if not self.sip_password:
             return None
-        target = _sip_socket(to)
-        known = []
-        if self.outbound_sbc:
-            known.append(_sip_socket(f"sip:{_strip_sip_scheme(self.outbound_sbc)}"))
-        if target is None or target not in known:
-            b2bua_host = _strip_sip_scheme(b2bua or "").split(";", 1)[0]
-            if not b2bua_host or _sip_socket(f"sip:{b2bua_host}") is None:
-                return None
-            # The B2BUA listens on several platform ports: the host decides.
-            if target is None or target[0] != _sip_socket(f"sip:{b2bua_host}")[0]:
-                return None
+        if not _credentials_allowed(to, self.outbound_sbc, b2bua):
+            return None
         return {"username": self.sip_username or "", "password": self.sip_password}
 
     async def _await_connected(self, leg_id: str, *, timeout: float) -> None:
@@ -2024,6 +2015,25 @@ def _transfer_headers_for(req: TransferRequest) -> dict[str, str]:
     if req.origin_caller_id:
         h["X-Aplisay-Origin-Caller-Id"] = req.origin_caller_id
     return h
+
+
+def _credentials_allowed(to: str, outbound_sbc: Optional[str], b2bua: Optional[str]) -> bool:
+    """Whether a leg to ``to`` may answer a digest challenge with the
+    ``PIPECAT_SIP_*`` credentials: it goes to the SBC (``outbound_sbc``), or
+    to the host of the call's registration B2BUA. sipbridge applies the same
+    rule; both test it against ``sipbridge/internal/sip/testdata/
+    credential_targets.json``."""
+    target = _sip_socket(to)
+    if target is None:
+        return False
+    if outbound_sbc and target == _sip_socket(f"sip:{_strip_sip_scheme(outbound_sbc)}"):
+        return True
+    host = _strip_sip_scheme(b2bua or "").split(";", 1)[0]
+    if not host:
+        return False
+    # The B2BUA listens on several platform ports: the host decides.
+    b = _sip_socket(f"sip:{host}")
+    return b is not None and b[0] == target[0]
 
 
 def _sip_socket(uri: str) -> Optional[tuple[str, int, str]]:
