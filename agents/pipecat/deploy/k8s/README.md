@@ -441,6 +441,10 @@ voiceblender's own variable names.
   Name the SBC by a host name its certificate carries in
   `PIPECAT_SIP_OUTBOUND`: dialled by address, the engine checks the chain of
   the certificate but not the name in it.
+- **`components/engine-pool`** puts the engines in a pool of their own for
+  call control: namespace `pipecat-engine`, nodes labelled and tainted
+  `aplisay.com/pipecat-engine`, no load balancer, and every TLS certificate
+  checked. Its file lists what a target adds.
 - **`pipecat-engine`** is a headless Service with one address for each engine.
   It is for call control and for a SIP edge. Nothing here uses it.
 - **Deepgram.** `DEEPGRAM_BASE_URL=https://api.eu.deepgram.com` and
