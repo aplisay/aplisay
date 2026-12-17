@@ -19,6 +19,10 @@ Hub. Upstream publishes images there, not on `ghcr.io`, and from 0.8 on its
 image tags have no leading `v`. v0.16.1 has no published image yet. It differs
 from v0.16.0 only by an answering-machine-detection fix that we do not use.
 
+A bridged transfer with a hand-back to an agent needs an engine from v1.0.0
+on. On an older engine the clean-up of a stopped agent can remove the agent
+that was attached after it, and the caller is left with no agent.
+
 The pin is in four places:
 `agents/pipecat/docker-compose.yml`, `agents/pipecat/docker-compose.dev.yml`,
 `agents/pipecat/deploy/gcp/docker-compose.gcp.yml` and

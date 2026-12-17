@@ -63,6 +63,7 @@ from pipecat.pipeline.task import PipelineParams, PipelineTask  # noqa: E402
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor  # noqa: E402
 
 from pipecat_aplisay import api_client, worker  # noqa: E402
+from pipecat_aplisay.bridged_transfer import TakeoverPayload  # noqa: E402
 from pipecat_aplisay.call_session import CallSession  # noqa: E402
 from pipecat_aplisay.sip_gateway.base import TransferRequest  # noqa: E402
 
@@ -85,6 +86,7 @@ async def _echo_run(self: CallSession, *, system_prompt: str) -> None:
         Pipeline([transport.input(), _Echo(), transport.output()]),
         params=PipelineParams(audio_in_sample_rate=16000, audio_out_sample_rate=16000),
     )
+    self._task = task
 
     @transport.event_handler("on_client_disconnected")
     async def _gone(*_args, **_kwargs) -> None:
@@ -428,6 +430,94 @@ async def a_call_call_control_keeps(http: httpx.AsyncClient, engine: Events, far
     check(health["ok"] and health["live_calls"] == 0, "and the worker is healthy and idle")
 
 
+async def far_container(action: str) -> None:
+    """Pause or unpause the far end. While it is paused it sends no audio."""
+    process = await asyncio.create_subprocess_exec(
+        "docker", action, "pipecat-vb-dispatch-test-far-1",
+        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+    )
+    _, err = await process.communicate()
+    if process.returncode != 0:
+        raise AssertionError(f"docker {action} of the far end failed: {err.decode().strip()}")
+
+
+async def a_hand_back_to_an_agent(http: httpx.AsyncClient, engine: Events, far: Events) -> None:
+    print("a hand-back: a second agent takes a leg the engine still holds the first agent on", flush=True)
+    far_leg, leg_id, session = await an_agent_call(http, engine, far)
+    gateway, gateway_session = worker.app.state.sip_gateway, session.gateway_session
+
+    session_id = f"vb-bta-{uuid.uuid4()}"
+    record = api_client.CallRecord(
+        id=str(uuid.uuid4()),
+        userId="user-1",
+        organisationId=ORG,
+        instanceId=INSTANCE_ID,
+        agentId=AGENT_ID,
+        metadata={"aplisay": {"calledId": NUMBER, "callerId": CALLER}},
+    )
+    gateway.register_takeover_session(
+        session_id,
+        TakeoverPayload(agent=dict(INSTANCE["Agent"]), instance=INSTANCE, call=record, extra={"leg_id": leg_id}),
+    )
+
+    # The engine notices that an agent's socket has closed only when the leg's
+    # next audio arrives. A paused far end sends none, so the engine keeps the agent.
+    await far_container("pause")
+    try:
+        await asyncio.sleep(0.3)
+        # The first agent's session ends as it does once a monitored bridge is up.
+        gateway_session.bridged = True
+        await session._cancel_for_handover()
+        for _ in range(50):
+            health = await worker_health(http)
+            if health["live_calls"] == 0:
+                break
+            await asyncio.sleep(0.1)
+        check(health["live_calls"] == 0, "the first agent's session has ended")
+        check(await leg_state(http, ENGINE, leg_id) == "connected", "and the caller's leg is still up")
+        asked: list[tuple[str, str]] = []
+        call_api = gateway._call_api
+
+        async def noted_call_api(method, path, body, **kwargs):
+            asked.append((method, path))
+            return await call_api(method, path, body, **kwargs)
+
+        gateway._call_api = noted_call_api
+        try:
+            await gateway_session.takeover_to_agent(agent_ws_session_id=session_id)
+        except RuntimeError as e:
+            raise AssertionError(f"the second agent was refused: {e}") from None
+        finally:
+            gateway._call_api = call_api
+        check(
+            ("DELETE", f"/v1/legs/{leg_id}/agent") in asked,
+            "the engine still held the first agent, and was asked to stop it",
+        )
+        for _ in range(50):
+            if record.id in worker.app.state.live_calls:
+                break
+            await asyncio.sleep(0.1)
+        check(record.id in worker.app.state.live_calls, "the second agent has the leg")
+    finally:
+        await far_container("unpause")
+
+    level = await heard_by(http, far, far_leg, far_leg)
+    check(level > 500, f"audio comes back from the second agent (peak {level})")
+
+    await http.request("DELETE", f"{FAR}/v1/legs/{far_leg}", json={"reason": "normal_clearing"})
+    await engine.wait_for(lambda e: e.get("type") == "leg.disconnected" and leg_of(e) == leg_id, "the leg ended")
+    for _ in range(50):
+        health = await worker_health(http)
+        if health["live_calls"] == 0 and sum(health["gateway_maps"].values()) == 0:
+            break
+        await asyncio.sleep(0.1)
+    check(health["live_calls"] == 0 and sum(health["gateway_maps"].values()) == 0, "when the caller hangs up the worker holds nothing")
+    check(
+        [s for s in api_seen if s[1] == f"/call/{record.id}/end"] != [],
+        "and the second agent's call record is ended",
+    )
+
+
 async def a_call_out(http: httpx.AsyncClient, engine: Events, far: Events) -> None:
     print("a call out, placed by the worker", flush=True)
     call_id, session_id = str(uuid.uuid4()), f"out-{uuid.uuid4()}"
@@ -567,6 +657,7 @@ async def main() -> int:
             check("app_id" not in worker.app.state.sip_gateway._vsi_url(), "and listens to the engine with no app id filter")
             await a_call_in(http, engine, far)
             await a_call_call_control_keeps(http, engine, far)
+            await a_hand_back_to_an_agent(http, engine, far)
             await a_call_out(http, engine, far)
             await a_bridged_transfer(http, engine, far)
     except AssertionError as e:
