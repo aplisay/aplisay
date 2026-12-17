@@ -37,7 +37,7 @@ let started;
 
 if (!command) {
   console.log(`Usage: ${process.argv[1]} --command <command> [options]`);
-  console.log(`Commands: add-org, usage, add-user, add-authkey, list-authkeys, delete-authkey, upgrade-db, normalise-orgs, purge-invocation-logs, purge-ultravox-calls, auth-census, identity-snapshot, set-user-email, import-firebase-verified, mark-firebase-verified, reserved-extensions`);
+  console.log(`Commands: add-org, usage, add-user, add-authkey, list-authkeys, delete-authkey, upgrade-db, normalise-orgs, purge-invocation-logs, purge-ultravox-calls, auth-census, identity-snapshot, set-user-email, import-firebase-verified, mark-firebase-verified, reserved-extensions, registrations-off-node`);
   console.log(`Options: --path <path> -p <path> - specify the path to the.env file`);
   console.log(`Options: --email <email> -e <email> - specify the email address`);
   console.log(`Options: --orgName <orgName> -o <orgName> - specify the organisation name`);
@@ -242,6 +242,14 @@ async function main() {
         const { Extension } = await import('../lib/database.js');
         const { reservedExtensions } = await import('../lib/pbx/reserved-extensions.js');
         console.log(JSON.stringify(await reservedExtensions(Extension), null, 2));
+        break;
+      }
+      // Client registrations whose b2buaId names no known node. Reads only.
+      case 'registrations-off-node': {
+        const { registrationsOffNode } = await import('../lib/registration-node-check.js');
+        const { sequelize } = Agent;
+        const rows = await registrationsOffNode((sql, replacements) => sequelize.query(sql, { replacements, type: sequelize.QueryTypes.SELECT }));
+        console.log(JSON.stringify(rows, null, 2));
         break;
       }
       case 'identity-snapshot': {

@@ -2838,6 +2838,13 @@ components:
                   description: |-
                     Name the trunk instead of the default `reg-<registration id>`. Requires trunk:create (a super
                     migrating an existing trunk keeps its id, and with it its numbers). Only with trunk: true.
+                b2buaId:
+                  type: string
+                  nullable: true
+                  description: |-
+                    The node that serves this registration. Normally left out: the node that takes the
+                    registration writes it. Only an operator (phoneEndpoint:assign) may set it; anyone else
+                    who sends a value gets 403 code b2bua_id_operator_only. Null or empty is accepted.
                 didSource:
                   type: string
                   description: |-
@@ -2960,6 +2967,13 @@ components:
         didCountry:
           type: string
           description: Registration trunks — ISO 3166-1 alpha-2 for national-format dialled numbers.
+        b2buaId:
+          type: string
+          nullable: true
+          description: |-
+            Client-mode registrations only. The node that serves the registration. Only an operator
+            (phoneEndpoint:assign) may change it; anyone else gets 403 code b2bua_id_operator_only for a
+            different value. The value already stored (as read from GET) is accepted and changes nothing.
     B2buaNodeHeartbeat:
       type: object
       description: A b2bua node announcing itself, about once a minute.

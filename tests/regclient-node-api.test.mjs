@@ -90,10 +90,9 @@ describe('configurationProblem', () => {
 });
 
 describe('assertNodeAddressAllowed', () => {
-  // b2buaId is normally written by the claiming node, but the public update API
-  // also permits writing it (that is the migration lever), so it has to be
-  // treated as caller-influenced: an unvalidated value would leak the node
-  // bearer token to whatever host an attacker named.
+  // b2buaId is normally written by the claiming node. An operator may write it,
+  // and older rows may hold any value, so it is still checked before the node
+  // bearer token is sent to it.
   const config = loadRegclientConfig(baseEnv);
 
   it('allows a public node address', () => {
