@@ -75,6 +75,30 @@ async function openAndAttach(opts) {
   return { session, ws };
 }
 
+// Hold the next write that carries a session snapshot until a later one has
+// finished, so the row gets them in the reverse of the order they were made.
+// Unserialised, the later write starts in the same run of microtasks, before
+// the fallback timer can fire.
+function holdNextSnapshotWrite() {
+  const update = ChatSession.update;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let held = null;
+  ChatSession.update = function holdingUpdate(values, options) {
+    if (!values?.state) return update.call(this, values, options);
+    if (!held) {
+      setTimeout(release, 50);
+      held = gate.then(() => update.call(this, values, options));
+      return held;
+    }
+    return update.call(this, values, options).finally(release);
+  };
+  return {
+    landed: () => held,
+    restore: () => { ChatSession.update = update; },
+  };
+}
+
 describe('acceptFirstMessage', () => {
   const ok = { firstMessage: message, set };
 
@@ -150,6 +174,20 @@ describe('an edit session started with a first message', () => {
     expect(session.transcript.filter((e) => e.role === 'user').map((e) => e.text))
       .toEqual([message, 'And rename it to Front Office.']);
     session.teardown();
+  });
+
+  test("the row says opened even if the turn's own write is slower than the opening's", async () => {
+    const hold = holdNextSnapshotWrite();
+    try {
+      const { session } = await openAndAttach({ set, firstMessage: message });
+      await hold.landed();
+      const row = await ChatSession.findByPk(session.id);
+      expect(row.state.opened).toBe(true);
+      expect(row.state.seed).toBeNull();
+      session.teardown();
+    } finally {
+      hold.restore();
+    }
   });
 });
 
@@ -259,6 +297,34 @@ describe('a session claimed before its first-message opening has finished', () =
     await held.queue;
     expect((await ChatSession.findByPk(id)).transcript).toEqual(after.transcript);
     session.teardown();
+  });
+
+  test("the new holder's row says opened even if the turn's own write is slower", async () => {
+    const gated = gatedLlm({ exportable: true });
+    let built = 0;
+    makeLlm = () => (built++ === 0 ? gated.llm : new FakeChatLlm({ tag: 'B' }));
+
+    const { id } = await textChat.openChatSession({ agent: { ...agent }, set, firstMessage: message, logger });
+    const ws1 = new FakeWs();
+    const first = textChat.attachChatSession(id, ws1, { logger });
+    await ws1.waitFor((f) => f.type === 'status', { what: 'opening turn started' });
+    const firstHolder = textChat.getChatSession(id);
+    await firstHolder.release({ force: true });
+
+    const hold = holdNextSnapshotWrite();
+    try {
+      await textChat.attachChatSession(id, new FakeWs(), { logger });
+      const session = textChat.getChatSession(id);
+      await session.lastPersist;
+      await hold.landed();
+      expect((await ChatSession.findByPk(id)).state.opened).toBe(true);
+      session.teardown();
+    } finally {
+      hold.restore();
+    }
+    gated.open();
+    await first;
+    await firstHolder.queue;
   });
 });
 
