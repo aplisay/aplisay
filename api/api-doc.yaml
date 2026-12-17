@@ -2608,6 +2608,49 @@ components:
           type: string
           description: Human readable error condition (largely) suitable to present to the client.
           example: "general server error"
+    BillingConfig:
+      type: object
+      nullable: true
+      description: |-
+        Where the platform posts an organisation's signed events, or null for none.
+        The callback gets `balanceLow` and `balanceNegative` while `balanceEvents`
+        is true, and the other events (`outboundLimitReached`, phone line alarms)
+        always. On PATCH the whole value is replaced, except that a missing
+        `balanceEvents` keeps its stored value; send null to clear the config.
+      properties:
+        callbackUrl:
+          type: string
+          description: HMAC-signed POST target (public http(s)).
+        hashKey:
+          type: string
+          description: Shared HMAC secret (at least 16 characters).
+        balanceLowPennies:
+          type: number
+          nullable: true
+          description: Low-balance threshold in pennies (null = no balanceLow events).
+        balanceEvents:
+          type: boolean
+          default: true
+          description: |-
+            False stops `balanceLow` and `balanceNegative` for this organisation,
+            for one whose balance is billed some other way. Always present in a
+            response.
+    BillingControls:
+      type: object
+      properties:
+        billingBlocked:
+          type: boolean
+        billingConfig:
+          $ref: '#/components/schemas/BillingConfig'
+        chargeableNumberLimit:
+          type: integer
+          nullable: true
+        agentLimit:
+          type: integer
+          nullable: true
+        customVoiceLimit:
+          type: integer
+          nullable: true
     NotFound:
       type: object
       properties:
