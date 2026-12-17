@@ -17,12 +17,16 @@ metadata:
   labels:
     app.kubernetes.io/name: llm-agent
 spec:
-  replicas: 1
-  # Recreate: with a single replica on a CPU-tight pool, RollingUpdate's surge
-  # pod can't schedule and the rollout wedges Pending — kill-then-start instead
-  # (brief downtime per deploy, fine for beta).
+  # Two copies, so a roll or a lost node does not stop the API. The server
+  # keeps no state that must reach the same copy: chat sessions and events
+  # go through the database. A roll replaces one copy at a time and needs no
+  # spare room (maxSurge 0). Each copy opens its own database connections.
+  replicas: 2
   strategy:
-    type: Recreate
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: llm-agent
@@ -31,6 +35,17 @@ spec:
       labels:
         app.kubernetes.io/name: llm-agent
     spec:
+      # Prefer two nodes. Preferred, not required: a pool with one node
+      # still runs both.
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: llm-agent
+                topologyKey: kubernetes.io/hostname
       containers:
         - name: llm-agent
           image: europe-west1-docker.pkg.dev/llm-voice/containers/llm-agent/llm-agent:beta
