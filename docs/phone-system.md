@@ -180,6 +180,8 @@ The edge also reports addresses it cooled or banned (`source_cooling`, `source_b
 | `address` | Where it came from. For `binding_contested`, the newest of the two addresses |
 | `otherAddress` | For `binding_contested`, the other address. Otherwise null |
 | `occurredAt`, `at` | When it happened, and when the event was sent |
+| `phoneLabel` | The phone's label as `GET /phones/{id}` gives it, read when the event is sent, up to 100 characters. Null when the phone is gone or the read fails. Not signed |
+| `lineLabel` | The line as a person sees it: the extension's number and name, such as `201 Reception`, or `Other`. Read when the event is sent, up to 100 characters. Null for `wrong_device`, when the line or phone is gone, or when the read fails. Not signed |
 | `lastToday` | True on the organisation's fifth alarm of this kind today: more are kept and not sent until tomorrow. False on the others. A retry keeps the value of its first send |
 
 The limit of five is for each organisation and kind, over all its lines, so an office whose every line trips at once sends five emails, not one for each line. The decision takes a lock for the organisation, kind and day, so two reports at once still send at most five, and only one marked last. The server logs a warning once when an organisation reaches it.

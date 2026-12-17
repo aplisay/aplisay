@@ -59,6 +59,8 @@ describe('the alarm event', () => {
       otherAddress: '198.51.100.1',
       occurredAt: null,
       lastToday: false,
+      phoneLabel: null,
+      lineLabel: null,
       day: '2026-12-17',
       at: at.toISOString(),
       hash: signPhoneAlarm({ hashKey: 'k', organisationId: 'org-1', kind: 'binding_contested', subject: 'acct-1', day: '2026-12-17' }),
@@ -424,6 +426,84 @@ describe('phone line alarms', () => {
       { replacements: { org: orgs.b }, type: 'SELECT' },
     );
     expect(taken).toBe(1);
+  });
+
+  test('an alarm carries the phone\'s label and the line\'s number and name as they are when it is sent', async () => {
+    const [first] = made.lines;
+    await db.PbxLockout.destroy({ where: { kind: 'binding_contested', subject: first.accountId } });
+    await lockouts.storeLockouts({
+      node, lockouts: [row({ kind: 'binding_contested', registrationId: first.accountId, address: '203.0.113.9', otherAddress: '198.51.100.1' })],
+    }, { log, notify });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ phoneLabel: 'Ada desk', lineLabel: expect.stringMatching(/^(130 Ada Byron|200 Sales|201 Support|202 Accounts)$/) });
+    const shown = (await ok(get('ownerA', `/phones/${made.phone.id}`))).lines.find((line) => line.id === first.line.id);
+    expect(sent[0].lineLabel).toBe(`${shown.number} ${shown.number === '130' ? 'Ada Byron' : { 200: 'Sales', 201: 'Support', 202: 'Accounts' }[shown.number]}`);
+  });
+
+  test('a wrong_device alarm names the phone and no line', async () => {
+    const long = 'L'.repeat(60);
+    await db.Phone.update({ label: long }, { where: { id: made.phone.id } });
+    try {
+      const subject = made.phone.device.id;
+      await db.PbxLockout.destroy({ where: { kind: 'wrong_device', subject } });
+      await db.PbxLockout.create({
+        node, sourceId: String(nextId++), kind: 'wrong_device', organisationId: orgs.a, phoneId: made.phone.id, deviceId: subject,
+        subject, address: '192.0.2.44', occurredAt: new Date(),
+      });
+      await lockouts.sweepPhoneAlarms({ log, notify });
+      const alarm = sent.find((one) => one.kind === 'wrong_device');
+      expect(alarm.phoneLabel).toBe(long);
+      expect(alarm.lineLabel).toBeNull();
+    } finally {
+      await db.Phone.update({ label: 'Ada desk' }, { where: { id: made.phone.id } });
+    }
+  });
+
+  test('a line label is cut to 100 characters', async () => {
+    const [, second] = made.lines;
+    const line = await db.Line.findByPk(second.line.id);
+    const extension = await db.Extension.findByPk(line.extensionId);
+    const entry = await db.DirectoryEntry.findByPk(extension.entryId);
+    const before = entry.name;
+    await entry.update({ name: 'N'.repeat(120) });
+    try {
+      const subject = second.accountId;
+      await db.PbxLockout.destroy({ where: { kind: 'account_locked', subject } });
+      await lockouts.storeLockouts({ node, lockouts: [row({ registrationId: subject })] }, { log, notify });
+      const alarm = sent.find((one) => one.subject === subject);
+      expect(alarm.lineLabel).toBe(`${extension.number} ${'N'.repeat(120)}`.slice(0, 100));
+      expect(alarm.lineLabel).toHaveLength(100);
+    } finally {
+      await entry.update({ name: before });
+    }
+  });
+
+  test('a phone deleted since the event, or a failed read, gives no names and still sends the alarm', async () => {
+    const gone = (await ok(post('ownerA', '/phones', { kind: 'deskphone', mac: mac(9), model: 'D735', label: 'Gone desk', people: [made.ada.id] }), 201)).phone;
+    const [{ accountId }] = await lineAccounts(gone);
+    const reported = row({ registrationId: accountId });
+    // Kept and decided while the phone exists, sent after it is deleted.
+    notify.answer = false;
+    const at = new Date();
+    await lockouts.storeLockouts({ node, lockouts: [reported] }, { log, notify, now: at });
+    await db.Phone.update({ removedAt: new Date() }, { where: { id: gone.id } });
+    notify.answer = true;
+    await lockouts.sweepPhoneAlarms({ log, notify, now: new Date(at.valueOf() + MINUTE + 1000) });
+    const tries = sent.filter((alarm) => alarm.subject === accountId);
+    expect(tries.map((alarm) => [alarm.phoneLabel, alarm.lineLabel])).toEqual([['Gone desk', expect.any(String)], [null, null]]);
+
+    const failRead = jest.spyOn(db.Phone, 'findOne').mockRejectedValueOnce(new Error('read failed'));
+    try {
+      const subject = randomUUID();
+      await db.PbxLockout.create({
+        // Not account_locked: this organisation has had its five of those today.
+        node, sourceId: String(nextId++), kind: 'binding_contested', organisationId: orgs.a, phoneId: made.phone.id, subject, occurredAt: new Date(),
+      });
+      await lockouts.sweepPhoneAlarms({ log, notify });
+      expect(sent.find((alarm) => alarm.subject === subject)).toMatchObject({ phoneLabel: null, lineLabel: null });
+    } finally {
+      failRead.mockRestore();
+    }
   });
 
   // Last: a step switched off stays off in this process.
