@@ -1,0 +1,69 @@
+# A pool of voiceblender engines of their own, for call control (the phone
+# system), apart from the Pipecat pods that take agent calls by sipbridge.
+# Layer it on overlays/voiceblender.
+#
+# - Its own namespace, pipecat-engine, so it can sit beside the pipecat
+#   namespace on one cluster.
+# - Only on nodes labelled aplisay.com/pipecat-engine=true, which carry a
+#   taint of the same key so that nothing else lands there:
+#
+#       kubectl label node <node> aplisay.com/pipecat-engine=true
+#       kubectl taint node <node> aplisay.com/pipecat-engine=true:NoSchedule
+#
+# - No load balancer: callctl and sipedge reach each engine by the headless
+#   Service pipecat-engine, and the SBC by each node's address. Leave
+#   components/webrtc-do out of a target that uses this.
+# - The engine checks every TLS certificate: start.sh refuses
+#   SIP_TLS_INSECURE_SKIP_VERIFY on. Give it the SBC's CA (ConfigMap sbc-ca).
+#
+# A target that uses it also wants the drain hook and the engine's API token
+# (components/engine-api-token), and its own firewall for the audio ports.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+namespace: pipecat-engine
+
+patches:
+  - target:
+      version: v1
+      kind: Service
+      name: pipecat-sip
+    patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: pipecat-sip
+  - target:
+      version: v1
+      kind: ConfigMap
+      name: voiceblender-config
+    patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: voiceblender-config
+      data:
+        # start.sh refuses SIP_TLS_INSECURE_SKIP_VERIFY on.
+        ENGINE_TLS_CHECKS_REQUIRED: "true"
+  - target:
+      group: apps
+      version: v1
+      kind: DaemonSet
+      name: pipecat-sip
+    patch: |-
+      apiVersion: apps/v1
+      kind: DaemonSet
+      metadata:
+        name: pipecat-sip
+      spec:
+        template:
+          spec:
+            nodeSelector:
+              aplisay.com/pipecat-engine: "true"
+              # Not on the Pipecat pool's nodes.
+              aplisay.com/pipecat-sip: null
+            tolerations:
+              - key: aplisay.com/pipecat-engine
+                operator: Exists
+                effect: NoSchedule

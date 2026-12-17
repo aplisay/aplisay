@@ -61,3 +61,28 @@ def test_a_ca_file_set_by_hand_is_kept(ca_start):
     code, out = run(True, SIP_TLS_CA_FILE="/etc/own/ca.pem")
     assert code == 0, out
     assert "SIP_TLS_CA_FILE=/etc/own/ca.pem" in out
+
+
+# components/engine-pool sets ENGINE_TLS_CHECKS_REQUIRED.
+
+
+@pytest.mark.parametrize("with_ca", [False, True])
+def test_the_engine_pool_refuses_checks_off(ca_start, with_ca):
+    run, _ = ca_start
+    assert_refused(
+        run(with_ca, ENGINE_TLS_CHECKS_REQUIRED="true", SIP_TLS_INSECURE_SKIP_VERIFY="yes"),
+        "this pool checks every certificate",
+    )
+
+
+def test_the_engine_pool_starts_with_checks_on(ca_start):
+    run, _ = ca_start
+    code, out = run(True, ENGINE_TLS_CHECKS_REQUIRED="true")
+    assert code == 0, out
+
+
+def test_the_engine_pool_component_requires_checks():
+    from test_voiceblender_start_script import OVERLAY
+
+    text = (OVERLAY.parent.parent / "components" / "engine-pool" / "kustomization.yaml").read_text()
+    assert 'ENGINE_TLS_CHECKS_REQUIRED: "true"' in text
