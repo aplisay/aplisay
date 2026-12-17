@@ -466,6 +466,9 @@ components:
          * `metadata` parameters are used to pass per call or invocation variant data to the function, the `from` field is a text key to the metadata object.
 
         `static` and `metadata` parameters are not seen by the LLM (unless a function call returns them in it's results), but are added to the function call after dispatch by the LLM.
+
+        A parameter with no `source` is `generated`. The `number` of a builtin `transfer` function must say `static` or `metadata`:
+        a new agent, or a new or changed `transfer` function, whose `number` has any other source or none is refused.
       properties:
         properties:
          type: object
@@ -1761,7 +1764,7 @@ components:
                 - The transfer function will only be available to telephone agents when outbound calling or SIP redirects are enabled for the provider trunk
                 - The `number` parameter can only be specified as either `static` or `metadata` (e.g. from `aplisay.transferNumber` metadata).
                   `metadata` supports arbitrary-depth dot paths, so you can also reference tool call outputs primed into `metadata.toolsCalls` (e.g. `toolsCalls.lookupDirectory.result.transferNumber`).
-                - For anti-fraud reasons, it is not possible to use a LLM `generated` parameter as the number to transfer a call to
+                - The model never chooses the number to transfer to. A `number` with source `generated`, or with no `source`, is refused when the agent is saved. An agent saved before this rule keeps such a function until it is changed: on LiveKit the worker logs a warning with the agent id on each such transfer, and refuses it when `LIVEKIT_REFUSE_MODEL_TRANSFER_NUMBER` is `true` (the next release makes that the default). Pipecat refuses it at call time
                 - Only one transfer can be in progress at a time. If a transfer is already in progress, subsequent transfer requests will return `FAILED`
                 - By default, transfers automatically choose between bridging and SIP REFER based on trunk/endpoint capabilities. This applies both to blind transfers and to the finalisation hop of consultative transfers (when the agent connects the caller to the consulted target). Use `forceBridged: true` to override this and always use bridging, or `forceRefer: true` to use SIP REFER on a call that may use it (see `forceRefer` above). If both are supplied, `forceRefer` wins. These per-transfer flags take precedence over any trunk (`forceReferTransfer`) or registration (`bridged_transfer`) endpoint defaults.
                 - For calls that originate from a **WebRTC / browser** participant, transfers are always bridged: the platform dials the target and relays media inside the worker (there is no SIP dialog to REFER), so `forceRefer` is ignored. Both `blind` and `consultative` operations are supported. Because a browser call has no inbound trunk, `callerId` is **required** for these transfers and must be a number owned by your organisation with outbound calling enabled — its trunk is used as the egress path.

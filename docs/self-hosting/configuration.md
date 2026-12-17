@@ -121,6 +121,7 @@ LiveKit Cloud or a self-hosted LiveKit server. Unset means the livekit models ar
 | `TRANSCRIPT_USER_TIME` | LiveKit, Pipecat |  | Set to arrival to time a caller's transcript row by when the text arrived rather than when speech started. |
 | `GOOGLE_SECRETENV_PATH` | LiveKit, Pipecat |  | Google Secret Manager path (projects/<n>/secrets/<name>) the image reads a secretenv pair from at start. Optional. |
 | `SECRETENV_FETCH_ATTEMPTS` | LiveKit | `3` | Attempts to read the secretenv pair from Secret Manager. |
+| `LIVEKIT_REFUSE_MODEL_TRANSFER_NUMBER` | LiveKit | `false` | true: refuse a transfer whose number the model supplies (a transfer function whose number has no static or metadata source). Unset: allow it and log a warning with the agent id. The next release turns this on. |
 
 ## LiveKit pipeline defaults
 
