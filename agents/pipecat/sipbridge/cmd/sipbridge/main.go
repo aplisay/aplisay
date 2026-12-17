@@ -127,6 +127,7 @@ func main() {
 		BindIP:        cfg.SIPBindIP,
 		AuthUsername:  cfg.SIPAuthUsername,
 		AuthPassword:  cfg.SIPAuthPassword,
+		Outbound:      cfg.SIPOutbound,
 		FromDomain:    cfg.SIPFromDomain,
 		TraceEnabled:  cfg.SIPTraceEnabled,
 	})
