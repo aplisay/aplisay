@@ -5,6 +5,11 @@
 Tells the worker to refuse new calls from call control (``POST /drain``),
 then waits until it has no live call, for at most ``LIFECYCLE_DRAIN_SECONDS``.
 Always exits 0: a hook that fails only makes the kubelet kill the pod sooner.
+
+Beside a voiceblender with drain mode (``VOICEBLENDER_BASE_URL``, and the
+engine answers ``/health/live``) the worker is not told to refuse: the
+engine's own hook stops new calls, and a call that call control hands over
+is already on this engine, which no other worker can serve.
 """
 
 # Standard library only: the hook runs under the image's own python, not in
@@ -30,6 +35,13 @@ def _live_calls(base: str) -> int:
         return int(json.load(response)["live_calls"])
 
 
+def _engine_drains(engine: str) -> bool:
+    """Whether the engine at ``engine`` has drain mode: its ``/health/live``
+    names a status. One before v1.0.0 answers 404."""
+    with urllib.request.urlopen(f"{engine}/health/live", timeout=3) as response:
+        return bool(json.load(response).get("status"))
+
+
 def wait_for_calls(
     base: str,
     limit: float,
@@ -39,13 +51,24 @@ def wait_for_calls(
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
     say: Callable[[str], None] = lambda line: print(line, flush=True),
+    engine: str = "",
+    engine_drains: Callable[[str], bool] = _engine_drains,
 ) -> str:
     """Returns why the wait ended: ``empty``, ``no_reading`` or ``deadline``."""
-    try:
-        post_drain(base)
-        say("preStop: the worker refuses new calls from call control")
-    except Exception as e:  # noqa: BLE001
-        say(f"preStop: could not tell the worker to drain ({e})")
+    drains = False
+    if engine:
+        try:
+            drains = engine_drains(engine)
+        except Exception:  # noqa: BLE001
+            drains = False
+    if drains:
+        say("preStop: the engine drains itself; the worker still takes calls it has")
+    else:
+        try:
+            post_drain(base)
+            say("preStop: the worker refuses new calls from call control")
+        except Exception as e:  # noqa: BLE001
+            say(f"preStop: could not tell the worker to drain ({e})")
     deadline = clock() + limit
     say("preStop: waiting for live calls to end")
     while clock() < deadline:
@@ -65,7 +88,12 @@ def wait_for_calls(
 
 def main() -> None:
     base = f"http://127.0.0.1:{os.environ.get('PORT', '8082')}"
-    wait_for_calls(base, float(os.environ.get("LIFECYCLE_DRAIN_SECONDS", "1200")))
+    engine = (os.environ.get("VOICEBLENDER_BASE_URL") or "").rstrip("/")
+    if os.environ.get("SIP_GATEWAY") != "voiceblender":
+        engine = ""
+    wait_for_calls(
+        base, float(os.environ.get("LIFECYCLE_DRAIN_SECONDS", "1200")), engine=engine
+    )
     sys.exit(0)
 
 

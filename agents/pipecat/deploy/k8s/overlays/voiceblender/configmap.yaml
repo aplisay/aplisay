@@ -54,9 +54,24 @@ data:
   DEEPGRAM_MIP_OPT_OUT: "true"
   LOG_LEVEL: "info"
 
+  # Drain mode (v1.0.0 and later). The preStop hook (scripts/drain.sh) asks
+  # for a drain and holds the pod; while it drains, the engine answers a new
+  # INVITE with 503 and serves the calls it has.
+  # 0: no Retry-After on those 503s. A peer that obeys one may hold back the
+  # BYE or re-INVITE of a call that is still up.
+  DRAIN_RETRY_AFTER_SECONDS: "0"
+  # 0: the drain has no limit of its own. The hook holds the one limit,
+  # ENGINE_DRAIN_SECONDS.
+  DRAIN_TIMEOUT_SECONDS: "0"
+  DRAIN_EMPTY_GRACE_SECONDS: "5"
+  # After SIGTERM, the time the engine has to end each leg with a BYE and
+  # upload each recording.
+  SHUTDOWN_TIMEOUT_SECONDS: "120"
+
   # Not voiceblender's. The port of its API, which listens on the node's
   # private address only.
   ENGINE_API_PORT: "8080"
-  # How long a pod with calls is held when it is told to stop. Keep it under
-  # the DaemonSet's terminationGracePeriodSeconds (1260).
+  # How long a pod with calls is held when it is told to stop. The
+  # DaemonSet's terminationGracePeriodSeconds (1380, in daemonset.yaml) must
+  # cover this plus SHUTDOWN_TIMEOUT_SECONDS and a margin.
   ENGINE_DRAIN_SECONDS: "1200"

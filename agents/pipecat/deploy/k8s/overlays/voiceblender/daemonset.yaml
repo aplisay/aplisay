@@ -12,6 +12,9 @@ metadata:
 spec:
   template:
     spec:
+      # ENGINE_DRAIN_SECONDS (1200) + SHUTDOWN_TIMEOUT_SECONDS (120) + 60.
+      # The base's 1260 would kill the engine during its ordered stop.
+      terminationGracePeriodSeconds: 1380
       initContainers:
         # voiceblender will not start its TLS listener without a certificate
         # and cannot make one. This makes a self-signed pair, which start.sh
@@ -97,12 +100,14 @@ spec:
             initialDelaySeconds: 5
             periodSeconds: 10
           # Kubernetes runs preStop per container and sends each its SIGTERM
-          # when its own hook returns. Without this, voiceblender would hang
-          # every call up while the worker was still waiting for them to end.
+          # when its own hook returns. The hook drains the engine, so no new
+          # call arrives while the pod waits, and holds the pod until it is
+          # drained. On an engine with no drain mode it holds while there
+          # are legs.
           lifecycle:
             preStop:
               exec:
-                command: ["/etc/node-meta/busybox", "sh", "/opt/voiceblender-scripts/wait-for-calls.sh"]
+                command: ["/etc/node-meta/busybox", "sh", "/opt/voiceblender-scripts/drain.sh"]
           volumeMounts:
             - name: node-meta
               mountPath: /etc/node-meta

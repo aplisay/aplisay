@@ -478,3 +478,37 @@ def test_the_hook_gives_up_at_the_limit():
 
 def test_the_hook_does_not_wait_for_a_worker_that_has_gone():
     assert _drain([OSError("refused")])[0] == "no_reading"
+
+
+def _drain_beside(engine_answer):
+    posted, said = [], []
+
+    def engine_drains(url):
+        assert url == "http://engine:8080"
+        if isinstance(engine_answer, Exception):
+            raise engine_answer
+        return engine_answer
+
+    result = drain.wait_for_calls(
+        "http://worker",
+        60.0,
+        post_drain=posted.append,
+        live_calls=lambda base: 0,
+        sleep=lambda seconds: None,
+        clock=lambda: 0.0,
+        say=said.append,
+        engine="http://engine:8080",
+        engine_drains=engine_drains,
+    )
+    return result, posted
+
+
+def test_beside_an_engine_that_drains_the_worker_keeps_taking_its_calls():
+    # The engine's own hook stops new calls. A hand-over is for a call
+    # already on this engine, which only this worker can serve.
+    assert _drain_beside(True) == ("empty", [])
+
+
+@pytest.mark.parametrize("answer", [False, OSError("404 Not Found")])
+def test_beside_an_engine_with_no_drain_mode_the_worker_refuses(answer):
+    assert _drain_beside(answer) == ("empty", ["http://worker"])
