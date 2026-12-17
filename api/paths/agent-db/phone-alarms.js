@@ -23,8 +23,9 @@ export default function (logger) {
   };
   sweep.apiDoc = {
     summary: 'Take in refused phone fetches, try failed alarms again, and delete old alarm rows (internal).',
-    description: 'One slice: at most `limit` of each. A fetch refused because the certificate names another phone becomes a '
-      + '`wrong_device` row and raises its alarm. An alarm whose send failed is tried again once its retry time has passed. '
+    description: 'One slice: at most `limit` of each. A fetch refused in the last two days because the certificate names another '
+      + 'phone becomes a `wrong_device` row and raises its alarm. A row whose alarm was never decided, because the server stopped '
+      + 'or the decision failed, is raised. An alarm whose send failed is tried again once its retry time has passed. '
       + 'Rows older than `PBX_LOCKOUT_KEEP_DAYS` are deleted. `done` is false while any part had more to do: call again. '
       + 'Answers 503 `pbx_lockouts_not_ready` before the database upgrade.',
     operationId: 'sweepPhoneAlarms',
@@ -50,6 +51,7 @@ export default function (logger) {
               properties: {
                 done: { type: 'boolean' },
                 takenIn: { type: 'integer' },
+                raised: { type: 'integer', description: 'Alarms that were cut short before they were decided, raised now.' },
                 retried: { type: 'integer' },
                 deleted: { type: 'integer' },
               },

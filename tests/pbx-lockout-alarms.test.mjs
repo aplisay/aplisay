@@ -5,6 +5,7 @@
  * through the real routes and token check on the test database.
  */
 import { randomUUID } from 'node:crypto';
+import { jest } from '@jest/globals';
 import fs from 'node:fs';
 import http from 'node:http';
 import express from 'express';
@@ -57,6 +58,7 @@ describe('the alarm event', () => {
       address: '203.0.113.9',
       otherAddress: '198.51.100.1',
       occurredAt: null,
+      lastToday: false,
       day: '2026-12-17',
       at: at.toISOString(),
       hash: signPhoneAlarm({ hashKey: 'k', organisationId: 'org-1', kind: 'binding_contested', subject: 'acct-1', day: '2026-12-17' }),
@@ -359,6 +361,69 @@ describe('phone line alarms', () => {
     expect(member.lines[0].registeredFrom).toBeNull();
     expect((await ok(get('memberA', '/phones'))).phones.find((phone) => phone.id === made.phone.id).lines[0].registeredFrom).toBeNull();
     expect((await ok(get('memberA', `/phones/${made.phone.id}/lines`))).lines[0].registeredFrom).toBeNull();
+  });
+
+  test('an alarm cut short before it was decided is raised by the sweep, once', async () => {
+    const [, , third] = made.lines;
+    const locked = row({ registrationId: third.accountId });
+    const failOnce = jest.spyOn(db.PbxLockout.sequelize, 'transaction').mockRejectedValueOnce(new Error('connection lost'));
+    try {
+      await lockouts.storeLockouts({ node, lockouts: [locked] }, { log, notify });
+    } finally {
+      failOnce.mockRestore();
+    }
+    expect(sent).toEqual([]);
+    // The edge sends the batch again: a duplicate, which raises nothing.
+    expect(await lockouts.storeLockouts({ node, lockouts: [locked] }, { log, notify })).toMatchObject({ stored: 0, duplicates: 1 });
+    expect(sent).toEqual([]);
+    expect(await lockouts.sweepPhoneAlarms({ log, notify })).toMatchObject({ raised: 1 });
+    expect(sent.map((alarm) => [alarm.kind, alarm.lineId, alarm.lastToday])).toEqual([['account_locked', third.line.id, false]]);
+    expect(await lockouts.sweepPhoneAlarms({ log, notify })).toMatchObject({ raised: 0 });
+    expect(sent).toHaveLength(1);
+  });
+
+  test('an organisation gets at most five alarms of a kind a day, the fifth marked last, even from two sweeps at once', async () => {
+    const warnings = [];
+    const watch = { ...log, warn: (fields, message) => warnings.push(message) };
+    const at = new Date();
+    // Eight lines of organisation b, each with a binding_contested row the edge reported and that was never decided.
+    await db.PbxLockout.bulkCreate(Array.from({ length: 8 }, (_, i) => ({
+      node, sourceId: String(nextId++), kind: 'binding_contested', organisationId: orgs.b, registrationId: randomUUID(),
+      subject: randomUUID(), address: '203.0.113.9', otherAddress: '198.51.100.1', occurredAt: new Date(at.valueOf() - i * 1000),
+    })));
+    await Promise.all([
+      lockouts.sweepPhoneAlarms({ log: watch, notify, now: at }),
+      lockouts.sweepPhoneAlarms({ log: watch, notify, now: at }),
+    ]);
+    const forB = sent.filter((alarm) => alarm.organisationId === orgs.b);
+    expect(forB).toHaveLength(5);
+    expect(forB.filter((alarm) => alarm.lastToday)).toHaveLength(1);
+    expect(new Set(forB.map((alarm) => alarm.subject)).size).toBe(5);
+    expect(warnings.filter((message) => /day's limit/.test(message))).toHaveLength(1);
+    // Every row is kept and decided: nothing more of that kind today, and the sweep raises none again.
+    expect(await db.PbxLockout.count({ where: { organisationId: orgs.b, kind: 'binding_contested', alarmDecidedAt: null } })).toBe(0);
+    expect(await db.PbxLockout.count({ where: { organisationId: orgs.b, kind: 'binding_contested' } })).toBe(8);
+    expect((await lockouts.sweepPhoneAlarms({ log, notify, now: at })).raised).toBe(0);
+    expect(sent.filter((alarm) => alarm.organisationId === orgs.b)).toHaveLength(5);
+  });
+
+  test('a retry of an alarm already taken does not count again, and keeps its mark', async () => {
+    const at = new Date();
+    notify.answer = false;
+    const subject = randomUUID();
+    await db.PbxLockout.create({
+      node, sourceId: String(nextId++), kind: 'account_locked', organisationId: orgs.b, subject, address: '203.0.113.7', occurredAt: at,
+    });
+    await lockouts.sweepPhoneAlarms({ log, notify, now: at });
+    notify.answer = true;
+    await lockouts.sweepPhoneAlarms({ log, notify, now: new Date(at.valueOf() + MINUTE + 1000) });
+    const tries = sent.filter((alarm) => alarm.subject === subject);
+    expect(tries.map((alarm) => [alarm.attempt, alarm.lastToday])).toEqual([[1, false], [2, false]]);
+    const [{ taken }] = await db.PbxLockout.sequelize.query(
+      "SELECT count(*)::int AS taken FROM pbx_lockouts WHERE organisation_id = :org AND kind = 'account_locked' AND notice_day IS NOT NULL",
+      { replacements: { org: orgs.b }, type: 'SELECT' },
+    );
+    expect(taken).toBe(1);
   });
 
   // Last: a step switched off stays off in this process.

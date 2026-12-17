@@ -170,7 +170,7 @@ The SIP edge (sipedge) and the provisioning service see things about a desk phon
 
 The edge also reports addresses it cooled or banned (`source_cooling`, `source_banned`, `ban_withheld`, `feed_listed`). They are kept, and name no line.
 
-**The alarm.** Each of the three kinds above, on a desk phone line or phone, sends one `phoneLineAlarm` event a day for each kind and line (or phone, for `wrong_device`) to the organisation's billing callback (`billingConfig.callbackUrl`). The front end sends the email to the organisation's admins and to the operator. The event is signed with the callback's `hashKey`: HMAC-SHA256 over `hashKey|organisationId|phoneLineAlarm|kind|subject|day`, where `subject` is the line's account id, or the device id for `wrong_device`, and `day` is the UTC day. Its fields:
+**The alarm.** Each of the three kinds above, on a desk phone line or phone, sends one `phoneLineAlarm` event a day for each kind and line (or phone, for `wrong_device`), and at most five of a kind a day for the organisation, to the organisation's billing callback (`billingConfig.callbackUrl`). The front end sends the email to the organisation's admins and to the operator. The event is signed with the callback's `hashKey`: HMAC-SHA256 over `hashKey|organisationId|phoneLineAlarm|kind|subject|day`, where `subject` is the line's account id, or the device id for `wrong_device`, and `day` is the UTC day. Its fields:
 
 | Field | |
 |---|---|
@@ -180,6 +180,9 @@ The edge also reports addresses it cooled or banned (`source_cooling`, `source_b
 | `address` | Where it came from. For `binding_contested`, the newest of the two addresses |
 | `otherAddress` | For `binding_contested`, the other address. Otherwise null |
 | `occurredAt`, `at` | When it happened, and when the event was sent |
+| `lastToday` | True on the organisation's fifth alarm of this kind today: more are kept and not sent until tomorrow. False on the others. A retry keeps the value of its first send |
+
+The limit of five is for each organisation and kind, over all its lines, so an office whose every line trips at once sends five emails, not one for each line. The decision takes a lock for the organisation, kind and day, so two reports at once still send at most five, and only one marked last. The server logs a warning once when an organisation reaches it.
 
 If the send fails it is tried again after a minute, then 2, 4 and 8 minutes, up to an hour between tries, until it is sent or the day ends: by the next row of the same kind and line, or by the sweep below. The server also logs `phone alarm: raised` at warning level, for the operator's log alerts.
 
@@ -187,9 +190,9 @@ If the send fails it is tried again after a minute, then 2, 4 and 8 minutes, up 
 
 **Cutting a line off.** Wipe the phone (`POST /phones/{phoneId}/wipe`): every line of it gets a new credential nobody holds, and the phone must be provisioned again.
 
-**Keeping the rows.** Rows are kept `PBX_LOCKOUT_KEEP_DAYS` days. `POST /api/agent-db/phone-alarms` (internal, `x-shared-token`) does one slice: it turns new `wrong_device` fetches into rows and alarms, tries failed alarms again, and deletes rows past their time, at most `limit` (200) of each. It answers `done: false` while there is more: call it again. Run it every few minutes. Erasing a call does not touch these rows: they name lines, not calls.
+**Keeping the rows.** Rows are kept `PBX_LOCKOUT_KEEP_DAYS` days. `POST /api/agent-db/phone-alarms` (internal, `x-shared-token`) does one slice: it turns `wrong_device` fetches of the last two days into rows and alarms, raises the alarm of any row whose alarm was never decided (the server stopped, or the decision failed, after the row was kept), tries failed alarms again, and deletes rows past their time, at most `limit` (200) of each. A row the once-a-day rule or the limit of five left out is decided, and never raised later. It answers `done: false` while there is more: call it again. Run it every few minutes. Erasing a call does not touch these rows: they name lines, not calls.
 
-**Deploying it.** Schema 85 (`tools/agent-admin.js upgrade-db`), then a restart. Until then the route answers 503 and the edge keeps its rows. Then set `SIPEDGE_LOCKOUT_TOKEN` here and the same token, with `SIPEDGE_LOCKOUT_URL` pointing at the route, in sipedge's settings.
+**Deploying it.** Schema 85 (`tools/agent-admin.js upgrade-db`), which also adds a partial index on `device_fetch_logs` for the sweep, then a restart. Until then the route answers 503 and the edge keeps its rows. Then set `SIPEDGE_LOCKOUT_TOKEN` here and the same token, with `SIPEDGE_LOCKOUT_URL` pointing at the route, in sipedge's settings.
 
 ## Internal routes for call control
 
