@@ -187,6 +187,7 @@ How the Pipecat worker reaches the phone network.
 | `VOICEBLENDER_WORKER_WS_BASE` | Pipecat | `ws://pipecat-worker:8082` | WebSocket base URL Voiceblender uses to reach the worker. |
 | `VOICEBLENDER_VSI_TOKEN` | Pipecat |  | Token for the Voiceblender event subscription. Falls back to VOICEBLENDER_API_KEY. Secret. |
 | `VOICEBLENDER_INBOUND` | Pipecat | `events` | Who acts on a ringing call in: `events` (the worker itself) or `dispatch` (call control, which then hands the call to the worker). |
+| `VOICEBLENDER_ENGINE_TRUNK` | Pipecat |  | `1`: Voiceblender holds PIPECAT_SIP_USERNAME and PIPECAT_SIP_PASSWORD as a trunk, and a leg to PIPECAT_SIP_OUTBOUND names the trunk in place of sending them. A leg that cannot have the trunk sends them as before. Needs all three PIPECAT_SIP_* settings. |
 | `DAILY_API_KEY` | Pipecat |  | Daily API key (SIP_GATEWAY=daily). Secret. |
 | `DAILY_API_URL` | Pipecat | `https://api.daily.co/v1` | Daily API URL. |
 

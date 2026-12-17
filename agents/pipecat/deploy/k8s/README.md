@@ -433,6 +433,14 @@ With call control in front of the engine, set `VOICEBLENDER_INBOUND=dispatch`
 on the worker: see
 [voiceblender-integration.md](../../../../docs/voiceblender-integration.md#behind-call-control).
 
+`VOICEBLENDER_ENGINE_TRUNK=1` has the engine hold `PIPECAT_SIP_USERNAME` and
+`PIPECAT_SIP_PASSWORD` as an `ip_ip` trunk, made when the worker connects to
+it. A leg to `PIPECAT_SIP_OUTBOUND` then names the trunk and carries no
+credentials. A leg that cannot have the trunk within 1.5 seconds, or that
+goes anywhere else, carries them as before. Anyone who can reach the engine's
+API can use the trunk, so keep that API closed to all but the worker and call
+control.
+
 ### Speech to Deepgram
 
 The engine sends speech to Deepgram only when a request asks it to:

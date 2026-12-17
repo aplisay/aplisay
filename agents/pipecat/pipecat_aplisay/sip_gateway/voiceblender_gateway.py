@@ -92,6 +92,7 @@ from .base import (
     collect_sip_headers,
     normalise_display_name,
 )
+from .engine_trunk import HeldTrunk, HeldTrunkSpec
 
 
 # ---------------------------------------------------------------------------
@@ -283,9 +284,6 @@ class _VbGatewaySession(GatewaySession):
             "app_id": self._gateway.app_id,
             "custom_data": {"bridge_of": self.leg_id},
         }
-        auth = self._gateway._sip_auth(body["to"], req.b2bua_gateway_ip)
-        if auth:
-            body["auth"] = auth
         # No SRTP offer of our own here: this leg's answer is not waited for,
         # so a far end that refuses SRTP could not be dialled again.
         if req.srtp is False:
@@ -294,7 +292,7 @@ class _VbGatewaySession(GatewaySession):
             original_leg_id=self.leg_id, target=req.destination, mode="dial_bridge"
         ).info("voiceblender transfer (native dial+bridge): dialing target")
 
-        resp = await self._gateway._post_leg(body)
+        resp = await self._gateway._post_out_leg(body, b2bua=req.b2bua_gateway_ip)
         new_leg_id = (resp or {}).get("id") or (resp or {}).get("leg_id")
         if not new_leg_id:
             raise RuntimeError(
@@ -382,9 +380,6 @@ class _VbGatewaySession(GatewaySession):
             "app_id": self._gateway.app_id,
             "custom_data": {"consult_of": self.leg_id},
         }
-        auth = self._gateway._sip_auth(body["to"])
-        if auth:
-            body["auth"] = auth
         route = _srtp_route(req.aplisay_id, req.registration_endpoint_id, body["to"])
         body["srtp"] = self._gateway._offers_srtp(req.srtp, route)
         logger.bind(
@@ -394,7 +389,7 @@ class _VbGatewaySession(GatewaySession):
         ).info("voiceblender consultative: dialing third party")
 
         try:
-            resp = await self._gateway._post_leg(body, refused=refused)
+            resp = await self._gateway._post_out_leg(body, refused=refused)
         except Exception:
             self._gateway.clear_consult_session(consult_session_id)
             raise
@@ -719,6 +714,25 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
         self.sip_username = os.environ.get("PIPECAT_SIP_USERNAME")
         self.sip_password = os.environ.get("PIPECAT_SIP_PASSWORD")
         self.sip_from_domain = os.environ.get("PIPECAT_SIP_FROM_DOMAIN")
+        # VOICEBLENDER_ENGINE_TRUNK: the engine holds the credentials as a
+        # trunk, and a leg to the SBC names it in place of sending them.
+        self.held_trunk: Optional[HeldTrunk] = None
+        self._warm_task: Optional[asyncio.Task] = None
+        if (os.environ.get("VOICEBLENDER_ENGINE_TRUNK") or "").strip().lower() in ("1", "true", "yes", "on"):
+            if not (self.outbound_sbc and self.sip_username and self.sip_password):
+                raise RuntimeError(
+                    "VOICEBLENDER_ENGINE_TRUNK needs PIPECAT_SIP_OUTBOUND, "
+                    "PIPECAT_SIP_USERNAME and PIPECAT_SIP_PASSWORD"
+                )
+            self.held_trunk = HeldTrunk(
+                HeldTrunkSpec(
+                    owner="pipecat",
+                    peer=f"sip:{_strip_sip_scheme(self.outbound_sbc)}",
+                    username=self.sip_username,
+                    password=self.sip_password,
+                ),
+                lambda *a, **k: self._call_api(*a, **k),
+            )
 
         mode = (os.environ.get("VOICEBLENDER_INBOUND") or INBOUND_EVENTS).strip().lower()
         if mode not in (INBOUND_EVENTS, INBOUND_DISPATCH):
@@ -1112,18 +1126,17 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
             # Carry our call id through so it shows up downstream for correlation.
             "custom_data": {"aplisay_call_id": params.call_id},
         }
-        auth = self._sip_auth(
-            to_uri, params.b2bua_gateway_ip if params.registration_endpoint_id else None
-        )
-        if auth:
-            body["auth"] = auth
         # SRTP unless the trunk forbids it, as sipbridge offers it.
         route = _srtp_route(params.aplisay_id, params.registration_endpoint_id, to_uri)
         body["srtp"] = self._offers_srtp(params.srtp, route)
 
         leg_id: Optional[str] = None
         try:
-            resp = await self._post_leg(body, refused=refused)
+            resp = await self._post_out_leg(
+                body,
+                refused=refused,
+                b2bua=params.b2bua_gateway_ip if params.registration_endpoint_id else None,
+            )
             leg_id = (resp or {}).get("id") or (resp or {}).get("leg_id")
             if not leg_id:
                 raise RuntimeError(
@@ -1296,6 +1309,25 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
             del body["srtp"]
             return await self._call_api("POST", "/v1/legs", body)
 
+    async def _post_out_leg(
+        self,
+        body: dict[str, Any],
+        *,
+        refused: Optional[BaseException] = None,
+        b2bua: Optional[str] = None,
+    ) -> Any:
+        """``POST /v1/legs`` for a leg out, with the digest credentials: as
+        ``auth``, or by the engine's trunk when that holds them and the leg
+        goes to ``PIPECAT_SIP_OUTBOUND``."""
+        auth = self._sip_auth(body.get("to", ""), b2bua)
+        if self.held_trunk is not None and self.held_trunk.spec.covers(body.get("to", "")):
+            return await self.held_trunk.post_leg(
+                body, auth, lambda b: self._post_leg(b, refused=refused)
+            )
+        if auth:
+            body["auth"] = auth
+        return await self._post_leg(body, refused=refused)
+
     def _sip_auth(
         self, to: str, b2bua: Optional[str] = None
     ) -> Optional[dict[str, str]]:
@@ -1398,6 +1430,11 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
                     vsi_url, additional_headers=headers, max_size=None, ping_interval=30
                 ) as ws:
                     logger.info("voiceblender VSI subscriber connected")
+                    if self.held_trunk is not None:
+                        # The engine may be a new process, with no trunks.
+                        self._warm_task = asyncio.create_task(
+                            self.held_trunk.warm(), name="vb-engine-trunk"
+                        )
                     backoff = 1.0
                     async for raw in ws:
                         try:
