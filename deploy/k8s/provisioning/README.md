@@ -455,8 +455,14 @@ tables, for every organisation.
    ```
 
    A user made in a cloud console may come with more rights than this.
-   Step 3 finds that.
-2. **Give it the list.** Run this with the settings file of the user that
+   Step 4 finds that.
+2. **Check every scheduled dump or export of the database first.** The
+   list turns on row security for `phone_registrations`, and a `pg_dump` by
+   a user that does not own the table then stops (see above). A managed
+   backup or export may run as such a user. For each one, find which user
+   it runs as: it must be the table's owner, or pass
+   `--enable-row-security`. Change it before the next step, not after.
+3. **Give it the list.** Run this with the settings file of the user that
    owns the tables, which is the API server's:
 
    ```bash
@@ -467,7 +473,7 @@ tables, for every organisation.
    user, then grants the list and makes the row policies, in one
    transaction. Without `--apply` it prints the statements and changes
    nothing.
-3. **Check it:**
+4. **Check it:**
 
    ```bash
    node scripts/provisioning-db-grants.mjs -p .env.production --role=<user> --check
@@ -479,13 +485,13 @@ tables, for every organisation.
    tables. It names row security that is off and a row policy that is
    missing or changed. A column added to `phone_registrations` by an
    upgrade shows as "less than the list" until `--apply` is run again.
-4. **Publish the settings** with the user's file (see "The settings
+5. **Publish the settings** with the user's file (see "The settings
    Secret"), and roll the pod.
 
-Do steps 2 and 3 again after a release that changes the list. Where the
+Do steps 3 and 4 again after a release that changes the list. Where the
 list narrows, as when the row policy came in, roll the pod to the release
 first and then apply: the older code reads columns the list no longer
-gives. Do step 3 after each database upgrade: it also names
+gives. Do step 4 after each database upgrade: it also names
 a table or column of the list that the database does not have yet.
 
 ### Starting as this user
