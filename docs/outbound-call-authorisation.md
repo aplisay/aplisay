@@ -327,6 +327,7 @@ Which numbers are held:
 - A number on a trunk flagged `chargeable`, whichever organisation has it, and a pool number on such a trunk. Those are added with a carrier reservation or by an operator.
 - A number of the calling organisation on a trunk that is not flagged `chargeable`. Such a number is added without proof, so it counts for that organisation's own calls only.
 - Never a number on a registration trunk. Outside callers reach those through the customer's own phone system.
+- Never a number answered by an agent on a runtime that call control cannot hand a call to: any but `pipecat`. The call goes out on a trunk, under the rules below for any outside call, and reaches the agent as a call in.
 - A number that is on two chargeable trunks is not held, and a warning is logged: the platform cannot tell which row an outside caller would reach.
 
 The number is compared in its full international form, so it matches however it was dialled. 999 and 112 are never looked up.

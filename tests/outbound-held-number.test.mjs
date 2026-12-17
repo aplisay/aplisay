@@ -50,6 +50,10 @@ describe('a call to a number the platform holds', () => {
   const BOTH = ddi(8); // theirs on the carrier's trunk, and typed in on our own trunk
   const B_AGENT = ddi(9); // theirs, on the carrier's trunk, an agent's number
   const ABROAD = `1202555${stamp.slice(0, 1)}${String(10).padStart(3, '0')}`; // theirs, on the carrier's trunk
+  // Answered by agents that call control cannot hand a call to: theirs on the
+  // carrier's trunk, one for each runtime, and one on their own trunk.
+  const OUT_OF_REACH = { livekit: ddi(11), jambonz: ddi(12), ultravox: ddi(13) };
+  const B_OWN_OUT_OF_REACH = ddi(14);
   const NOBODYS = ddi(99);
 
   const newOrg = async (name, fields = {}) => {
@@ -102,6 +106,11 @@ describe('a call to a number the platform holds', () => {
     });
     instances.agent = await Instance.create({ agentId: agent.id, type: 'pipecat', key: 'k', userId, organisationId: orgs.b });
 
+    for (const type of Object.keys(OUT_OF_REACH)) {
+      instances[type] = await Instance.create({ agentId: agent.id, type, key: 'k', userId, organisationId: orgs.b });
+    }
+    instances.own = await Instance.create({ agentId: agent.id, type: 'livekit', key: 'k', userId, organisationId: orgs.b });
+
     await number(A_SHOWN, orgs.a, CARRIER, { outbound: true });
     await number(B_CARRIED, orgs.b, CARRIER, { extensionId: sales.id });
     await number(POOL, null, CARRIER);
@@ -114,6 +123,10 @@ describe('a call to a number the platform holds', () => {
     await number(BOTH, orgs.a, OWN_A);
     await number(B_AGENT, orgs.b, CARRIER, { handler: 'pipecat', instanceId: instances.agent.id });
     await number(ABROAD, orgs.b, CARRIER);
+    for (const [type, digits] of Object.entries(OUT_OF_REACH)) {
+      await number(digits, orgs.b, CARRIER, { handler: type, instanceId: instances[type].id });
+    }
+    await number(B_OWN_OUT_OF_REACH, orgs.b, OWN_B, { handler: 'livekit', instanceId: instances.own.id });
   }, 60000);
 
   beforeEach(forgetLegs);
@@ -188,6 +201,15 @@ describe('a call to a number the platform holds', () => {
 
     test('the row on the chargeable trunk wins over one typed in on the caller\'s own trunk', async () => {
       expect(await find(`+${BOTH}`, orgs.a)).toEqual({ number: BOTH, trunkId: CARRIER });
+    });
+
+    test('a number answered by an agent that call control cannot hand a call to is not held', async () => {
+      expect(await find(`+${B_AGENT}`)).toEqual({ number: B_AGENT, trunkId: CARRIER });
+      for (const [type, digits] of Object.entries(OUT_OF_REACH)) {
+        expect({ type, held: await find(`+${digits}`) }).toEqual({ type, held: null });
+        expect({ type, held: await find(`+${digits}`, orgs.b) }).toEqual({ type, held: null });
+      }
+      expect(await find(`+${B_OWN_OUT_OF_REACH}`, orgs.b)).toBeNull();
     });
 
     test('a number on two chargeable trunks is not held, and the log says so', async () => {
@@ -609,7 +631,7 @@ describe('a call to a number the platform holds', () => {
     });
 
     test('with the setting on, a leg to any other number is authorised as with it off', async () => {
-      for (const calledId of [OUTSIDE, `+${NOBODYS}`, `+${B_OWN}`, '+449098790123']) {
+      for (const calledId of [OUTSIDE, `+${NOBODYS}`, `+${B_OWN}`, '+449098790123', ...Object.values(OUT_OF_REACH).map((digits) => `+${digits}`)]) {
         await forgetLegs();
         off();
         const before = await authorise(leg(calledId));
@@ -644,6 +666,19 @@ describe('a call to a number the platform holds', () => {
       const { inside } = await authorise(leg(`+${B_AGENT}`));
       expect(await plan({ kind: 'number', calledNumber: inside.number, trunkId: inside.trunkId, callerId: `+${A_SHOWN}`, hop: 1 }))
         .toMatchObject({ action: 'agent', organisationId: orgs.b, agent: { instanceId: instances.agent.id, runtime: 'pipecat' } });
+    });
+
+    test('with the setting on, a leg to a number that another runtime answers goes out on the trunk', async () => {
+      on();
+      for (const [type, digits] of Object.entries(OUT_OF_REACH)) {
+        const answer = await authorise(leg(`+${digits}`));
+        expect({ type, answer }).toMatchObject({
+          type, answer: { status: 200, allowed: true, code: 'ok', chargeable: true, trunkId: CARRIER, destination: `+${digits}` },
+        });
+        // Delivered inside, it would have been refused.
+        expect(await plan({ kind: 'number', calledNumber: digits, trunkId: CARRIER, callerId: `+${A_SHOWN}`, hop: 1 }))
+          .toMatchObject({ action: 'refuse', reason: 'runtime_not_supported' });
+      }
     });
 
     test('a held number with no route is refused by the holder\'s plan, and no trunk is named', async () => {
