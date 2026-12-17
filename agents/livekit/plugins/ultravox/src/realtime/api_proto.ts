@@ -222,7 +222,7 @@ export interface UltravoxVoice {
   voiceId?: string;
   name: string;
   description: string;
-  /** Backing TTS provider, e.g. `eleven_labs`, `cartesia`. */
+  /** Backing TTS provider as Ultravox names it, e.g. `Eleven Labs`, `Inworld`. */
   provider?: string | null;
 }
 

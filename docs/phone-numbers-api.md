@@ -48,7 +48,7 @@ When the `originate=true` query parameter is provided, the endpoint applies the 
 1. **outbound=true**: Only returns phone numbers that support outbound calls
 2. **aplisayId is not null**: Only returns phone numbers that have an Aplisay ID assigned
 
-This filter is useful when you need to find phone numbers that can be used for originating outbound calls.
+This filter is useful when you need to find phone numbers that can be used for originating outbound calls. The originate API refuses a number with no Aplisay ID (no trunk) with a `400` and the code `caller_has_no_trunk`.
 
 #### Response Fields
 

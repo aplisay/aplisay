@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Optional
@@ -128,15 +129,14 @@ class _WebrtcEgress:
     srtp: Optional[bool] = None
 
 
-def _chargeable_outbound_trunk_id(egress: "_WebrtcEgress") -> Optional[str]:
-    """The DB ``Trunk.id`` of our chargeable public outbound trunk, for the
-    server's destination-billing gate (``Trunk.chargeable``). Set only when the
-    leg egresses our public SBC (a trunk), NOT a registration B2BUA (the
-    customer's own PBX, never our carrier). Unset ``APLISAY_OUTBOUND_TRUNK_ID`` env
-    → ``None`` (fail-safe: nothing is destination-charged)."""
-    if egress.registration_endpoint_id or not egress.aplisay_id:
+def _carrying_trunk_id(egress: "_WebrtcEgress") -> Optional[str]:
+    """The trunk id to record on the leg's call: the trunk the leg names to the
+    SBC in ``X-Aplisay-Trunk``, which is the trunk that carries it. The server
+    charges the leg by destination only when that trunk is flagged chargeable.
+    A leg through a registration leaves by the customer's own PBX: none."""
+    if egress.registration_endpoint_id:
         return None
-    return os.environ.get("APLISAY_OUTBOUND_TRUNK_ID") or None
+    return egress.aplisay_id or None
 
 
 @dataclass
@@ -2467,11 +2467,14 @@ class CallSession:
         # the discriminator _resolve_webrtc_egress uses. Ownership of the
         # registration is validated there; here it only decides whose minutes are
         # at risk, so a bogus UUID buys nothing: egress resolution still fails.
+        # That holds on a browser call only. On a phone call the leg leaves by
+        # the call's own egress whatever callerId says, so callerId does not
+        # change how the leg is judged.
         caller_id_arg = str(args.get("callerId") or "")
         egress_is_registration = (
             bool(self.registration_endpoint_id)
             or self.registration_originated
-            or bool(_UUID_RE.match(caller_id_arg))
+            or (self.is_webrtc_origin and bool(_UUID_RE.match(caller_id_arg)))
         )
         decision = await authorise_destination(
             number=str(args.get("number") or ""),
@@ -2528,11 +2531,15 @@ class CallSession:
         # Bridged-segment recording (docs/transfer-back-plan.md WP1.5): when
         # the original call records and a monitored bridge exists anyway
         # (hand-back and/or transcription armed), keep recording across it
-        # via the same tap. sipbridge only — voiceblender has no audio tap —
-        # and never a reason on its own to force the bridged path.
+        # via the same tap. On voiceblender, which has no audio tap, the
+        # engine sends each party to the worker on a listener leg instead.
+        # Never a reason on its own to force the bridged path.
         self._bta_record = bool(
             (self._bta_targets or self._bta_transcribe)
-            and hasattr(self.gateway_session, "unbridge")
+            and (
+                hasattr(self.gateway_session, "unbridge")
+                or hasattr(self.sip_gateway, "start_leg_listeners")
+            )
             and _resolve_recording_options(self.agent, self.instance).enabled
         )
 
@@ -2643,6 +2650,7 @@ class CallSession:
             prepare_bridge_monitor,
         )
 
+        bridged_at = time.monotonic()
         ctx = bta_context_from_session(
             self,
             self._bta_targets,
@@ -2655,6 +2663,7 @@ class CallSession:
                 else None
             ),
         )
+        ctx.bridged_at = bridged_at
         # Bridged-segment call record (+ transcript collector when
         # transcription is on) — LiveKit parity for the post-transfer
         # segment. Best-effort: the bridge proceeds without it.
@@ -2893,9 +2902,11 @@ class CallSession:
     async def _create_leg_record(
         self, *, session_id: str, caller_id: str, destination: str,
         model_name: str, consult: bool, outbound_trunk_id: Optional[str],
+        continues_call_id: Optional[str] = None,
     ) -> api_client.CallRecord:
         """Create (but do not start) a telephony-leg Call record, child of the
-        browser call."""
+        browser call. ``continues_call_id`` names the consult record whose leg
+        a bridged record carries on: the server charges the two as one call."""
         metadata: dict = {
             "aplisay": {
                 "callerId": caller_id,
@@ -2908,6 +2919,8 @@ class CallSession:
         if consult:
             metadata["aplisay"]["transferConsultation"] = True
             metadata["aplisay"]["originalCallId"] = self.call.id
+        if continues_call_id:
+            metadata["aplisay"]["continuesCallId"] = continues_call_id
         return await api_client.create_call(
             {
                 "userId": self.agent["userId"],
@@ -2986,7 +2999,7 @@ class CallSession:
         try:
             leg_call, leg_session_id = await self._create_bridge_call(
                 caller_id=egress.caller_id, destination=destination, consult=False,
-                outbound_trunk_id=_chargeable_outbound_trunk_id(egress),
+                outbound_trunk_id=_carrying_trunk_id(egress),
             )
         except Exception as e:  # noqa: BLE001
             await self._background_transfer_failed(
@@ -3003,6 +3016,7 @@ class CallSession:
             called_id=destination,
             call_id=leg_call.id,
             aplisay_id=egress.aplisay_id,
+            srtp=egress.srtp,
             registration_endpoint_id=egress.registration_endpoint_id,
             b2bua_gateway_ip=egress.b2bua_gateway_ip,
             b2bua_gateway_transport=egress.b2bua_gateway_transport,
@@ -3133,7 +3147,7 @@ class CallSession:
             await self._background_transfer_failed(TRANSFER_NOT_PLACED, f"egress resolution failed: {e}")
             return
 
-        outbound_trunk_id = _chargeable_outbound_trunk_id(egress)
+        outbound_trunk_id = _carrying_trunk_id(egress)
         try:
             leg_call, leg_session_id = await self._create_bridge_call(
                 caller_id=egress.caller_id, destination=destination, consult=True,
@@ -3156,6 +3170,7 @@ class CallSession:
                 caller_id=egress.caller_id,
                 called_id=destination,
                 aplisay_id=egress.aplisay_id,
+                srtp=egress.srtp,
                 registration_endpoint_id=egress.registration_endpoint_id,
                 b2bua_gateway_ip=egress.b2bua_gateway_ip,
                 b2bua_gateway_transport=egress.b2bua_gateway_transport,
@@ -3260,7 +3275,8 @@ class CallSession:
             return None
         try:
             bridged = await self._create_leg_record(
-                **route, model_name=BRIDGED_CALL_MODEL, consult=False
+                **route, model_name=BRIDGED_CALL_MODEL, consult=False,
+                continues_call_id=consult.call.id,
             )
         except Exception as e:  # noqa: BLE001
             # The consultation record stays open and covers the whole leg.
@@ -3922,6 +3938,7 @@ async def setup_consult_outbound_call(
     caller_id: str,
     called_id: str,
     aplisay_id: Optional[str],
+    srtp: Optional[bool] = None,
     registration_endpoint_id: Optional[str] = None,
     b2bua_gateway_ip: Optional[str] = None,
     b2bua_gateway_transport: Optional[str] = None,
@@ -3943,6 +3960,7 @@ async def setup_consult_outbound_call(
         called_id=called_id,
         call_id=call.id,
         aplisay_id=aplisay_id,
+        srtp=srtp,
         registration_endpoint_id=registration_endpoint_id,
         b2bua_gateway_ip=b2bua_gateway_ip,
         b2bua_gateway_transport=b2bua_gateway_transport,

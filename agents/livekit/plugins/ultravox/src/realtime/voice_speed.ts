@@ -12,7 +12,7 @@
  * See https://docs.ultravox.ai/api-reference/calls/calls-post (voiceOverrides).
  */
 const SPEED_FIELDS: Record<string, { key: string; range: [number, number]; build: (s: number) => unknown }> = {
-  eleven_labs: { key: "elevenLabs", range: [0.7, 1.2], build: (speed) => ({ speed }) },
+  elevenlabs: { key: "elevenLabs", range: [0.7, 1.2], build: (speed) => ({ speed }) },
   cartesia: { key: "cartesia", range: [0.6, 1.5], build: (speed) => ({ generationConfig: { speed } }) },
   lmnt: { key: "lmnt", range: [0.25, 2], build: (speed) => ({ speed }) },
   google: { key: "google", range: [0.25, 2], build: (speakingRate) => ({ speakingRate }) },
@@ -30,7 +30,8 @@ export function ultravoxSpeedOverrides(
   provider: string | undefined,
   speed: number,
 ): UltravoxSpeedOverrides | undefined {
-  const field = provider ? SPEED_FIELDS[provider.toLowerCase()] : undefined;
+  // GET /voices says `Eleven Labs`; its filter and docs say `eleven_labs`.
+  const field = provider ? SPEED_FIELDS[provider.toLowerCase().replace(/[\s_-]/g, "")] : undefined;
   if (!field) return undefined;
   const [min, max] = field.range;
   const clamped = Math.min(max, Math.max(min, speed));

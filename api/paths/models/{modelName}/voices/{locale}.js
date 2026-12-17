@@ -129,7 +129,7 @@ Encode both \`modelName\` and \`locale\` if they contain reserved characters.`,
     summary: 'Create a custom voice for a model',
     description: `Creates a voice that belongs to the caller's organisation and can be used on this model (\`docs/custom-voices.md\`). Only that organisation can list it or use it.
 
-The first and only method is \`prompt\`: describe the voice in plain language and the vendor generates it. The vendor is the model's own: OpenAI for GPT-Live (\`pipecat:openai/gpt-live-1\`). OpenAI prompt voices work on GPT-Live only.
+The first and only method is \`prompt\`: describe the voice in plain language and the vendor generates it. The vendor is the model's own: OpenAI for GPT-Live (\`pipecat:openai/gpt-live-1.1\`). OpenAI prompt voices work on GPT-Live only.
 
 The call checks the request, takes a quota slot and returns **202** at once with the voice in \`status: "creating"\` and a \`Location\` header. The vendor then makes the voice in the background (about 20 seconds for OpenAI). Poll [\`GET /voices/custom/{customVoiceId}\`](#operation-getCustomVoice) every few seconds until \`status\` is \`ready\` or \`failed\`. When it is ready, put its \`voice\` value in an agent's \`options.tts.voice\`; \`GET\` on this path then lists it under its vendor at every locale in the language of \`locale\`, or at every locale when \`locale\` is \`any\`.
 
@@ -149,7 +149,7 @@ Requires \`voice:create\`.`,
         required: true,
         description: 'Full model id; URL-encode reserved characters (`:`, `/`).',
         schema: { type: 'string' },
-        example: 'pipecat%3Aopenai%2Fgpt-live-1',
+        example: 'pipecat%3Aopenai%2Fgpt-live-1.1',
       },
       {
         in: 'path',

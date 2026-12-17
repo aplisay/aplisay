@@ -28,6 +28,7 @@
     "test": "LOGLEVEL=fatal node --experimental-vm-modules node_modules/.bin/jest --config jest.config.db.js --verbose",
     "test:db": "yarn test:setup && yarn test && yarn test:cleanup",
     "test:no-db": "LOGLEVEL=fatal node --experimental-vm-modules node_modules/.bin/jest --config jest.config.no-db.js",
+    "test:phone-system-off": "LOGLEVEL=fatal node --experimental-vm-modules node_modules/.bin/jest --config jest.config.db.js tests/phone-system-off- tests/phone-system-not-ready tests/pbx-directory-api tests/pbx-directory-batch tests/directory-rank tests/extension-charge-db tests/emergency-addresses-api tests/outbound-policy-db tests/pbx-resolve-agent tests/function-handler-metadata",
     "test:ci": "docker-compose -f docker-compose.ci.yml build --no-cache test-runner && docker-compose -f docker-compose.ci.yml up --abort-on-container-exit --exit-code-from test-runner",
     "test:cleanup": "docker-compose -f tests/docker-compose.test.yml down -v",
     "test:setup": "docker-compose -f tests/docker-compose.test.yml up -d",

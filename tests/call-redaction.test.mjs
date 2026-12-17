@@ -96,6 +96,7 @@ describe('DELETE /calls/{callId}', () => {
     const row = await Call.create({
       organisationId, userId, parentId, index: idx++,
       calledId: '+442080996945', callerId: '+443300889471',
+      platformCallId: 'call-_+443300889471_AbCdEf',
       metadata: { aplisay: { callerIdName: 'Jane Caller' } },
       options: { prompt: 'secret prompt' },
       status: live ? 'in progress' : 'ended normally', platform: 'livekit', live,
@@ -136,6 +137,7 @@ describe('DELETE /calls/{callId}', () => {
       const row = await Call.findByPk(id);
       expect(row.callerId).toBeNull();
       expect(row.calledId).toBeNull();
+      expect(row.platformCallId).toBeNull();
       expect(row.metadata).toEqual({});
       expect(row.options).toBeNull();
       expect(row.redactedAt).toBeInstanceOf(Date);
@@ -152,6 +154,7 @@ describe('DELETE /calls/{callId}', () => {
     // A call outside the tree is untouched.
     const untouched = await Call.findByPk(other.id);
     expect(untouched.callerId).toBe('+443300889471');
+    expect(untouched.platformCallId).toBe('call-_+443300889471_AbCdEf');
     expect(untouched.redactedAt).toBeNull();
     expect(await TransactionLog.count({ where: { callId: other.id } })).toBe(1);
   });

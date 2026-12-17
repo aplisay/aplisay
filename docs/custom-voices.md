@@ -16,7 +16,7 @@ number of custom voices (see [Quota](#quota)). The platform also offers
 | List, with the quota | `GET /api/voices/custom` |
 | Delete | `DELETE /api/voices/custom/{customVoiceId}` |
 | Use | set an agent's `options.tts.voice` to the voice's `voice` value |
-| Models | `pipecat:openai/gpt-live-1`, `livekit:openai/gpt-live-1` |
+| Models | the GPT-Live rows: `openai/gpt-live-1.1` and `openai/gpt-live-1` on `pipecat:` and `livekit:` |
 
 ## How it works
 
@@ -30,10 +30,10 @@ number of custom voices (see [Quota](#quota)). The platform also offers
 
 ## Quick start
 
-Create a voice. URL-encode the model name (`pipecat%3Aopenai%2Fgpt-live-1`):
+Create a voice. URL-encode the model name (`pipecat%3Aopenai%2Fgpt-live-1.1`):
 
 ```bash
-curl -X POST "https://llm-agent.example.com/api/models/pipecat%3Aopenai%2Fgpt-live-1/voices/en-GB" \
+curl -X POST "https://llm-agent.example.com/api/models/pipecat%3Aopenai%2Fgpt-live-1.1/voices/en-GB" \
   -H "Authorization: Bearer YOUR_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -56,7 +56,7 @@ The answer is `202`, with a `Location` header that names the voice:
   "gender": "female",
   "prompt": "A warm, unhurried woman in her forties with a soft southern English accent, mid-low pitch, clear and friendly, at a relaxed pace.",
   "status": "creating",
-  "models": ["pipecat:openai/gpt-live-1", "livekit:openai/gpt-live-1"],
+  "models": ["pipecat:openai/gpt-live-1.1", "pipecat:openai/gpt-live-1", "livekit:openai/gpt-live-1.1", "livekit:openai/gpt-live-1"],
   "createdAt": "2026-10-18T10:15:00.000Z"
 }
 ```
@@ -74,7 +74,7 @@ it on a GPT-Live agent:
 ```json
 {
   "name": "Concierge",
-  "modelName": "pipecat:openai/gpt-live-1",
+  "modelName": "pipecat:openai/gpt-live-1.1",
   "prompt": "You are the concierge at a seaside hotel.",
   "options": { "tts": { "voice": "voice_123abc" } }
 }
@@ -362,8 +362,8 @@ it. `force=true` does not apply. The `409` lists the agents with
 
 ## Limits
 
-- GPT-Live only (`pipecat:openai/gpt-live-1` and `livekit:openai/gpt-live-1`).
-  One voice works on both.
+- GPT-Live only (`openai/gpt-live-1.1` and `openai/gpt-live-1` on `pipecat:` and
+  `livekit:`). One voice works on all four rows.
 - Prompt voices only. Voices from a recording are planned (`method: "recording"`
   returns `501`).
 - No preview audio. To hear a voice, make a call with it.

@@ -53,6 +53,10 @@ FADE_OUT_SECS = 0.12
 # Backstop for the "turn ended, no reply yet" signal: a turn the model ignores
 # would otherwise count as work for the rest of the call.
 WORKING_MAX_SECS = 20.0
+# GPT-Live streams in real time, so a tool result can arrive while the agent is
+# still finishing what it was saying. Speech that runs on longer than this
+# after the result is taken as the reply.
+REPLY_TAIL_MAX_SECS = 2.0
 # Polled only while blocked, to see a transfer or the handover tone end.
 _BLOCKED_POLL_SECS = 0.25
 _RATE_POLL_SECS = 0.05
@@ -118,6 +122,8 @@ class BackgroundGate:
         self.initializing = True
         self._tools: set[str] = set()
         self._turn_ended_at: Optional[float] = None
+        self._reply_owed_since: Optional[float] = None
+        self._reply_after_quiet = False
         self._satisfied_since: Optional[float] = None
 
     def reconfigure(self, config: BackgroundConfig) -> None:
@@ -129,14 +135,32 @@ class BackgroundGate:
             self._turn_ended_at = now
         self.user_speaking = speaking
 
-    def note_agent_heard(self) -> None:
+    def note_agent_heard(self, now: float, *, live_stream: bool = False) -> None:
+        """Audible agent audio arrived. ``live_stream``: it comes at real-time
+        pace, so it may be the end of what the agent was saying before a tool
+        result rather than the reply to it."""
         self._turn_ended_at = None
+        if self._reply_owed_since is None:
+            return
+        if live_stream and self._reply_after_quiet and now - self._reply_owed_since < REPLY_TAIL_MAX_SECS:
+            return
+        self._reply_owed_since = None
+        self._reply_after_quiet = False
+
+    def note_agent_quiet(self) -> None:
+        self._reply_after_quiet = False
 
     def tools_started(self, tool_call_ids: Iterable[str]) -> None:
         self._tools.update(tool_call_ids)
 
     def tool_finished(self, tool_call_id: str) -> None:
         self._tools.discard(tool_call_id)
+
+    def note_tool_result(self, now: float, *, agent_audible: bool) -> None:
+        """A tool returned a result the model will answer: the wait for the
+        answer counts as work, as the LiveKit SDK's thinking state does."""
+        self._reply_owed_since = now
+        self._reply_after_quiet = agent_audible
 
     @property
     def blocked(self) -> bool:
@@ -153,8 +177,11 @@ class BackgroundGate:
         if self._tools:
             return True
         # Pipecat has no "thinking" state, so the reply gap is taken from the
-        # caller's turn ending until agent audio is heard.
-        return self._turn_ended_at is not None and now - self._turn_ended_at < WORKING_MAX_SECS
+        # caller's turn ending, or a tool result, until agent audio is heard.
+        return any(
+            since is not None and now - since < WORKING_MAX_SECS
+            for since in (self._turn_ended_at, self._reply_owed_since)
+        )
 
     def _satisfied(self, now: float) -> bool:
         if self._config.when == "always":
@@ -176,6 +203,17 @@ class BackgroundGate:
         if held >= delay:
             return True, 0.0
         return False, delay - held
+
+
+def _reply_expected(frame: FunctionCallResultFrame) -> bool:
+    """Whether the model will answer this result. Follows the assistant
+    aggregator's test (llm_response_universal), less its image case: an empty
+    result or ``run_llm=False`` gets no reply there."""
+    if not frame.result:
+        return False
+    if frame.properties is not None and frame.properties.run_llm is not None:
+        return frame.properties.run_llm
+    return frame.run_llm is not False
 
 
 _assets: dict[tuple[str, int, float], np.ndarray] = {}
@@ -381,11 +419,21 @@ class BackgroundAudioInjector(FrameProcessor):
             self._wake_up()
         elif isinstance(frame, BotStoppedSpeakingFrame):
             self._bot_speaking = False
+            self._gate.note_agent_quiet()
             self._wake_up()
         elif isinstance(frame, FunctionCallsStartedFrame):
             self._gate.tools_started(fc.tool_call_id for fc in frame.function_calls)
             self._wake_up()
-        elif isinstance(frame, (FunctionCallResultFrame, FunctionCallCancelFrame)):
+        elif isinstance(frame, FunctionCallResultFrame):
+            # An intermediate result leaves the call running.
+            if frame.properties is None or frame.properties.is_final:
+                self._gate.tool_finished(frame.tool_call_id)
+                if _reply_expected(frame):
+                    self._gate.note_tool_result(
+                        now, agent_audible=self._bot_speaking or now < self._audible_until
+                    )
+            self._wake_up()
+        elif isinstance(frame, FunctionCallCancelFrame):
             self._gate.tool_finished(frame.tool_call_id)
             self._wake_up()
         elif isinstance(frame, InterruptionFrame):
@@ -415,7 +463,7 @@ class BackgroundAudioInjector(FrameProcessor):
         audible = not (speech_stream and is_silence(frame.audio))
         if audible:
             self._audible_until = self._queued_until
-            self._gate.note_agent_heard()
+            self._gate.note_agent_heard(now, live_stream=speech_stream)
 
         reader = self._reader
         if reader is None or rate != reader.rate or channels != 1:

@@ -219,6 +219,7 @@ curl -s -X POST "$APLISAY_API/listener/<listener id>/originate" \
 | `phone-endpoints` answers 400 | The trunk does not list your organisation, or the trunk has no `"outbound": true` and the number asks for it |
 | `originate` says "has no route for a trunk-origin call" | `PIPECAT_SIP_OUTBOUND` is not set |
 | `originate` answers 400 `default_filter` | The destination is outside the default UK filter. See step 6 |
+| `originate` answers 400 `caller_has_no_trunk` | The `callerId` number was created with no `trunkId`. See step 4 |
 | Outbound calls show no caller ID | `PIPECAT_SIP_FROM_DOMAIN` is not set |
 
 To see every SIP message, set `SIPBRIDGE_SIP_TRACE=true` in

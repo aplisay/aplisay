@@ -34,7 +34,7 @@ The decision on which to use is transparent to the LLM tools call and the most a
 - The system creates a new SIP participant in the same LiveKit room
 - The new participant is dialled to the transfer target number
 - Both participants (original caller and transfer target) are in the same room
-- The agent session is closed and a new bridged call record is created
+- The agent session is closed and a new bridged call record is created. It holds the leg to the transfer target: the number the leg shows as its caller number and the target as its called number
 - The room continues with both participants connected
 - No AI is present, but per minute charges may apply because the Livekit room and the SIP trunk connections remain active and carrying the call until the callers disconnect.
 
@@ -60,6 +60,7 @@ The decision on which to use is transparent to the LLM tools call and the most a
 - The Agent simply sees the call drop as if the original caller had hungup.
 - All billing from the AI platform stops as the call is now gone off the platform.
 - Some PBXs report a completed REFER as a failure: a SIP 500 as the transfer result, or the caller's leg ending before the result arrives. The platform treats these cases as a successful transfer.
+- The LiveKit worker sends each REFER and each dial once. The LiveKit server SDK would otherwise send a request again to another LiveKit Cloud region after a 5xx error or a timeout, and the second REFER's error would replace the first.
 
 **Advantages:**
 - More efficient - the transfer happens at the SIP level
@@ -753,7 +754,7 @@ Or with tuning (fields apply where the gateway runs its own STT — the voiceble
 - **Media stays on the gateway fast path.** On voiceblender the container's native per-leg real-time STT runs and finals arrive as `stt.text` events; on sipbridge the bridge streams a decoded stereo *copy* (left = caller, right = target) of the relay to the worker, which runs one STT stream per channel — the RTP relay between the humans is untouched in both cases.
 - Transcription is best-effort: an STT failure never disturbs the bridged call or the DTMF watch.
 - **The transcription is metered as `stt-bridge` usage** on the bridged-segment call record. See [Billing the bridged-segment transcription](#billing-the-bridged-segment-transcription).
-- **Recording continues across the bridge on sipbridge.** When the original call's effective [recording](./call-recording.md) is enabled and a monitored bridge is installed (hand-back and/or transcription armed), the same stereo tap is also written to a recording on the bridged-segment call record — stereo, left = caller / right = target, encrypted with the same key semantics as the parent call, surfaced as the bridged record's `recordingId`. Recording alone never forces the bridged path; and the **voiceblender topology cannot record the bridged segment** (its native STT returns text, not audio), so bridged records there always have `recordingId: null`.
+- **Recording continues across the bridge on both Pipecat gateways.** When the original call's effective [recording](./call-recording.md) is enabled and a monitored bridge is installed (hand-back and/or transcription armed), the bridged segment is also written to a recording on the bridged-segment call record, encrypted with the same key semantics as the parent call and surfaced as the bridged record's `recordingId`. On sipbridge it is the same stereo tap (left = caller / right = target). On voiceblender the engine sends each party to the worker on a listen-only leg of its own, and the worker writes them in the same layout. See [what each channel holds](./call-recording.md#recording-across-bridged-transfers). Recording alone never forces the bridged path.
 
 ### Billing the bridged-segment transcription
 
@@ -779,7 +780,7 @@ A rate card prices these rows only with `stt-bridge` lines. `GET /api/rate-compo
 |----------|-----------|-----------|-----------|-----------|
 | LiveKit | ✅ | ✅ | ❌ | The agent participant stays in the room (muted) after the bridge and consumes LiveKit's SIP DTMF room events, filtered to the transfer-target participant. On a match the target participant is removed and the mapped agent's stack starts on the same room. When transcribing, the muted agent participant runs one STT stream per human track (the caller and the transfer target are distinct room participants), using the agent's configured STT vendor. |
 | Pipecat + sipbridge | ✅ | ✅ | ✅ | The transfer is placed with `monitor_dtmf`/`tap_audio`; the bridge keeps the caller leg's worker WebSocket open as a control channel, ships target-leg RFC 4733 presses as `source: "transfer_target"` events, and (when transcribing or recording) a stereo audio tap. On a match the worker POSTs `/v1/calls/{id}/unbridge` — the bridge drops the target and re-dials a fresh agent WebSocket for the caller leg. |
-| Pipecat + voiceblender | ✅ | ✅ | ❌ | The bridged legs sit in a voiceblender room; `dtmf.received` VSI events for the target leg feed the worker's matcher and the container's native per-leg STT feeds the transcript (text only — no audio tap, so no bridged-segment recording). On a match the worker deletes the target leg, removes the caller from the room, and re-attaches a Pipecat agent to the caller leg. |
+| Pipecat + voiceblender | ✅ | ✅ | ✅ | The bridged legs sit in a voiceblender room; `dtmf.received` VSI events for the target leg feed the worker's matcher and the container's native per-leg STT feeds the transcript. When recording, two muted listen-only legs join the room, each routed to hear one party; they use no audio tap, so they run beside the per-leg STT. On a match the worker deletes the target leg, removes the caller from the room, and re-attaches a Pipecat agent to the caller leg. |
 | WebRTC / browser origin | ❌ | ❌ | ❌ | Browser-origin transfers use the worker-side media relay; target-leg monitoring is not currently wired for that path. |
 
 The `summaryAgent` / `transfer_summary` pre-fired summariser and the `aplisay.transfer.*` metadata seeding are implemented on the **Pipecat** topologies (both gateways — they ride the takeover machinery, not the tap).

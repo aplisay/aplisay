@@ -107,7 +107,7 @@ Creates a new phone endpoint. Supports E.164 DDI (number on a trunk) and phone-r
 #### E.164 DDI
 
 - **Request body**: `type`, `number` (or legacy `phoneNumber`), `trunkId`, and optionally `name`, `handler`, `outbound`.
-- Handler and outbound are constrained by the trunk: the effective handler is from the trunk, and `outbound` can only be `true` if the trunk has outbound enabled.
+- Handler and outbound are constrained by the trunk: the effective handler is from the trunk, and `outbound` can only be `true` if the trunk has outbound enabled. `outbound` is `false` when the request does not set it. A phone system call can show the number only while it is `true` ([the number a call shows](outbound-call-authorisation.md#the-number-a-call-shows)).
 - **Trunk eligibility**: a **chargeable** trunk is a shared platform carrier trunk that
   organisations consume but do not own — **any** organisation may allocate a number onto one
   (there is no `TrunkOrganisation` association to satisfy). A **non-chargeable** trunk is a

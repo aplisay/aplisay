@@ -90,7 +90,15 @@ A batch holds at most 500 ops. When one is refused nothing is changed, and the a
 
 Removing an entry or an extension keeps it for 30 days. `POST /directory/entries/{id}/restore` brings an entry back with the extension removed with it, and with its memberships and phones. `POST /directory/extensions/{id}/restore` brings back an extension on its own. A restore is refused when the extension's number has been taken since. After 30 days the server purges removed rows for good.
 
-`GET /directory/extensions/next-number` gives the lowest free number of the usual length, or of the length of `?near=`.
+`GET /directory/extensions/next-number` gives the first free number from 200 up, of the usual length or of the length of `?near=`: from 20 for two digits, from 2000 for four. When every number from there up is taken, it gives the first free one below. It never gives one of the reserved numbers below.
+
+## Numbers an extension cannot use
+
+An extension cannot be or begin with 999, 112 or 911. It cannot be a UK short code either, so that someone who dials 111 for medical help never reaches a colleague. The short codes are 100, 101, 105, 111, 116, 118, 119, 123, 141, 155, 159, 195, 1470 to 1479, 1571 and 18000 to 18009, and every six-digit number that begins with 116 or 118. A short code is reserved only as it is: 101 is reserved, 1010 is not. The list comes from Ofcom's National Telephone Numbering Plan. It lives in `lib/pbx/reserved-numbers.js`.
+
+A write that would put an extension on one of them is refused with 400 `extension_number_reserved`. An extension of type `connection` is exempt: its digits are dialled on the organisation's own phone system.
+
+An extension that was already on a short code before it was reserved keeps working. Edits of its other fields save as before. Only a change of its number, or of its type from `connection`, is checked. To list such extensions, run `tools/agent-admin.js reserved-extensions`. It reads and changes nothing.
 
 `GET /directory/extensions/{id}/rings-now` shows what a call to an extension would ring now, phone by phone, with each phone that is not registered marked offline. Whether a phone is in a call is not known there.
 
@@ -114,7 +122,7 @@ H="Authorization: Bearer $KEY"
 
 # A person with their own extension, and a team they belong to
 curl -s -H "$H" -H 'Content-Type: application/json' $API/directory/entries \
-  -d '{"kind":"person","name":"Ada Byron","extension":"100","extensionType":"ring_all"}'
+  -d '{"kind":"person","name":"Ada Byron","extension":"201","extensionType":"ring_all"}'
 curl -s -H "$H" -H 'Content-Type: application/json' $API/directory/entries \
   -d '{"kind":"team","name":"Sales","extension":"200","extensionType":"ring_all"}'
 curl -s -H "$H" -H 'Content-Type: application/json' \
@@ -146,6 +154,7 @@ After an upgrade from a version that stored line passwords, `tools/agent-admin.j
 | `PBX_LINE_PASSWORD_RESET` | `true` lets an admin reset a line's SIP password and read the new one once. Unset means off |
 | `PROV_PUBLIC_URL` | The https address desk phones fetch their settings from. See [phone-provisioning.md](phone-provisioning.md) for the other `PROV_*` settings |
 | `CALLCTL_SHARED_TOKEN` | The token call control sends as `x-callctl-token` |
+| `PBX_EMERGENCY_STAND_IN` | Digits that get the plan for 999. See [The emergency stand-in](#the-emergency-stand-in). Unset means off |
 
 ## Internal routes for call control
 
@@ -177,9 +186,11 @@ These are under `/api/agent-db/pbx`. They take `x-callctl-token` only. The worke
 
 The plan applies what the directory knows: members, phones, lines, do-not-ring rules, and that an outside number rings only for its own person's own extension. It does not know whether a phone is busy or connected. Call control filters the legs by that.
 
+An outside leg of a ring step, such as a person's mobile, has two numbers. `presentNumber` is the number to show: the caller's for a call in from outside, unless the phone is set to show the extension's. `fallbackPresentNumber` is the extension's own number: call control asks the outbound authorisation about that one, and shows it if the carrier refuses the caller's. An extension with no number to show has no number of its own. For a call that came in on a number (`kind: "number"`), the plan then gives the number the call came in on, in both places where it would give the extension's. For any other call to such an extension, `fallbackPresentNumber` is null.
+
 Every plan for digits dialled on a line has a `from` block: the line, its phone, the extension it calls as, and `from.presentNumber`, the number that line shows on a call out. It is there for an internal call too, so call control can keep it for an emergency call it has to place with no plan. It is null when the line has no number to show.
 
-A call out that would show a number whose emergency address record was rejected is refused by the outbound authorisation with `emergency_record_rejected`, not by the plan. An emergency plan is never refused for it.
+A call out that would show a number the organisation does not hold, or holds on a trunk the leg may not show it on, is refused by the outbound authorisation with `caller_id_not_owned`, not by the plan ([the number a call shows](outbound-call-authorisation.md#the-number-a-call-shows)). One that would show a number that is not enabled for outbound calling (the `outbound` flag of the phone endpoint) is refused there with `caller_id_outbound_off`: that covers a call a line places and an outside leg of a ring step, such as a person's mobile. One that would show a number whose emergency address record was rejected is refused there too, with `emergency_record_rejected`. An emergency plan is never refused for any of these. A call that stays inside the platform is never refused with `caller_id_not_owned` or `caller_id_outbound_off` ([a call to a number the platform holds](#a-call-to-a-number-the-platform-holds)).
 
 A phone never rings for a call it places. When a line dials an extension that its own phone rings for, such as a team its user belongs to, the plan leaves that phone out and lists it in `skipped` with the reason `caller_phone`. The user's other phones still ring.
 
@@ -194,6 +205,19 @@ A call from one of its registrations to an agent (`registration`) is refused too
 Only `deactivated` does this. A `suspended` or `provisional` organisation's phones work as before.
 
 The lines stay registered and the phones still fetch their settings, so an emergency call can still be made. Call control answers a refused call with SIP 480, as it does for `charge_unpaid`. It records the call, at no charge.
+
+### The emergency stand-in
+
+`PBX_EMERGENCY_STAND_IN` names digits that a desk phone dials to test the emergency route without dialling 999 or 112. Call control has a setting of its own with the same digits, and sends the call to a test number of the operator's choosing, in every other way as it would send a 999 call.
+
+- **The plan.** Digits dialled on a line that are exactly the stand-in get the plan a 999 call gets: `action: "emergency"`, decided before the organisation's switches are looked at, with `emergency.number` set to the stand-in's digits.
+- **999 and 112 do not change.** The setting adds one string. It switches nothing on.
+- **The form.** 3 to 8 digits that do not start with 0 or 1, and do not begin with 999 or 911. 0 starts a national number, and every UK short code but 999 starts with 1. The server does not start with any other value, and logs a warning at start when it is set.
+- **Extensions.** While it is set, no extension can be created on the stand-in's digits or moved to them. An extension that already has them keeps them, but a call dialled from a line to those digits gets the emergency plan.
+- **Both services.** Call control decides first which call is an emergency call. If call control has the stand-in and this server does not, the plan is an ordinary one, or a refusal, and the call still goes with the number the line showed on its last call. If this server has it and call control does not, call control refuses the plan with 500, as it refuses any emergency plan while emergency calls are off. Set the same digits on both.
+- **The record.** Call control marks the call `standIn: true` (see [What a call read shows](#what-a-call-read-shows)).
+
+Leave it unset. Set it for a route test only, and remove it straight after: while it is set, anyone on a desk phone who dials those digits calls the test number, and call control applies no outbound policy and no limits to the call.
 
 ### A call that belongs to an agent
 
@@ -226,6 +250,26 @@ The four refusals below carry no `organisationId`. Call control records a refuse
 | `registration_not_routed` | No agent listens on the registration, or on the number called on it |
 
 A phone system call is one `calls` row with no agent, model name `telephony:pbx-call` and platform `pbx`. Every call and answered leg writes usage when it ends: a leg out to an outside number is charged, and the rest is written at nothing. Each extension but a `connection` has a monthly charge. See [billing](billing-calls-from-usage.md#the-phone-system).
+
+### A call to a number the platform holds
+
+Off unless the deployment sets `PBX_HELD_NUMBERS_STAY_INSIDE`.
+
+With it on, the outbound authorisation refuses a trunk leg to a number this platform holds, with `destination_held` and an `inside` block: `number` and `trunkId` ([outbound call authorisation](outbound-call-authorisation.md#a-number-the-platform-holds)). The plan itself does not change: digits dialled on a line still give `action: "outside"`, and a forward or an outside number of a person is given as it is with the setting off. Call control learns that the leg stays inside when it asks about the leg.
+
+A number answered by an agent on any runtime but `pipecat` is not counted as held. Call control cannot hand a call to such an agent, so the call goes out on a trunk and reaches the agent as any call in does. An extension that sends its calls to such an agent is another matter: the call stays inside, and the plan refuses it with `runtime_not_supported`.
+
+Each leg that stays inside counts in the calls a minute of the outbound policy of the organisation that places it, with its outside calls. At that limit the answer is `calls_per_minute_limit` with no `inside` block. Call control treats it as any other refusal: no leg, and no hand-over ([outbound call authorisation](outbound-call-authorisation.md#a-number-the-platform-holds)).
+
+Call control then delivers the call as a call in to that number. It asks `resolve` with `kind: "number"`, the `calledNumber` and `trunkId` of the `inside` block, the number the leg would have shown as `callerId`, and `hop`. The server takes that `callerId` as it is sent, as it does for a call from outside. The answer is the plan an outside caller would get: the extension's ring plan or the agent, in the organisation that has the number, with the caller shown as an outside caller. A number with no route is refused, as it is for a call from outside.
+
+`hop` is how many times the call has been handed over like this: 1 the first time. With the setting on, a `number` request with a `hop` above 5 is refused with `too_many_hops`, and redirects between extensions in the plan count on from it. This stops two numbers that forward to each other. With the setting off, `hop` on a `number` request is ignored.
+
+The server does not keep the count. Call control carries it for the life of the call and sends one more on each hand-over. A request with no `hop`, or with one that is not a number, starts at 0. The plan does not say how many redirects it made. When the number is one an agent listens on, the `too_many_hops` refusal carries no `organisationId`, like the agent refusals above.
+
+The calls a minute limit above is the server's own backstop, and needs no count from call control. It does not replace the count. It ends a chain only when one organisation in it places more legs in a minute than its limit, so a slower chain goes on. So turn the setting on only where call control sends `hop` on each hand-over.
+
+Each side has its own call record, in its own organisation. Call control records the leg on the caller's side with `kind: "inside"` and no `outboundTrunkId`. A leg with no trunk is written at no charge. A leg that names a trunk flagged `chargeable` is charged, whatever its kind.
 
 ### The list of lines
 
@@ -355,6 +399,7 @@ Call control sends these facts with the call's writes (`POST /agent-db/pbx/calls
 | `presentNumber` | An emergency call, a mobile leg | The number it showed. Absent when it was withheld |
 | `addressState` | An emergency call | The state of that number's 999 record when the call was placed |
 | `numberFrom` | An emergency call | `plan`, `kept` (from the line's last plan) or `none` |
+| `standIn` | An emergency call | `true` when it was a call to the [emergency stand-in](#the-emergency-stand-in): a route test, not an emergency call |
 | `kind` | A leg | `line`, `external` (a mobile), `outside` (the leg of a call out), `emergency` |
 | `keyToAnswer`, `keyPressedAt` | A mobile leg | It had to wait for the key, and when the key came |
 | `entryId`, `phoneId`, `phoneLabel`, `lineId`, `lineNumber`, `key`, `number` | A leg | The person, phone, line and number it rang |

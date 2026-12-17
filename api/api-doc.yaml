@@ -73,6 +73,9 @@ tags:
       An organisation with the phone system (the `phoneSystem` capability) can also give an entry an
       extension that rings phones registered to this platform, and add people to it as members.
       Without the capability those requests answer 403 with code `phone_system_disabled`.
+      Such an extension cannot be or begin with 999, 112 or 911, and cannot be a UK short code
+      such as 101 or 111 (400 `extension_number_reserved`). An extension already on a short code keeps
+      it until its number changes.
       On a database that has not had the phone system upgrade (`tools/agent-admin.js upgrade-db`),
       every directory and phone request answers 503 with code `phone_system_not_ready`.
 
@@ -1013,7 +1016,7 @@ components:
             indefinitely. Set `hangup` to end the call once the prompt has gone unanswered three
             times.
 
-            On GPT-Live (`pipecat:openai/gpt-live-1`, `livekit:openai/gpt-live-1`) the prompt is delivered to the voice model as
+            On GPT-Live (`openai/gpt-live-1.1` and `openai/gpt-live-1` on `pipecat:` and `livekit:`) the prompt is delivered to the voice model as
             spoken context, so it is paraphrased rather than read verbatim; timing, repeat count and
             `hangup` are unchanged.
 
@@ -1401,7 +1404,7 @@ components:
               }
               ```
             
-            `openai.live`: on a GPT-Live row (`pipecat:openai/gpt-live-1`, `livekit:openai/gpt-live-1`) a free-form object merged into the
+            `openai.live`: on a GPT-Live row (`openai/gpt-live-1.1` and `openai/gpt-live-1` on `pipecat:` and `livekit:`) a free-form object merged into the
             Live API `session.start` configuration after the platform's own mapping, so an explicit value here
             wins. Use it for fields the portable options do not cover, for example `store`, a custom voice id
             under `audio.output.voice`, `delegation.responses.model`, `service_tier`, `parallel_tool_calls`,
@@ -1473,7 +1476,7 @@ components:
         Note for LiveKit OpenAI realtime (`livekit:openai/...`):
           - Even with `text`, speech is produced through the realtime model; treat it as best-effort verbatim, not a guaranteed "speak exactly these characters" primitive.
 
-        Note for GPT-Live (`pipecat:openai/gpt-live-1`, `livekit:openai/gpt-live-1`):
+        Note for GPT-Live (`openai/gpt-live-1.1` and `openai/gpt-live-1` on `pipecat:` and `livekit:`):
           - The greeting is an opening instruction appended to the live session after it starts; the model
             paraphrases rather than reads, so `text` is best-effort wording. Caller audio is still dropped
             until the model's first turn completes. Without a greeting the platform asks the model to greet
@@ -1588,11 +1591,14 @@ components:
           example: "livekit:openai/gpt-4o"
         callerId:
           type: string
-          description: Caller number for the call.
+          description: |-
+            Caller number for the call. On a `telephony:bridged-call` leg, the number the leg
+            shows to the transfer target.
           example: "+443300889471"
         calledId:
           type: string
-          description: Called number for the call.
+          description: |-
+            Called number for the call. On a `telephony:bridged-call` leg, the transfer target.
           example: "+442080996945"
         timestamp:
           type: string
@@ -1658,7 +1664,7 @@ components:
             description: >
                 For `builtin` functions, this is the name of a platform function as defined in the platform. The following platform functions are currently available:
                   * `delegate` names the backend of a two-layer voice model (models flagged `hasDelegation` in
-                    GET /models: `pipecat:openai/gpt-live-1` and `livekit:openai/gpt-live-1`). The voice model holds the conversation; the
+                    GET /models: `openai/gpt-live-1.1` and `openai/gpt-live-1` on `pipecat:` and `livekit:`). The voice model holds the conversation; the
                     named `text` agent is the backend that reasons and calls tools while the voice model keeps
                     talking. The text agent's prompt becomes the backend instructions, its `modelName` the backend
                     model, its `functions`, `mcpServers` and `keys` the backend tools, `options.effort` the
@@ -1998,6 +2004,12 @@ components:
         locale:
           type: string
           description: The locale a custom voice was made for, when it is not `any`.
+        provider:
+          type: string
+          description: |-
+            Ultravox voices only: the TTS provider behind the voice, as Ultravox names it. Each provider
+            takes its own `options.tts.speed` range. See docs/tts-speed.md.
+          example: Inworld
     CustomVoiceCreateInput:
       type: object
       description: A custom voice to create. See `docs/custom-voices.md`.
@@ -2127,7 +2139,7 @@ components:
           items:
             type: string
           description: The models this voice can be used on.
-          example: ['pipecat:openai/gpt-live-1']
+          example: ['pipecat:openai/gpt-live-1.1', 'livekit:openai/gpt-live-1.1']
         visibility:
           type: string
           enum: [organisation, platform]
@@ -2487,6 +2499,7 @@ components:
                 presentNumber: { type: string, description: 'The number shown. On an emergency call, or a mobile leg' }
                 addressState: { type: string, description: 'On an emergency call, the state of that number''s 999 record' }
                 numberFrom: { type: string, enum: [plan, kept, none], description: 'On an emergency call, where the number shown came from' }
+                standIn: { type: boolean, description: 'On an emergency call, true when it was a call to the emergency stand-in: a route test, not an emergency call' }
                 kind: { type: string, enum: [line, external, outside, emergency], description: 'On a leg' }
                 keyToAnswer: { type: boolean, description: 'On a mobile leg that had to wait for the key' }
                 keyPressedAt: { type: string, format: date-time }
@@ -4098,7 +4111,7 @@ components:
       properties:
         classes: { $ref: '#/components/schemas/OutboundClasses' }
         callsInProgress: { type: integer, minimum: 0, description: "Outside calls in progress at once." }
-        callsPerMinute: { type: integer, minimum: 0, description: "Outside calls started in any minute." }
+        callsPerMinute: { type: integer, minimum: 0, description: "Outside calls started in any minute. With `PBX_HELD_NUMBERS_STAY_INSIDE` set, a phone system call to a number the platform holds counts too." }
         spendPerDayMicros: { type: integer, minimum: 0 }
         spendPerMonthMicros: { type: integer, minimum: 0 }
     OutboundHours:

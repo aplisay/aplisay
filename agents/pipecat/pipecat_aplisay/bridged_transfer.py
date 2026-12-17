@@ -43,6 +43,7 @@ See ``docs/call-transfers.md`` (“Human to agent transfers”).
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -232,6 +233,8 @@ class BtaContext:
     # bridged call record, encrypted with the same client key.
     recording_enabled: bool = False
     recording_key: Optional[str] = None
+    # time.monotonic() when the bridge was up: how much of it a recording misses.
+    bridged_at: Optional[float] = None
 
 
 @dataclass
@@ -342,11 +345,12 @@ async def prepare_bridge_monitor(ctx: BtaContext, *, platform: str) -> BtaContex
 
 async def maybe_start_bridge_recorder(ctx: BtaContext) -> Optional[Any]:
     """Open a RecordingSession for the bridged segment when the original
-    call's effective recording is enabled and a bridged record exists
-    (sipbridge topology only — voiceblender exposes no audio tap). The
-    tap's interleaved stereo (L=caller, R=target) is written as-is, so the
-    recording carries the same per-speaker channel separation as the
-    transcript. Best-effort: a failure never disturbs the watch."""
+    call's effective recording is enabled and a bridged record exists.
+    The recording is stereo, left the caller and right the target: on
+    sipbridge the tap's interleaved stereo is written as-is, and on
+    voiceblender a ``StereoJoiner`` joins the two listener legs (see
+    ``start_leg_listeners``). Best-effort: a failure never disturbs the
+    watch."""
     if not ctx.recording_enabled or ctx.bridged_call is None:
         return None
     try:
@@ -648,7 +652,27 @@ async def arm_voiceblender_bta_watch(
         )
         return
 
+    # The recording of the bridged part: started below, once the watch is armed.
+    room = getattr(gw_session, "bridge_room_id", None)
+    bridged_at = ctx.bridged_at if ctx.bridged_at is not None else time.monotonic()
+    recorder: Optional[Any] = None
+    joiner: Optional[Any] = None
+    listener: Optional[str] = None
+    over = False  # a leg has gone, or the call has been handed back
+
+    async def finish_recording(listeners: Optional[Any]) -> None:
+        await gateway.delete_leg_listeners(listeners)
+        if joiner is not None:
+            figures = await joiner.finish()
+            if joiner.origin is not None:
+                figures["starts_after_bridge_ms"] = round((joiner.origin - bridged_at) * 1000)
+            logger.bind(call_id=getattr(ctx.bridged_call, "id", None), **figures).info(
+                "bridged transfer: the recording of the bridged part is joined"
+            )
+        await finalise_bridge_recorder(recorder, ctx)
+
     async def on_match(key: str) -> None:
+        nonlocal over
         target = ctx.targets[key]
         session_id = new_takeover_session_id("vb")
         logger.bind(key=key, agent_id=target.agent_id, session_id=session_id).info(
@@ -657,12 +681,17 @@ async def arm_voiceblender_bta_watch(
         payload = await prepare_takeover(ctx, target, platform=platform, session_id=session_id)
         payload.extra["leg_id"] = caller_leg
         gateway.register_takeover_session(session_id, payload)
+        listeners = None
+        if listener is not None:
+            # The hand-back deletes the room, which hangs up the listener legs.
+            listeners = gateway.forget_leg_listeners(listener)
         try:
             await gw_session.takeover_to_agent(agent_ws_session_id=session_id)
         except Exception:
             gateway.clear_takeover_session(session_id)
             await _end_call_quiet(payload.call, "bridged transfer-to-agent takeover failed")
             raise
+        over = True
         ended_at = time.monotonic()
         if ctx.transcribe:
             await gateway.stop_leg_stt(caller_leg)
@@ -670,6 +699,8 @@ async def arm_voiceblender_bta_watch(
         await end_bridged_record(
             ctx, f"Transfer target handed call back to agent {target.agent_id}", ended_at
         )
+        # Asked all the same: a caller the takeover could not take out keeps the room.
+        await finish_recording(listeners)
 
     matcher: Optional[DtmfSequenceMatcher] = None
     if ctx.targets:
@@ -677,13 +708,23 @@ async def arm_voiceblender_bta_watch(
             list(ctx.targets), on_match, timeout_s=ctx.dtmf_timeout_s
         )
 
+    async def bridge_ended(listeners: Optional[Any]) -> None:
+        await end_bridged_record(ctx, "Bridged call ended")
+        await finish_recording(listeners)
+
     def on_gone() -> None:
+        nonlocal over
+        over = True
         if matcher is not None:
             matcher.cancel()
         gateway.clear_bta_watcher(target_leg, caller_leg)
+        listeners = None
+        if listener is not None:
+            # Here, not in the task: the listeners' sockets may close before it runs.
+            listeners = gateway.forget_leg_listeners(listener)
         # End the bridged-segment record from a detached task (this
         # callback runs synchronously inside the VSI event loop).
-        _detach(end_bridged_record(ctx, "Bridged call ended"))
+        _detach(bridge_ended(listeners))
 
     async def _drop_digit(_digit: str) -> None:
         return
@@ -694,6 +735,23 @@ async def arm_voiceblender_bta_watch(
         matcher.feed if matcher is not None else _drop_digit,
         on_gone,
     )
+
+    # Best-effort, like the transcript. The watch is armed first, so that a
+    # leg that ends while the recording starts still ends it.
+    if room:
+        recorder = await maybe_start_bridge_recorder(ctx)
+    if recorder is not None and not over:
+        from .recording.stereo_joiner import StereoJoiner
+
+        joiner = StereoJoiner(recorder)
+        try:
+            listener = await gateway.start_leg_listeners(room, caller_leg, target_leg, joiner)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"bridged transfer: recording did not start: {e}")
+    if over:
+        listeners = gateway.forget_leg_listeners(listener) if listener is not None else None
+        await finish_recording(listeners)
+        return
 
     # Native per-leg STT for the human↔human transcript. Best-effort: a
     # failed STT start must not break the bridge (or the DTMF watch).
@@ -727,6 +785,50 @@ async def arm_voiceblender_bta_watch(
                 logger.bind(leg_id=leg_id).warning(
                     f"bridgedTransferTranscribe: native STT start failed: {e}"
                 )
+
+
+async def run_leg_listener(
+    websocket: Any, joiner: Any, side: int, wanted: Callable[[], bool] = lambda: False
+) -> None:
+    """Pass one party's audio from a listener leg's socket to ``joiner.push``
+    until the socket closes. The engine sends a binary frame of 16 kHz mono
+    PCM each 20 ms and a JSON ping every 30 s; the pong is all that keeps the
+    socket open, as the leg is muted and sends nothing else. ``wanted`` says
+    whether the bridge is still up at that time. See
+    ``VoiceblenderSipGateway.start_leg_listeners``."""
+    from starlette.websockets import WebSocketDisconnect
+
+    name = ("caller", "target")[side]
+    try:
+        while True:
+            message = await websocket.receive()
+            if message.get("type") == "websocket.disconnect":
+                break
+            audio = message.get("bytes")
+            if audio:
+                await joiner.push(side, audio)
+                continue
+            try:
+                control = json.loads(message.get("text") or "")
+            except ValueError:
+                continue
+            if isinstance(control, dict) and control.get("type") == "ping":
+                await websocket.send_text(
+                    json.dumps({"type": "pong", "event_id": control.get("event_id")})
+                )
+    except WebSocketDisconnect:
+        pass
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:  # noqa: BLE001
+        logger.warning(f"bridged transfer: the {name} listener ended: {e}")
+    finally:
+        joiner.close(side)
+        if wanted():
+            logger.warning(
+                f"bridged transfer: the {name} listener's socket closed with the bridge "
+                "still up; the rest of that channel is silence"
+            )
 
 
 async def run_sipbridge_bta_watch(

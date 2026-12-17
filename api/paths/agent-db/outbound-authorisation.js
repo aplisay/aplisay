@@ -68,8 +68,8 @@ const authoriseOutbound = (async (req, res) => {
     }
 
     // A worker that knows only the caller-ID (a WebRTC-origin transfer resolves its
-    // egress from it) gets the trunk resolved here, so the chargeable-trunk policy
-    // does not silently fall back to the platform default trunk.
+    // egress from it) gets the trunk resolved here: the number's own trunk, which is
+    // the trunk that worker names to the SBC for the leg.
     let egressAplisayId = aplisayId || null;
     if (!egressAplisayId && callerId && registrationOriginated !== true) {
       // Qualified by the owner's organisation when it is known (agentId or
@@ -92,6 +92,8 @@ const authoriseOutbound = (async (req, res) => {
       userId: owner.userId,
       aplisayId: egressAplisayId,
       outboundTrunkId,
+      // The worker names the leg's trunk to the SBC, so that trunk carries it.
+      statedTrunkOnly: true,
       registrationOriginated: registrationOriginated === true,
     });
 
@@ -143,8 +145,12 @@ authoriseOutbound.apiDoc = {
             },
             organisationId: { type: 'string', nullable: true, description: 'Owning organisation, for the rating check' },
             userId: { type: 'string', nullable: true, description: 'Owning user, for a per-user rate override' },
-            aplisayId: { type: 'string', nullable: true, description: "The caller number's trunk id" },
-            outboundTrunkId: { type: 'string', nullable: true, description: 'Explicit egress trunk id when the caller knows it' },
+            aplisayId: {
+              type: 'string',
+              nullable: true,
+              description: "The trunk the worker names to the SBC for this leg: the caller number's trunk id. The leg is judged on this trunk.",
+            },
+            outboundTrunkId: { type: 'string', nullable: true, description: 'Explicit egress trunk id when the caller knows it. Tried before aplisayId.' },
             registrationOriginated: {
               type: 'boolean',
               nullable: true,

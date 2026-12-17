@@ -1,10 +1,16 @@
 # OpenAI GPT-Live
 
-GPT-Live (`gpt-live-1`) is OpenAI's full-duplex voice model. It listens and
-speaks at the same time, decides its own turns and barge-in, and hands
-reasoning and tool use to a separate backend model while it keeps talking.
-The platform offers it as two realtime rows, `pipecat:openai/gpt-live-1` and
-`livekit:openai/gpt-live-1`. They behave the same except where
+GPT-Live is OpenAI's full-duplex voice model. It listens and speaks at the
+same time, decides its own turns and barge-in, and hands reasoning and tool
+use to a separate backend model while it keeps talking. The platform offers
+two versions, each on both workers:
+
+| Version | Rows | Status |
+|---|---|---|
+| `gpt-live-1.1` | `pipecat:openai/gpt-live-1.1`, `livekit:openai/gpt-live-1.1` | current: use it for new agents |
+| `gpt-live-1` | `pipecat:openai/gpt-live-1`, `livekit:openai/gpt-live-1` | deprecated: OpenAI shuts it down on 1 June 2027 |
+
+The Pipecat and LiveKit rows behave the same except where
 [On the LiveKit worker](#on-the-livekit-worker) says otherwise.
 
 This page covers how to configure an agent on it, how the backend is
@@ -13,13 +19,31 @@ has. A worked guide that builds a complete set step by step, keeps specialist
 subagents and switches the backend between providers is
 [gpt-live-agent-sets.md](gpt-live-agent-sets.md).
 
+## Versions
+
+OpenAI says `gpt-live-1.1` transcribes the caller more accurately than
+`gpt-live-1` and keeps a steadier accent and voice across languages. The two
+cost the same and have separate concurrent-session limits at OpenAI.
+
+On the platform the two versions are configured the same way: the same
+options, `delegate` function, voices and custom voices. An agent runs the
+version its `modelName` names. To move an agent to 1.1, change its
+`modelName`, then try a call: the voice and accent can sound different.
+
+OpenAI's [Live prompting guide](https://developers.openai.com/api/docs/guides/live-prompting)
+words the delegation rule differently for each version: "Delegate to the
+backend" for 1.1, and `Generate <|SpawnThinking|>` for `gpt-live-1`. This is
+prompt text, not an API field. The platform adds the same delegation policy
+to the voice instructions on both versions (it says "Delegate as soon as the
+caller asks"), so you do not need either phrase in your prompt.
+
 ## Two layers, two agents
 
 A GPT-Live session has two models:
 
 | Layer | Model | Takes | Does |
 |---|---|---|---|
-| Voice | `gpt-live-1` | instructions, a voice | listens, speaks, decides when to delegate |
+| Voice | `gpt-live-1.1` or `gpt-live-1` | instructions, a voice | listens, speaks, decides when to delegate |
 | Backend | a text model | instructions, tools | reasons, calls tools, returns an answer for the voice model to speak |
 
 The voice model never sees the tools. When it decides the caller needs a
@@ -45,7 +69,7 @@ Inside an agent set the two sit side by side:
   "agents": [
     {
       "label": "voice",
-      "modelName": "pipecat:openai/gpt-live-1",
+      "modelName": "pipecat:openai/gpt-live-1.1",
       "prompt": "You are Sam, the receptionist for Acme Dental. Keep replies short and warm.",
       "options": {
         "tts": { "voice": "marin" },
@@ -245,7 +269,7 @@ being talked over itself, and a delegation keeps running while it does.
 
 ## Voices
 
-`GET /models/pipecat:openai/gpt-live-1/voices/any` (or the `livekit:` row) lists the GPT-Live voices
+`GET /models/pipecat:openai/gpt-live-1.1/voices/any` (or any other GPT-Live row) lists the GPT-Live voices
 under the `OpenAI` vendor: alloy, ash, ballad, beacon, bossa, cedar, cinder,
 coral, delta, echo, gleam, marin, meridian, quartz, ripple, sage, shimmer,
 stone, tempo, verse, vesper and willow. The default is `marin`. The list
@@ -291,7 +315,7 @@ descriptions. OpenAI gives no accent for the other ten, and their gender is
 Aplisay's label.
 
 An organisation can also make its own GPT-Live voices from a text description
-with `POST /models/pipecat:openai/gpt-live-1/voices/{locale}`. They are listed
+with `POST /models/pipecat:openai/gpt-live-1.1/voices/{locale}`. They are listed
 first under `OpenAI`, marked `custom: true`, and only that organisation sees
 them. See [custom-voices.md](custom-voices.md).
 
@@ -340,8 +364,11 @@ for the rows that do support it.
 
 GPT-Live is billed per minute of session, like Ultravox. The minutes land on
 the call's `voice` row and are priced by the row's minute line
-(`model:pipecat:openai/gpt-live-1` or `model:livekit:openai/gpt-live-1` in
-the rate-component catalogue). The
+(`model:pipecat:openai/gpt-live-1.1`, `model:livekit:openai/gpt-live-1.1`,
+`model:pipecat:openai/gpt-live-1` or `model:livekit:openai/gpt-live-1` in
+the rate-component catalogue). Each row has its own line: an operator adds
+the 1.1 lines with `scripts/add-gpt-live-1-1-rate-lines.mjs`, which copies
+each card's `gpt-live-1` price. The
 backend's tokens are metered as `llm` rows against the delegate's model, so
 the existing token line for that text model prices them. In client
 delegation the tokens are attributed to the call by the subagent endpoint,
@@ -366,7 +393,7 @@ the call has ended is priced when it finishes.
 
 ## On the LiveKit worker
 
-`livekit:openai/gpt-live-1` differs from the Pipecat row in these ways:
+The LiveKit rows differ from the Pipecat rows in these ways:
 
 - **No MCP tools.** The LiveKit worker connects no MCP servers, so the
   backend has the agents' functions and builtins only. A client-delegation

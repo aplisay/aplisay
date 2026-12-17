@@ -77,10 +77,17 @@ describe('GPT-Live roster row', () => {
   test('allModels carries the same flags the handler exposes as hasDelegation', () => {
     const row = PipecatModel.allModels.find(([id]) => id === 'openai/gpt-live-1');
     expect(row).toBeDefined();
-    expect(row[1]).toBe('OpenAI GPT-Live (Pipecat)');
+    expect(row[1]).toBe('OpenAI GPT-Live 1 (Pipecat, deprecated)');
     expect(row[2]).toMatchObject({ delegation: true, externalTts: false });
     const flagged = PipecatModel.allModels.filter(([, , flags]) => flags.delegation === true).map(([id]) => id);
-    expect(flagged).toEqual(['openai/gpt-live-1']);
+    expect(flagged).toEqual(['openai/gpt-live-1.1', 'openai/gpt-live-1']);
+  });
+
+  test('the 1.1 row has the same flags as gpt-live-1 and is minute billed', () => {
+    expect(pipecatModelIdFlags['openai/gpt-live-1.1']).toEqual(pipecatModelIdFlags['openai/gpt-live-1']);
+    expect(PipecatModel.allModels.find(([id]) => id === 'openai/gpt-live-1.1')[1]).toBe('OpenAI GPT-Live 1.1 (Pipecat)');
+    expect(isPipecatGptLiveModelId('openai/gpt-live-1.1')).toBe(true);
+    expect(isMinuteBilledModel('pipecat:openai/gpt-live-1.1')).toBe(true);
   });
 
   test('isPipecatGptLiveModelId matches the GPT-Live ids only', () => {
@@ -107,10 +114,16 @@ describe('GPT-Live LiveKit row', () => {
   test('allModels carries the same flags the handler exposes as hasDelegation', () => {
     const row = LivekitModel.allModels.find(([id]) => id === 'openai/gpt-live-1');
     expect(row).toBeDefined();
-    expect(row[1]).toBe('OpenAI GPT-Live (Livekit realtime)');
+    expect(row[1]).toBe('OpenAI GPT-Live 1 (Livekit realtime, deprecated)');
     expect(row[2]).toMatchObject({ delegation: true, externalTts: false });
     const flagged = LivekitModel.allModels.filter(([, , flags]) => flags.delegation === true).map(([id]) => id);
-    expect(flagged).toEqual(['openai/gpt-live-1']);
+    expect(flagged).toEqual(['openai/gpt-live-1.1', 'openai/gpt-live-1']);
+  });
+
+  test('the 1.1 row has the same flags as gpt-live-1 and is minute billed', () => {
+    expect(livekitModelIdFlags['openai/gpt-live-1.1']).toEqual(livekitModelIdFlags['openai/gpt-live-1']);
+    expect(modelSupportsDelegation('livekit:openai/gpt-live-1.1')).toBe(true);
+    expect(isMinuteBilledModel('livekit:openai/gpt-live-1.1')).toBe(true);
   });
 });
 

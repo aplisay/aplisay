@@ -14,8 +14,9 @@ export default function (logger) {
   });
   get.apiDoc = {
     summary: 'The number to offer for a new extension.',
-    description: 'The lowest free number with as many digits as `near`, or as most of the organisation\'s extensions have '
-      + '(3 when it has none). It never starts with 0 and is never 999, 112 or 911 or a number that begins with one. '
+    description: 'The first free number from 200 up, with as many digits as `near`, or as most of the organisation\'s '
+      + 'extensions have (3 when it has none). For another length the same holds: from 20, from 2000. When every number '
+      + 'from there up is taken, the first free number below. It never starts with 0 and is never a reserved number. '
       + '`number` is null when every number of that length is taken.',
     operationId: 'getNextExtensionNumber',
     tags: [DIRECTORY_TAG],

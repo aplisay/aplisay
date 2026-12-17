@@ -162,20 +162,33 @@ class TestTransferGate:
         assert "outbound call filter" in result["reason"]
 
     def test_a_registration_uuid_caller_id_marks_the_leg_off_carrier(self, monkeypatch) -> None:
-        """A callerId that is a registration UUID means the leg egresses the
-        customer's own B2BUA, so the chargeable-trunk policy must not be applied
-        to it. Ownership of that registration is enforced separately by
-        _resolve_webrtc_egress, so a bogus UUID buys nothing."""
+        """On a browser call, a callerId that is a registration UUID means the
+        leg egresses the customer's own B2BUA, so the chargeable-trunk policy
+        must not be applied to it. Ownership of that registration is enforced
+        separately by _resolve_webrtc_egress, so a bogus UUID buys nothing."""
         seen = _patch_authorisation(monkeypatch, response={
             "allowed": False, "code": "agent_filter", "reason": "nope",
             "chargeable": False, "trunkId": None, "destination": None,
         })
         session = _session()
+        session.is_webrtc_origin = True
         asyncio.run(session._on_transfer({"number": "8092", "callerId": REG_UUID}))
         assert seen["registration_originated"] is True
         # No point asking the platform to resolve an egress trunk for a leg that
         # does not use one.
         assert seen["caller_id"] is None
+
+    def test_on_a_phone_call_the_caller_id_does_not_change_the_egress_judged(self, monkeypatch) -> None:
+        """A transfer from a phone call leaves by the call's own trunk, so it is
+        judged on that trunk whatever callerId says."""
+        seen = _patch_authorisation(monkeypatch, response={
+            "allowed": False, "code": "trunk_filter", "reason": "nope",
+            "chargeable": True, "trunkId": "trunk-1", "destination": None,
+        })
+        session = _session(aplisay_id="trunk-1")
+        asyncio.run(session._on_transfer({"number": "+18005550199", "callerId": REG_UUID}))
+        assert seen["registration_originated"] is False
+        assert seen["aplisay_id"] == "trunk-1"
 
     def test_an_e164_caller_id_is_forwarded_for_trunk_resolution(self, monkeypatch) -> None:
         """A WebRTC-origin transfer routes on its tool-supplied callerId, so the

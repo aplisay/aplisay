@@ -58,7 +58,9 @@ the transfer leg. Phase 0 below re-verifies the base on today's code.
    agent-level values (mirrors the existing `recording` instance override).
 6. **Recording of the bridged segment is sipbridge-only**; voiceblender is a
    documented restriction (its native STT returns text, not audio, and VB
-   recording is deliberately disabled).
+   recording is deliberately disabled). Since this plan the voiceblender
+   gateway records it too, as one mixed channel: see
+   [call-recording.md](./call-recording.md).
 7. **Documented gaps, no code**: carriers that strip RFC 4733 (hand-back
    silently unavailable — no in-band decoder); PCMU↔PCMA cross-family bridge
    rejection (forced-bridge fails where a REFER would work; trivial G.711

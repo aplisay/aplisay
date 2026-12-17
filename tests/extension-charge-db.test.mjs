@@ -489,6 +489,29 @@ describe('billing for the phone system', () => {
       await expect(outboundSpendSince({ organisationId: orgs.phone, since: new Date(Date.now() - DAY) })).resolves.toBe(100_000);
     });
 
+    test('a leg of kind inside is charged by its trunk, like any other leg', async () => {
+      const before = await balanceOf(orgs.phone);
+      const call = await pbxCall(orgs.phone, { calledId: '+442079460123' });
+      const plain = await leg(orgs.phone, call.id, { calledId: '+442079460123', metadata: { kind: 'inside' } });
+      const stamped = await leg(orgs.phone, call.id, { calledId: '+442079460123', outboundTrunkId: CARRIER, metadata: { kind: 'inside' } });
+      const unflagged = await leg(orgs.phone, call.id, { calledId: '+442079460123', outboundTrunkId: PLATFORM, metadata: { kind: 'inside' } });
+      for (const row of [plain, stamped, unflagged]) await records.endCall(row.id, { endedAt: ONE_MINUTE_LATER, answered: true });
+      await records.endCall(call.id, { endedAt: ONE_MINUTE_LATER });
+
+      // No trunk, as call control records a leg that stays inside the platform, or a trunk that is not flagged.
+      for (const id of [plain.id, unflagged.id]) {
+        const [row] = await rowsOf(id);
+        expect(row).toMatchObject({ technology: 'pbx', costStatus: 'free', finalised: true });
+        expect(Number(row.costMicros)).toBe(0);
+        expect(row.metadata?.destinationRaw).toBeUndefined();
+      }
+      const [priced] = await rowsOf(stamped.id);
+      expect(priced).toMatchObject({ technology: 'pbx', costStatus: 'matched' });
+      expect(Number(priced.costMicros)).toBe(100_000);
+      expect(priced.metadata.destinationRaw).toBe('+442079460123');
+      expect(await balanceOf(orgs.phone)).toBe(before - 100_000);
+    });
+
     test('a call that is ended twice writes its usage once', async () => {
       const call = await pbxCall(orgs.phone, { calledId: '+442079460123' });
       const out = await leg(orgs.phone, call.id, { calledId: '+447700900123', outboundTrunkId: CARRIER, metadata: { kind: 'external' } });
@@ -634,9 +657,9 @@ describe('billing for the phone system', () => {
 
     test('the trunks phone system numbers use that are not flagged are listed, and a leg on one is logged', async () => {
       const ddi = (n) => `4420795${stamp.slice(0, 3)}${n}`;
-      await PhoneNumber.create({ number: ddi(1), handler: 'pbx', organisationId: orgs.phone, aplisayId: PLATFORM });
-      await PhoneNumber.create({ number: ddi(2), handler: 'pbx', organisationId: orgs.phone, aplisayId: CARRIER });
-      await PhoneNumber.create({ number: ddi(3), handler: 'pbx', organisationId: orgs.phone, aplisayId: REGISTRATION });
+      await PhoneNumber.create({ number: ddi(1), handler: 'pbx', organisationId: orgs.phone, aplisayId: PLATFORM, outbound: true });
+      await PhoneNumber.create({ number: ddi(2), handler: 'pbx', organisationId: orgs.phone, aplisayId: CARRIER, outbound: true });
+      await PhoneNumber.create({ number: ddi(3), handler: 'pbx', organisationId: orgs.phone, aplisayId: REGISTRATION, outbound: true });
       const { unflaggedPhoneSystemTrunks } = await import('../lib/outbound-trunk-check.js');
       const query = (sql, replacements) => db.Trunk.sequelize.query(sql, { replacements, type: db.Trunk.sequelize.QueryTypes.SELECT });
       const listed = await unflaggedPhoneSystemTrunks(query, { env: {} });

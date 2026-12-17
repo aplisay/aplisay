@@ -6,7 +6,7 @@ import openapi from 'express-openapi';
 import Voices from './lib/voices/index.js';
 import cors from "cors";
 import { corsOrigins } from './lib/cors-origins.js';
-import logger, { serializers as loggerSerializers } from './lib/logger.js';
+import logger, { serializers as loggerSerializers, requestRedaction } from './lib/logger.js';
 import PinoHttp from 'pino-http';
 import { createServer } from 'http';
 import createWsServer from './lib/ws-handler.js';
@@ -16,6 +16,7 @@ import { listenPort } from './lib/listen-port.js';
 import { clearPlaceholders } from './lib/env-placeholders.js';
 import { writeGoogleCredential } from './lib/google-credential.js';
 import { componentsForValidation } from './lib/openapi-validation-doc.js';
+import { emergencyStandIn, emergencyStandInProblem } from './lib/pbx/emergency-stand-in.js';
 
 logger.info('starting up');
 // Which code is this? (baked BUILD_COMMIT/BRANCH/TAG in images, git in dev) —
@@ -35,6 +36,13 @@ dotenv.config();
     process.exit(1);
   } else if (missingDb.length) {
     logger.warn(`${missingDb.join(', ')} unset: using the Postgres client defaults`);
+  }
+  const standInProblem = emergencyStandInProblem();
+  if (standInProblem) {
+    logger.fatal(`cannot start: ${standInProblem}`);
+    process.exit(1);
+  } else if (emergencyStandIn()) {
+    logger.warn(`PBX_EMERGENCY_STAND_IN is set: a desk phone that dials ${emergencyStandIn()} gets the plan for 999. For a route test only: remove it straight after`);
   }
   const credential = writeGoogleCredential();
   if (credential.status === 'written') {
@@ -110,11 +118,8 @@ server.use('/api/tariffs', express.json({ limit: '48mb' }));
 server.use(express.json({ limit: '5mb' }));
 const pino = PinoHttp({
   logger,
-  // Never write credentials into Cloud Logging: /api/oauth-handoff (behind this
-  // logger) is cookie-authenticated with the better-auth session cookie, and
-  // every API request carries a bearer Authorization — the default req
-  // serializer would log both verbatim.
-  redact: { paths: ['req.headers.cookie', 'req.headers.authorization'], censor: '[redacted]' },
+  // The default serializers log every header of a request and its response.
+  redact: requestRedaction,
   serializers: loggerSerializers,
 });
 

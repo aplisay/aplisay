@@ -21,6 +21,9 @@ Endpoints:
   leg is being attached to a Pipecat agent (after ``POST /v1/legs/{id}/agent``
   on the voiceblender side). Wire format is stock Pipecat protobuf at
   16 kHz mono.
+- ``WS /voiceblender/listen/{session_id}/{side}`` — voiceblender opens this
+  for a listener leg of a recorded bridge: one party's audio, raw 16 kHz
+  mono PCM. See ``VoiceblenderSipGateway.start_leg_listeners``.
 
 The worker remains gateway-agnostic above the ``sip_gateway`` indirection;
 ``SIP_GATEWAY=daily|freeswitch|voiceblender`` selects the implementation at
@@ -69,7 +72,7 @@ from pipecat.transports.websocket.fastapi import (
 
 from . import api_client
 from .auth import JoinPayload, require_dispatch_token, verify_join_token
-from .bridged_transfer import run_sipbridge_bta_watch
+from .bridged_transfer import run_leg_listener, run_sipbridge_bta_watch
 from .call_session import (
     CallSession,
     TransferState,
@@ -85,6 +88,7 @@ from .invocation_log import flush_invocation_logs, install_capture
 from .join_metadata import open_join_metadata
 from .output_cushion import install as install_output_cushion
 from .output_underrun import install as install_underrun_stats
+from .quiet_socket import keep_quiet_socket_open
 from .serializers import DtmfProtobufFrameSerializer, FreeSwitchAudioStreamSerializer
 from .serializers.freeswitch_audio_stream import FreeSwitchAudioStreamStart
 from .sip_gateway import (
@@ -97,7 +101,7 @@ from .sip_gateway import (
     collect_sip_headers,
     normalise_display_name,
 )
-from .sip_gateway.voiceblender_gateway import INBOUND_DISPATCH
+from .sip_gateway.voiceblender_gateway import INBOUND_DISPATCH, LISTEN_SIDES
 from .webrtc_client_watch import close_when_client_gone
 from .webrtc_peers import forward_to_owner
 from pipecat.serializers.protobuf import ProtobufFrameSerializer
@@ -655,9 +659,11 @@ _GATEWAY_MAP_ATTRS = (
     "_consult_payloads",
     "_consult_call_ids",
     "_takeover_payloads",
+    "_leg_listeners",
     "_pending_outbound",
     "pending_attaches",
     "_handed_legs",
+    "_bridge_rooms",
 )
 
 
@@ -1718,8 +1724,41 @@ async def freeswitch_events(
 # ---- Voiceblender WebSocket (Pipecat protobuf transport) ----
 
 
+@app.websocket("/voiceblender/listen/{session_id}/{side}")
+async def voiceblender_listen(websocket: WebSocket, session_id: str, side: str) -> None:
+    """One party of a recorded bridge: the engine's listener leg for it."""
+    sip_gateway = websocket.app.state.sip_gateway
+    listeners = None
+    if isinstance(sip_gateway, VoiceblenderSipGateway) and side in LISTEN_SIDES:
+        listeners = sip_gateway.leg_listeners(session_id)
+    if listeners is None:
+        logger.bind(session_id=session_id, side=side).warning(
+            "voiceblender listener socket for no recorded bridge — rejecting"
+        )
+        await websocket.close(code=1008)
+        return
+    index = LISTEN_SIDES.index(side)
+    await websocket.accept()
+    listeners.opened[index].set()
+    await run_leg_listener(
+        websocket,
+        listeners.joiner,
+        index,
+        lambda: sip_gateway.leg_listeners(session_id) is listeners,
+    )
+
+
 @app.websocket("/voiceblender/agent/{session_id}")
 async def voiceblender_agent(websocket: WebSocket, session_id: str) -> None:
+    # The engine closes a socket that sends it nothing: see quiet_socket.py.
+    keeper = asyncio.create_task(keep_quiet_socket_open(websocket), name="vb-quiet-socket")
+    try:
+        await _voiceblender_agent(websocket, session_id)
+    finally:
+        keeper.cancel()
+
+
+async def _voiceblender_agent(websocket: WebSocket, session_id: str) -> None:
     """WebSocket the voiceblender process opens after ``POST /v1/legs/{id}/agent``.
 
     Wire format is stock Pipecat protobuf at 16 kHz mono, so we use the

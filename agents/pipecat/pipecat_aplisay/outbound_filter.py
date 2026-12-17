@@ -65,7 +65,7 @@ async def authorise_destination(
     A leg carrying a ``registration_endpoint_id`` egresses the customer's own
     B2BUA (never our carrier), so it is reported as registration-originated
     regardless of how the call itself arrived — matching the billing gate in
-    ``_chargeable_outbound_trunk_id``.
+    ``_carrying_trunk_id``.
 
     ``caller_id`` lets the platform resolve the egress trunk for a WebRTC-origin
     transfer, whose routing comes from the tool-supplied caller-ID rather than

@@ -1,5 +1,6 @@
 import { functionHandler } from '../lib/function-handler.js';
 import { jest } from '@jest/globals';
+import http from 'node:http';
 
 describe('function-handler metadata deep paths', () => {
   test('reads arbitrary-depth metadata paths (source: metadata) and writes tool inputs/results', async () => {
@@ -446,5 +447,129 @@ describe('function-handler field-list redaction (redact: [names])', () => {
     );
 
     expect(function_results[0].result).toBe(resolveResult);
+  });
+});
+
+
+describe('function-handler REST parameters with no value', () => {
+  let server;
+  let base;
+  let seen;
+
+  beforeAll(async () => {
+    server = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => { body += chunk; });
+      req.on('end', () => {
+        seen.push({ method: req.method, url: req.url, body });
+        res.setHeader('content-type', 'application/json');
+        res.end('{"ok":true}');
+      });
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    base = `http://127.0.0.1:${server.address().port}`;
+  });
+
+  afterAll(async () => {
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  beforeEach(() => {
+    seen = [];
+  });
+
+  const lookup = (properties, over = {}) => ({
+    name: 'lookup',
+    implementation: 'rest',
+    method: 'get',
+    url: `${base}/lookup`,
+    input_schema: { properties },
+    ...over,
+  });
+
+  const call = async (fn, input, metadata = {}) => {
+    const { function_results } = await functionHandler(
+      [{ name: 'lookup', input }],
+      [fn],
+      [],
+      jest.fn(),
+      metadata,
+      {},
+      { allowToolsCallsMetadataPaths: true },
+    );
+    expect(function_results[0].error).toBeUndefined();
+    expect(seen).toHaveLength(1);
+    return new URL(seen[0].url, base).searchParams;
+  };
+
+  test('leaves an omitted parameter with no default off the query string of a GET', async () => {
+    const query = await call(
+      lookup({ name: { type: 'string' }, contact_id: { type: 'string' } }),
+      { name: 'Ann' },
+    );
+    expect(query.get('name')).toBe('Ann');
+    expect(query.has('contact_id')).toBe(false);
+    expect(seen[0].url).not.toMatch(/undefined/);
+  });
+
+  test('leaves a null parameter off the query string of a GET', async () => {
+    const query = await call(
+      lookup({ name: { type: 'string' }, contact_id: { type: 'string' } }),
+      { name: 'Ann', contact_id: null },
+    );
+    expect(query.has('contact_id')).toBe(false);
+    expect(seen[0].url).not.toMatch(/null/);
+  });
+
+  test('sends false, 0 and an empty string', async () => {
+    const query = await call(
+      lookup({ flag: { type: 'boolean' }, count: { type: 'number' }, note: { type: 'string' } }),
+      { flag: false, count: 0, note: '' },
+    );
+    expect(query.get('flag')).toBe('false');
+    expect(query.get('count')).toBe('0');
+    expect(query.has('note')).toBe(true);
+    expect(query.get('note')).toBe('');
+  });
+
+  test('still sends the default of an omitted parameter', async () => {
+    const query = await call(
+      lookup({ name: { type: 'string' }, limit: { type: 'number', default: 5 } }),
+      { name: 'Ann' },
+    );
+    expect(query.get('limit')).toBe('5');
+  });
+
+  test('sends static and metadata parameters as before', async () => {
+    const query = await call(
+      lookup({
+        name: { type: 'string' },
+        tenant: { source: 'static', from: 'acme' },
+        callId: { source: 'metadata', from: 'aplisay.callId' },
+      }),
+      { name: 'Ann' },
+      { aplisay: { callId: 'call-1' } },
+    );
+    expect(query.get('tenant')).toBe('acme');
+    expect(query.get('callId')).toBe('call-1');
+  });
+
+  test('leaves the JSON body of a POST as it was', async () => {
+    const query = await call(
+      lookup(
+        { name: { type: 'string' }, contact_id: { type: 'string' }, note: { type: 'string' } },
+        { method: 'post' },
+      ),
+      { name: 'Ann', note: null },
+    );
+    expect(seen[0].method).toBe('POST');
+    expect(JSON.parse(seen[0].body)).toEqual({ name: 'Ann' });
+    expect([...query.keys()]).toEqual([]);
+  });
+
+  test('keeps the omitted parameter in the toolsCalls metadata', async () => {
+    const metadata = {};
+    await call(lookup({ name: { type: 'string' }, contact_id: { type: 'string' } }), { name: 'Ann' }, metadata);
+    expect(Object.keys(metadata.toolsCalls.lookup.parameter)).toEqual(['name', 'contact_id']);
   });
 });

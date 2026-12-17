@@ -242,7 +242,10 @@ export default function (logger) {
                         nullable: true,
                         description:
                           'One entry per dimension that priced this row. A `destination` entry has the tariff '
-                          + 'fields (`tariff`, `prefix`, `billedSeconds` and others) in place of `unit`, `priceMicros` and `quantity`.',
+                          + 'fields (`tariff`, `prefix`, `billedSeconds` and others) in place of `unit`, `priceMicros` and `quantity`. '
+                          + 'On a bridged leg that carries on a consult leg, the two are one call: `billedSeconds` covers the whole '
+                          + 'call, `continues` gives the consult record (`callId`), its length (`durationMs`), its charge '
+                          + '(`costMicros`) and the charge of the whole call (`wholeCallCostMicros`), and `costMicros` is the difference.',
                         items: {
                           type: 'object',
                           properties: {

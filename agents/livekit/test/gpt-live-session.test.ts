@@ -24,6 +24,7 @@ import { makeMetricsMeter } from "../lib/usage-meter.js";
 import { isOpenAIRealtime, speakInactivityMessage } from "../lib/speak-text.js";
 import { textOutputEnabled } from "../lib/realtime-tts.js";
 import {
+  LIVEKIT_MODEL_ALIASES,
   livekitModelIdFlags,
   livekitModelSupportsDelegation,
   livekitModelSupportsExternalTts,
@@ -51,10 +52,15 @@ const voiceAgent = (options: Record<string, unknown> = {}) =>
 const toolOf = (description: string) =>
   llm.tool({ description, parameters: { type: "object", properties: {} }, execute: async () => description });
 
-const build = (agent: any, prepared?: GptLivePrepared, tools = new llm.ToolContext({ hangup: toolOf("hang up") })) =>
+const build = (
+  agent: any,
+  prepared?: GptLivePrepared,
+  tools = new llm.ToolContext({ hangup: toolOf("hang up") }),
+  modelName = GPT_LIVE,
+) =>
   createVoiceModelAndSession({
     voiceMode: "realtime",
-    modelName: GPT_LIVE,
+    modelName,
     agent,
     call: { id: "call-1", metadata: {} } as any,
     tools,
@@ -64,14 +70,16 @@ const build = (agent: any, prepared?: GptLivePrepared, tools = new llm.ToolConte
 /** The GPTLiveModel options the factory chose. */
 const liveOptions = (session: any) => (session.llm as GptLiveRealtimeModel).duplexModel as openai.realtime.GPTLiveModel;
 
-test("the registry row: realtime, no text output, takes a delegate", () => {
-  assert.deepEqual(livekitModelIdFlags["openai/gpt-live-1"], {
-    voiceStack: "realtime",
-    audioModel: true,
-    pipeline: false,
-    externalTts: false,
-    delegation: true,
-  });
+test("the registry rows: realtime, no text output, take a delegate", () => {
+  for (const id of ["openai/gpt-live-1", "openai/gpt-live-1.1"]) {
+    assert.deepEqual(livekitModelIdFlags[id], {
+      voiceStack: "realtime",
+      audioModel: true,
+      pipeline: false,
+      externalTts: false,
+      delegation: true,
+    });
+  }
   assert.equal(livekitModelSupportsDelegation("openai/gpt-live-1"), true);
   assert.equal(livekitModelSupportsDelegation("openai/gpt-realtime"), false);
   assert.equal(livekitModelSupportsExternalTts("openai/gpt-live-1"), false);
@@ -97,6 +105,18 @@ test("the factory builds a synthetic-backend session from the voice agent alone"
   assert.deepEqual(gptLiveUsageBackend(session.llm), { vendor: "openai", detail: "openai/gpt-5.6-luna" });
   // Explicit false: the SDK would otherwise add a VAD and a cloud turn detector.
   assert.equal(session.vad, undefined);
+});
+
+test("the factory runs the live model the row names", () => {
+  const { session } = build(voiceAgent(), undefined, undefined, "livekit:openai/gpt-live-1.1");
+  assert.equal(liveOptions(session)._opts.model, "gpt-live-1.1");
+});
+
+test("an agent saved on an aliased GPT-Live id runs the alias target", (t) => {
+  LIVEKIT_MODEL_ALIASES["openai/gpt-live-1"] = "openai/gpt-live-1.1";
+  t.after(() => delete LIVEKIT_MODEL_ALIASES["openai/gpt-live-1"]);
+  const { session } = build(voiceAgent());
+  assert.equal(liveOptions(session)._opts.model, "gpt-live-1.1");
 });
 
 // docs/custom-voices.md: the API server adds `customVoice` when options.tts.voice is one of

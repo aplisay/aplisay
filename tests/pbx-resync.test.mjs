@@ -175,7 +175,7 @@ describe('the phones call control is given', () => {
     await new Promise((resolve) => api.once('listening', resolve));
 
     made.ada = (await ok(post('ownerA', '/directory/entries', { kind: 'person', name: 'Ada Byron' }), 201)).entry;
-    await ok(post('ownerA', '/directory/extensions', { number: '100', type: 'ring_all', entryId: made.ada.id }), 201);
+    await ok(post('ownerA', '/directory/extensions', { number: '130', type: 'ring_all', entryId: made.ada.id }), 201);
     await team('Sales', '200');
     made.phone = (await ok(post('ownerA', '/phones', { kind: 'deskphone', mac: mac(1), model: 'D735', label: 'Ada desk', people: [made.ada.id] }), 201)).phone;
   }, 120000);
@@ -379,7 +379,7 @@ describe('the phones call control is given', () => {
 
     beforeAll(async () => {
       const ben = (await ok(post('ownerB', '/directory/entries', { kind: 'person', name: 'Ben Okri' }), 201)).entry;
-      await ok(post('ownerB', '/directory/extensions', { number: '100', type: 'ring_all', entryId: ben.id }), 201);
+      await ok(post('ownerB', '/directory/extensions', { number: '130', type: 'ring_all', entryId: ben.id }), 201);
       made.theirs = (await ok(post('ownerB', '/phones', { kind: 'deskphone', mac: mac(4), model: 'D735', label: 'Ben desk', people: [ben.id] }), 201)).phone;
       // Organisation c: phones made in the tables, each with one line, all due.
       for (let n = 0; n < DEVICES; n += 1) {

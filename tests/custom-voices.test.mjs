@@ -228,8 +228,9 @@ describe('custom voices', () => {
       name: 'Concierge', vendor: 'openai', method: 'prompt', locale: 'en-GB', gender: 'female',
       prompt: PROMPT, status: 'creating', voice: null,
     });
-    // One OpenAI voice serves both GPT-Live rows.
-    expect([...res.body.models].sort()).toEqual([LIVEKIT_GPT_LIVE, GPT_LIVE]);
+    // One OpenAI voice serves every GPT-Live row.
+    expect([...res.body.models].sort())
+      .toEqual([LIVEKIT_GPT_LIVE, `${LIVEKIT_GPT_LIVE}.1`, GPT_LIVE, `${GPT_LIVE}.1`]);
 
     // A poll while OpenAI works; the slot is already taken.
     expect((await getOne(ownerA, res.body.id)).body.status).toBe('creating');

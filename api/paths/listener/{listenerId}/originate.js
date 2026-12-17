@@ -81,6 +81,13 @@ const originateCall = (async (req, res) => {
           error: `Caller phone number ${callerId} is not enabled for outbound calling`
         });
       }
+      // The call leaves by the number's trunk, so with none there is no way out.
+      if (!callerPhoneNumber.aplisayId) {
+        return res.status(400).send({
+          error: `Caller phone number ${callerId} has no trunk, so it cannot make calls out`,
+          code: 'caller_has_no_trunk',
+        });
+      }
       aplisayId = callerPhoneNumber.aplisayId;
       trunkFlags = callerPhoneNumber.Trunk?.flags ?? null;
       if (trunkFlags?.provider === 'registration' && trunkFlags.registrationId) {
@@ -139,6 +146,8 @@ const originateCall = (async (req, res) => {
       organisationId: instance.organisationId || agent.organisationId,
       userId: instance.userId || agent.userId,
       aplisayId,
+      // The worker names this trunk to the SBC, so it carries the call.
+      statedTrunkOnly: true,
       registrationOriginated: !!callerPhoneRegistration || !!registrationEgress,
     });
     if (!decision.allowed) {
@@ -228,7 +237,7 @@ originateCall.apiDoc = {
             },
             callerId: {
               type: "string",
-              description: "E.164 phone number or registration endpoint UUID to call from. Must belong to the organisation and have outbound enabled on the phone number or registration record.",
+              description: "E.164 phone number or registration endpoint UUID to call from. Must belong to the organisation and have outbound enabled on the phone number or registration record. A phone number must also be on a trunk.",
               example: "+442080996945"
             },
             metadata: {
@@ -288,7 +297,8 @@ originateCall.apiDoc = {
       }
     },
     400: {
-      description: 'Bad request - missing parameters or invalid UK phone number',
+      description: 'Bad request - missing parameters, a caller that cannot call out, or a destination that is not allowed. '
+        + 'A caller phone number with no trunk is refused with the code `caller_has_no_trunk`, before the destination is checked.',
       content: {
         'application/json': {
           schema: {
@@ -296,6 +306,10 @@ originateCall.apiDoc = {
             properties: {
               error: {
                 type: 'string'
+              },
+              code: {
+                type: 'string',
+                description: 'Set on some refusals: `caller_has_no_trunk`, or the outbound authorisation code when the destination is refused.'
               }
             }
           }

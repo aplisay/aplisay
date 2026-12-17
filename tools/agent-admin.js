@@ -34,7 +34,7 @@ let started;
 
 if (!command) {
   console.log(`Usage: ${process.argv[1]} --command <command> [options]`);
-  console.log(`Commands: add-org, usage, add-user, add-authkey, list-authkeys, delete-authkey, upgrade-db, normalise-orgs, purge-invocation-logs, purge-ultravox-calls, auth-census, identity-snapshot, set-user-email, import-firebase-verified, mark-firebase-verified`);
+  console.log(`Commands: add-org, usage, add-user, add-authkey, list-authkeys, delete-authkey, upgrade-db, normalise-orgs, purge-invocation-logs, purge-ultravox-calls, auth-census, identity-snapshot, set-user-email, import-firebase-verified, mark-firebase-verified, reserved-extensions`);
   console.log(`Options: --path <path> -p <path> - specify the path to the.env file`);
   console.log(`Options: --email <email> -e <email> - specify the email address`);
   console.log(`Options: --orgName <orgName> -o <orgName> - specify the organisation name`);
@@ -43,7 +43,7 @@ if (!command) {
   console.log(`Options: --userId <userId> -w <userId> - specify the user id`);
   console.log(`Options: --key <key> -k <key> - specify the auth key`);
   console.log(`Options: --joinOnly -j - specify the auth key`);
-  console.log(`Options: --days <n> - purge-*: delete items created more than n days ago (default 30)`);
+  console.log(`Options: --days <n> - purge-*: delete items created more than n days ago (default 30; purge-ultravox-calls: 20)`);
   console.log(`Options: --execute - purge-*: really delete; without it the command only reports what it would delete`);
   console.log(`Options: --limit <n> - purge-*: delete at most n items, oldest first`);
   console.log(`Options: --file <path> -f <path> - import-firebase-verified: the JSON user export to read`);
@@ -74,7 +74,7 @@ async function purgeUltravoxCalls() {
   });
   const result = await purge({
     http,
-    cutoff: cutoffFromDays(options.days ?? 30),
+    cutoff: cutoffFromDays(options.days ?? 20),
     execute: !!options.execute,
     limit: options.limit,
     log: (data, msg) => logger.info(data, msg),
@@ -228,6 +228,13 @@ async function main() {
       case 'auth-census': {
         const { authCensus } = await import('../lib/account-move.js');
         console.log(JSON.stringify(await authCensus(User.sequelize), null, 2));
+        break;
+      }
+      // Extensions on a number reserved after they were made. Reads only.
+      case 'reserved-extensions': {
+        const { Extension } = await import('../lib/database.js');
+        const { reservedExtensions } = await import('../lib/pbx/reserved-extensions.js');
+        console.log(JSON.stringify(await reservedExtensions(Extension), null, 2));
         break;
       }
       case 'identity-snapshot': {

@@ -11,8 +11,10 @@ import numpy as np
 import pytest
 from pipecat.frames.frames import (
     BotStartedSpeakingFrame,
+    BotStoppedSpeakingFrame,
     FunctionCallFromLLM,
     FunctionCallResultFrame,
+    FunctionCallResultProperties,
     FunctionCallsStartedFrame,
     OutputAudioRawFrame,
     SpeechOutputAudioRawFrame,
@@ -26,6 +28,7 @@ from pipecat.tests.utils import run_test
 from pipecat_aplisay.background_audio import (
     FADE_IN_SECS,
     FADE_OUT_SECS,
+    REPLY_TAIL_MAX_SECS,
     WORKING_MAX_SECS,
     BackgroundAudioInjector,
     BackgroundConfig,
@@ -118,8 +121,48 @@ class TestGate:
         gate.note_user_speaking(False, 1.0)
         assert gate.evaluate(1.0)[0] is False
         assert gate.evaluate(1.6)[0] is True
-        gate.note_agent_heard()
+        gate.note_agent_heard(2.0)
         assert gate.evaluate(2.0)[0] is False
+
+    def test_a_tool_result_counts_as_work_until_the_agent_is_heard(self) -> None:
+        gate = _live_gate()
+        gate.tools_started(["a"])
+        gate.tool_finished("a")
+        gate.note_tool_result(1.0, agent_audible=False)
+        assert gate.evaluate(1.0)[0] is False
+        assert gate.evaluate(1.6)[0] is True
+        gate.note_agent_heard(2.0)
+        assert gate.evaluate(2.0)[0] is False
+        assert gate.evaluate(3.0)[0] is False
+
+    def test_a_tool_result_gives_up_after_the_backstop(self) -> None:
+        gate = _live_gate(delay_ms=0)
+        gate.note_tool_result(0.0, agent_audible=False)
+        assert gate.evaluate(WORKING_MAX_SECS - 0.01)[0] is True
+        assert gate.evaluate(WORKING_MAX_SECS)[0] is False
+
+    def test_live_speech_running_on_from_before_the_result_is_not_the_reply(self) -> None:
+        gate = _live_gate(delay_ms=0)
+        gate.note_tool_result(1.0, agent_audible=True)
+        gate.note_agent_heard(1.5, live_stream=True)
+        assert gate.evaluate(1.75)[0] is True, "still owed after the tail"
+        gate.note_agent_quiet()
+        gate.note_agent_heard(2.0, live_stream=True)
+        assert gate.evaluate(2.25)[0] is False, "speech after a quiet is the reply"
+
+    def test_live_speech_that_runs_on_too_long_is_the_reply(self) -> None:
+        gate = _live_gate(delay_ms=0)
+        gate.note_tool_result(1.0, agent_audible=True)
+        gate.note_agent_heard(1.0 + REPLY_TAIL_MAX_SECS, live_stream=True)
+        assert gate.evaluate(4.0)[0] is False
+
+    def test_queued_audio_after_the_result_is_the_reply(self) -> None:
+        # TTS and the other realtime services send all audio from before the
+        # result ahead of it, so what comes after is the reply.
+        gate = _live_gate(delay_ms=0)
+        gate.note_tool_result(1.0, agent_audible=True)
+        gate.note_agent_heard(1.25)
+        assert gate.evaluate(1.5)[0] is False
 
     def test_turn_end_gives_up_after_the_backstop(self) -> None:
         gate = _live_gate(delay_ms=0)
@@ -287,6 +330,14 @@ class TestSending:
                 assert len(frame.audio) == CHUNK
             # Paced at the deadline: about one chunk per 40 ms, no burst.
             assert len(frames) <= 0.5 / 0.04 + 2
+
+        asyncio.run(run())
+
+    def test_thinking_plays_while_a_tool_result_waits_for_its_reply(self) -> None:
+        async def run():
+            inj = _injector("thinking", transport=_transport())
+            inj._gate.note_tool_result(time.monotonic(), agent_audible=False)
+            assert await _collect(inj, 0.3)
 
         asyncio.run(run())
 
@@ -511,6 +562,64 @@ def test_frames_drive_the_gate() -> None:
             expected_up_frames=[BotStartedSpeakingFrame],
         )
         assert inj._bot_speaking is True
+
+    asyncio.run(run())
+
+
+def _result(**over) -> FunctionCallResultFrame:
+    fields = {"function_name": "lookup", "tool_call_id": "t1", "arguments": {}, "result": "ok", **over}
+    return FunctionCallResultFrame(**fields)
+
+
+@pytest.mark.parametrize(
+    ("over", "owed"),
+    [
+        ({}, True),
+        ({"result": None}, False),
+        ({"run_llm": False}, False),
+        ({"properties": FunctionCallResultProperties(run_llm=False)}, False),
+        ({"run_llm": False, "properties": FunctionCallResultProperties(run_llm=True)}, True),
+        ({"properties": FunctionCallResultProperties(is_final=False)}, False),
+    ],
+    ids=["answered", "empty", "run_llm false", "properties say no", "properties win", "intermediate"],
+)
+def test_a_result_owes_a_reply_only_when_the_model_will_answer(over, owed) -> None:
+    async def run():
+        inj = _injector("thinking")
+        inj._gate.tools_started(["t1"])
+        frame = _result(**over)
+        await run_test(inj, frames_to_send=[frame], expected_down_frames=[FunctionCallResultFrame])
+        assert (inj._gate._reply_owed_since is not None) is owed
+        intermediate = frame.properties is not None and not frame.properties.is_final
+        assert inj._gate._tools == ({"t1"} if intermediate else set())
+
+    asyncio.run(run())
+
+
+def test_live_speech_around_a_result() -> None:
+    """GPT-Live: speech still arriving when the result comes is not the reply."""
+
+    async def run():
+        inj = _injector("thinking")
+        loud = np.full(320, 5000, dtype=np.int16).tobytes()
+
+        def speech():
+            return SpeechOutputAudioRawFrame(audio=loud, sample_rate=RATE, num_channels=1)
+
+        await run_test(
+            inj,
+            frames_to_send=[speech(), _result(), speech()],
+            expected_down_frames=[SpeechOutputAudioRawFrame, FunctionCallResultFrame, SpeechOutputAudioRawFrame],
+        )
+        assert inj._gate._reply_owed_since is not None
+        await run_test(
+            inj,
+            frames_to_send=[BotStoppedSpeakingFrame()],
+            frames_to_send_direction=FrameDirection.UPSTREAM,
+            expected_up_frames=[BotStoppedSpeakingFrame],
+        )
+        await run_test(inj, frames_to_send=[speech()], expected_down_frames=[SpeechOutputAudioRawFrame])
+        assert inj._gate._reply_owed_since is None
 
     asyncio.run(run())
 

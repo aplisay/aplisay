@@ -127,7 +127,7 @@ services:
     # Pinned in four places: here, docker-compose.yml,
     # deploy/gcp/docker-compose.gcp.yml and
     # deploy/k8s/overlays/voiceblender/daemonset.yaml. Change them together.
-    image: vpbx/voiceblender:${VOICEBLENDER_VERSION:-0.16.0}
+    image: vpbx/voiceblender:${VOICEBLENDER_VERSION:-1.0.1}
     network_mode: host
     restart: unless-stopped
     logging: *logging
