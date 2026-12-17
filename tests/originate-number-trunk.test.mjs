@@ -129,7 +129,32 @@ describe('the originate route and a number with no trunk', () => {
     expect(await call(listeners.livekit, { calledId: 'not a number', callerId: `+${NO_TRUNK}` }))
       .toMatchObject({ status: 400, code: 'caller_has_no_trunk' });
     expect(await call(listeners.livekit, { calledId: 'not a number', callerId: `+${ON_TRUNK}` }))
-      .toMatchObject({ status: 400, code: 'agent_filter' });
+      .toMatchObject({ status: 400, code: 'invalid_destination' });
+  });
+
+  test.each(['livekit', 'pipecat'])('a sip: address is refused on %s, though the agent filter takes anything', async (runtime) => {
+    const recordsBefore = await records();
+    expect(await call(listeners[runtime], { calledId: 'sip:+442079460123@example.com', callerId: `+${ON_TRUNK}` }))
+      .toMatchObject({ status: 400, code: 'invalid_destination' });
+    expect(dispatched()).toEqual([]);
+    expect(await records()).toBe(recordsBefore);
+  });
+
+  test.each(['livekit', 'pipecat'])('%s is sent the checked number, not the text of the request', async (runtime) => {
+    const sent = [];
+    Pipecat.dispatchToWorker = async (body) => { sent.push(body); return {}; };
+    // The agent's filter reads the number as it was sent, so this one allows the spaces.
+    await Agent.update({ options: { outboundCallFilter: '^\\+?[0-9 -]{6,20}$' } }, { where: { id: listeners[runtime].agentId }, validate: false });
+    const answer = await call(listeners[runtime], { calledId: ' +44 20 7946-0123 ', callerId: `+${ON_TRUNK}` });
+    await Agent.update({ options: { outboundCallFilter: ANY_NUMBER } }, { where: { id: listeners[runtime].agentId }, validate: false });
+    Pipecat.dispatchToWorker = async () => ({});
+    expect(answer).toMatchObject({ status: 200, success: true, data: { calledId: LANDLINE } });
+    const worker = runtime === 'livekit'
+      ? dispatched().map(({ args }) => JSON.parse(args[2].metadata))
+      : sent;
+    expect(worker.map((body) => body.calledId)).toEqual([LANDLINE]);
+    const row = await Call.findByPk(answer.data.callId, { attributes: ['calledId'] });
+    expect(row.calledId).toBe(LANDLINE);
   });
 
   test.each(['livekit', 'pipecat'])('a number on a trunk calls out on %s, as before', async (runtime) => {

@@ -156,6 +156,8 @@ const originateCall = (async (req, res) => {
       );
       return res.status(400).send({ error: decision.reason, code: decision.code });
     }
+    // Dial the number the check approved, not the text sent in.
+    calledId = decision.dial;
 
     // Check if the handler for this model has a outbound handler
     let handler = await getHandler(agent.modelName);
@@ -220,7 +222,9 @@ originateCall.apiDoc = {
           properties: {
             calledId: {
               type: "string",
-              description: "The phone number to call. Must be permitted by the agent's options.outboundCallFilter "
+              description: "The phone number to call: an optional + and digits, with spaces, dashes, dots and brackets "
+                + "allowed between them, which are removed before the call is placed. Anything else, such as a sip: address, "
+                + "is refused with 400 and the code invalid_destination. Must be permitted by the agent's options.outboundCallFilter "
                 + "(default: a UK geographic or mobile number). When the call egresses one of the platform's "
                 + "chargeable carrier trunks it must ALSO be permitted by that trunk's outboundCallFilter and be "
                 + "priced by the organisation's destination tariff; the agent's own filter can only narrow that.",

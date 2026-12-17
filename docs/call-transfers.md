@@ -166,7 +166,7 @@ All transfer functions use the `transfer` platform function with the following s
         "type": "string",
         "source": "static",
         "required": false,
-        "description": "The phone number or endpoint ID to transfer to"
+        "description": "The phone number to transfer to"
       },
       "operation": {
         "in": "query",
@@ -288,7 +288,7 @@ export default {
             "type": "string",
             "source": "static",
             "required": false,
-            "description": "The phone number or endpoint ID to transfer to"
+            "description": "The phone number to transfer to"
           },
           "operation": {
             "in": "query",
@@ -794,6 +794,7 @@ Add the `outboundCallFilter` option to your agent definition:
 - Only outbound calls (via `transfer` or `originate`) where the destination number matches this pattern will be allowed
 - If a transfer is attempted to a number that doesn't match the filter, the transfer will fail with an error
 - It is enforced identically on the originate API and on both voice workers (LiveKit and Pipecat), across blind, consultative and WebRTC-origin transfers, and on an agent's `fallback.number`
+- Whatever the filter says, the destination must be a phone number: an optional `+` and digits, with spaces, `-`, `.` and brackets allowed between them, which are removed before the number is dialled. A `sip:` address is refused. See [outbound-call-authorisation.md](outbound-call-authorisation.md#a-destination-is-a-phone-number)
 
 ### On a chargeable (platform carrier) trunk, the filter can only narrow
 

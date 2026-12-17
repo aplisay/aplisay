@@ -24,6 +24,23 @@ up five figures in a day.
 
 So the policy splits on one question: **whose minutes are at risk?**
 
+## A destination is a phone number
+
+Before either case, the destination must be a phone number: an optional `+` and
+up to 20 digits, with spaces, `-`, `.` and brackets allowed between them. Anything
+else, such as a `sip:` or `tel:` address, is refused with `invalid_destination`,
+whatever trunk the leg would leave by and whatever the agent's filter says.
+
+An allowed decision carries `dial`: the destination with the spaces, `-`, `.` and
+brackets removed. The originate route sends that to the worker, and both workers
+dial it on every transfer path and for `fallback.number`, never the text they were
+given. The digits are not put in E.164 form, so a national number or a short
+extension on a customer's own PBX is dialled as it was written. An API server that
+returns no `dial` is older than the workers: the workers then clean the number by
+the same rule (`lib/dial-number.js`, and its copy `pipecat_aplisay/dial_number.py`,
+both tested against `tests/fixtures/dial-numbers.json`), and refuse it if it is not
+a phone number.
+
 ## The two cases
 
 ### 1. Not our carrier — the agent's filter is authoritative
@@ -375,7 +392,7 @@ tests (`tests/outbound-policy.test.mjs`).
 
 ## Refusal codes
 
-The decision returns `{ allowed, code, reason, chargeable, trunkId, destination }`.
+The decision returns `{ allowed, code, reason, chargeable, trunkId, destination, dial }`.
 
 | `code` | Meaning |
 |--------|---------|
@@ -384,7 +401,7 @@ The decision returns `{ allowed, code, reason, chargeable, trunkId, destination 
 | `agent_filter` | Failed the agent's own `options.outboundCallFilter` |
 | `trunk_filter` | Failed the egress trunk's operator allow-pattern |
 | `not_rateable` | We hold no rate/tariff that prices this destination for this organisation |
-| `invalid_destination` | Not a dialable number at all |
+| `invalid_destination` | Not a phone number, such as a `sip:` address ([a destination is a phone number](#a-destination-is-a-phone-number)), or not a dialable number on a chargeable trunk |
 | `internal_extension_not_reachable` | The digits are the number of one of the organisation's phone system extensions, which only a phone system call can ring ([phone-system.md](phone-system.md)). Not checked until the database has the phone system schema |
 | `caller_id_not_owned` | The leg names a number the organisation does not hold, or one on a trunk that is neither the trunk the leg leaves by nor flagged `chargeable` ([the number a call shows](#the-number-a-call-shows)). Only for a caller that names one, which call control does. Never given for 999 or 112 |
 | `caller_id_outbound_off` | The leg names a number of the organisation that is not enabled for outbound calling: the `outbound` flag of its phone number row is off ([the number a call shows](#the-number-a-call-shows)). Only for a caller that names one, which call control does. Never given for 999 or 112 |

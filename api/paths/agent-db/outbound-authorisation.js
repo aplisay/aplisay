@@ -183,6 +183,10 @@ authoriseOutbound.apiDoc = {
               chargeable: { type: 'boolean', description: 'Whether the leg egresses one of our carrier trunks' },
               trunkId: { type: 'string', nullable: true },
               destination: { type: 'string', nullable: true, description: 'Canonical +E.164 form' },
+              dial: {
+                type: 'string',
+                description: 'The number to dial: the destination with spaces, dashes, dots and brackets removed. Absent when the destination is not a phone number (a `sip:` address, say), which is refused with `invalid_destination`. Dial this, not calledId.',
+              },
               tariff: { type: 'string' },
               prefix: { type: 'string' },
             },
