@@ -223,10 +223,22 @@ to the moment the humans are bridged. What happens next depends on topology:
   client-key encryption semantics as the parent call. A plain (unmonitored)
   bridged transfer is not recorded.
 - **Pipecat + voiceblender:** the bridged segment is recorded under the same
-  two conditions, as a separate recording on the bridged-segment call record
-  with the same encryption. The recording has **one channel**: the worker
-  listens to the bridge's room, so the caller and the transfer target are
-  mixed together. A plain (unmonitored) bridged transfer is not recorded.
+  two conditions, as a separate recording on the bridged-segment call record,
+  with the same encryption and the same stereo layout: the caller on the left
+  channel and the transfer target on the right. The engine sends each party
+  to the worker on a listen-only leg of its own, and the worker writes the two
+  as the channels of one file. A plain (unmonitored) bridged transfer is not
+  recorded. What a listener hears on each channel:
+  - its own party only, never the other one;
+  - silence while that party is muted, and very quiet comfort noise from the
+    engine while that party says nothing;
+  - anything played to the whole bridge room, such as an announcement or a
+    tone, on both channels;
+  - silence from the point a listener leg fails, if one does. The worker logs
+    a warning, and the other channel and the call carry on.
+
+  The bridge's first moments are not in the recording: the listener legs join
+  the room just after the bridge is set up.
 - **DTMF hand-back take-over calls** record independently under their own
   call record, per the incoming agent's own recording configuration.
 
