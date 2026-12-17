@@ -16,6 +16,10 @@ tests in `tests/lib/recording.test.mjs` (and the Python equivalents).
 
 - Audio container: **OGG**, codec: **Opus**, stereo (2 channels).
 - Channel layout: **user on the left channel, agent on the right channel**.
+- One exception: the recording of a bridged segment on the Pipecat
+  voiceblender gateway has **one channel**, with the caller and the transfer
+  target mixed together. Decoders must read the channel count from the OGG
+  header.
 - Sample rate: whatever the source pipeline produces (16 kHz or 24 kHz are
   typical). Decoders must read the rate from the OGG header — implementations
   do not pin it.
