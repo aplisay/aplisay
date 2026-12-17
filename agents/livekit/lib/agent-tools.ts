@@ -15,6 +15,11 @@ import {
 import { functionHandler } from "../agent-lib/function-handler.js";
 import { invokeSubagent } from "./api-client.js";
 import { isDelegateFunction } from "./gpt-live.js";
+import {
+  MODEL_TRANSFER_NUMBER_REFUSED,
+  modelSuppliesTransferNumber,
+  refuseModelTransferNumber,
+} from "./transfer-number-source.js";
 import type { Agent, AgentFunction, Call, CallMetadata } from "./api-client.js";
 import type {
   MessageData,
@@ -254,8 +259,17 @@ export function createTools({
                   // the hangup was accepted, otherwise it reads the empty
                   // result as a failure and immediately retries.
                   hangup: async () => await onHangup(),
-                  transfer: async (a: TransferArgs) =>
-                    await onTransfer({ args: a, participant: participant! }),
+                  transfer: async (a: TransferArgs) => {
+                    if (modelSuppliesTransferNumber(fnc)) {
+                      const refused = refuseModelTransferNumber();
+                      logger.warn(
+                        { agentId: agent.id, tool: fnc.name, refused },
+                        "transfer function takes its number from the model",
+                      );
+                      if (refused) throw new Error(MODEL_TRANSFER_NUMBER_REFUSED);
+                    }
+                    return await onTransfer({ args: a, participant: participant! });
+                  },
                   transfer_status: async () => {
                     const state = getTransferState();
                     logger.debug({ state }, "transfer_status called");

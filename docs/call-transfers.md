@@ -11,7 +11,7 @@ The LLM agent platform supports two types of call transfers:
 
 Both transfer types are implemented using the builtin `transfer` platform function, which is only available for telephone agents when outbound calling or SIP redirects are enabled for the provider trunk.
 
-The `transfer.number` parameter must be `static` or `metadata` (never `generated`). Because `metadata` supports arbitrary-depth dot paths, you can also source `transfer.number` from values written into `metadata.toolsCalls` by earlier tool calls (server-side tool result chaining) on **LiveKit agents only**. See [`tool-call-chaining-metadata-priming.md`](./tool-call-chaining-metadata-priming.md) for a DB-backed receptionist example.
+The `transfer.number` parameter must be `static` or `metadata` (never `generated`). A `number` with no `source` counts as `generated`. Saving a new agent, or adding or changing a `transfer` function, with such a `number` is refused. An agent saved before this rule keeps its function until it is edited: the LiveKit worker allows the transfer and logs a warning with the agent id each time, unless `LIVEKIT_REFUSE_MODEL_TRANSFER_NUMBER` is `true`, when it refuses it. The next release turns that setting on. The Pipecat worker refuses it already. Because `metadata` supports arbitrary-depth dot paths, you can also source `transfer.number` from values written into `metadata.toolsCalls` by earlier tool calls (server-side tool result chaining) on **LiveKit agents only**. See [`tool-call-chaining-metadata-priming.md`](./tool-call-chaining-metadata-priming.md) for a DB-backed receptionist example.
 
 ### Transferring to another AI agent
 
