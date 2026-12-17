@@ -80,7 +80,7 @@ import websockets
 from loguru import logger
 from pipecat.transports.base_transport import BaseTransport
 
-from .. import http_client
+from .. import call_max_length, http_client
 from .base import (
     ConsultStateMixin,
     GatewaySession,
@@ -177,6 +177,8 @@ class _VbGatewaySession(GatewaySession):
     bridge_room_id: Optional[str] = None
     bridge_peer_leg_id: Optional[str] = None
     _agent_removal: Optional[asyncio.Task] = None
+    # The call's deadline (call_max_length.py). The gateway ends a bridge then.
+    call_deadline: Optional[float] = None
 
     async def hangup(self, reason: str) -> None:
         if self.bridged:
@@ -607,6 +609,7 @@ class _VbGatewaySession(GatewaySession):
                 gw._bridging.pop(leg_id, None)
         for leg_id in legs:
             gw._bridge_rooms[leg_id] = room_id
+        gw._limit_bridge(room_id, self.call_deadline)
         return room_id
 
     async def takeover_to_agent(self, *, agent_ws_session_id: str) -> None:
@@ -620,6 +623,9 @@ class _VbGatewaySession(GatewaySession):
         room = self.bridge_room_id
         # Forget the bridge first: the target's leg ending must not end this one.
         self._gateway._bridge_rooms.pop(self.leg_id, None)
+        if room:
+            # The incoming agent's session keeps the call's deadline.
+            self._gateway._cancel_bridge_limit(room)
         if peer:
             self._gateway._bridge_rooms.pop(peer, None)
             await self._gateway._call_api(
@@ -787,6 +793,9 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
         self._bridge_rooms: dict[str, str] = {}
         # Legs whose bridge is being set up. True once such a leg has ended.
         self._bridging: dict[str, bool] = {}
+        # room id -> the timer that ends the bridge at the call's deadline.
+        self._bridge_limits: dict[str, Any] = {}
+        self._bridge_limit_tasks: set[asyncio.Task] = set()
 
         # Human-to-agent transfer watchers (``options.bridgedTransferToAgent``):
         # async callbacks keyed by the TRANSFER-TARGET leg id. While a
@@ -1784,6 +1793,42 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
             return
         await self._answer_and_attach(leg_id, session_id)
 
+    def _limit_bridge(self, room_id: str, deadline: Optional[float]) -> None:
+        """End the bridge in ``room_id`` at the call's deadline. Held in this
+        process: a worker restart loses it."""
+        left = call_max_length.remaining(deadline)
+        if left is None:
+            return
+        self._cancel_bridge_limit(room_id)
+
+        def fire() -> None:
+            self._bridge_limits.pop(room_id, None)
+            task = asyncio.ensure_future(self._end_bridge_at_limit(room_id))
+            self._bridge_limit_tasks.add(task)
+            task.add_done_callback(self._bridge_limit_tasks.discard)
+
+        self._bridge_limits[room_id] = call_max_length.clock.call_later(left, fire)
+
+    def _cancel_bridge_limit(self, room_id: str) -> None:
+        handle = self._bridge_limits.pop(room_id, None)
+        if handle is not None:
+            handle.cancel()
+
+    async def _end_bridge_at_limit(self, room_id: str) -> None:
+        legs = [k for k, v in self._bridge_rooms.items() if v == room_id]
+        if not legs:
+            return
+        logger.bind(room=room_id, legs=legs).info(
+            "voiceblender: bridged call reached its longest length; ending both legs"
+        )
+        for leg_id in legs:
+            await self._call_api(
+                "DELETE",
+                f"/v1/legs/{leg_id}",
+                {"reason": "normal_clearing"},
+                raise_on_error=False,
+            )
+
     async def _on_leg_disconnected(self, event: dict) -> None:
         leg_id = event.get("leg_id") or event.get("id")
         if not leg_id:
@@ -1803,6 +1848,7 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
             self._bridging[leg_id] = True
         room_id = self._bridge_rooms.pop(leg_id, None)
         if room_id is not None:
+            self._cancel_bridge_limit(room_id)
             for other in [k for k, v in self._bridge_rooms.items() if v == room_id]:
                 self._bridge_rooms.pop(other, None)
             # The engine leaves the other leg in the room, and keeps the room.

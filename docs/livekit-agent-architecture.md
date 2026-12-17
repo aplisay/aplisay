@@ -598,6 +598,8 @@ Every implementation must surface these six reasons:
 
 Handlers may extend the taxonomy with reasons not captured by the core set. The LiveKit handler currently emits `WATCHDOG_NO_PARTICIPANTS` for the watchdog-detected no-participants case. The long-term direction is to consolidate handler-specific reasons into the core contract; this document flags handler-specific extensions as transitional rather than permanent.
 
+Both workers also end a call `AGENT_CALL_MAX_SECONDS` after its answer, through transfers and handovers, with the reason `Call reached the longest length allowed` (`CALL_MAX_LENGTH`). See "The longest call" in `call-transfers.md`.
+
 ### 7.5 End-of-call cleanup
 
 At call end the following steps must execute in order:

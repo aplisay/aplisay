@@ -940,6 +940,10 @@ components:
                 after that the room and call are torn down. This guarantees calls cannot exceed the
                 configured limit even on backends with no native timeout (e.g. OpenAI realtime).
 
+            The platform also ends every agent call `AGENT_CALL_MAX_SECONDS` (4 hours by default)
+            after it was answered, through transfers and handovers. When `maxDuration` is longer
+            than the time left in the call, the time left applies.
+
           type: string
           pattern: "^\\d+s$"
           default: "305s"
