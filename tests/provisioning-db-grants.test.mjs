@@ -16,7 +16,7 @@ import pg from 'pg';
 import { setupRealDatabase, teardownRealDatabase, Organisation } from './setup/database-test-wrapper.js';
 import { testDbConnection, testDbTag, workerDatabase } from './setup/test-db-config.js';
 import { makeTestCa } from './setup/test-ca.js';
-import { RIGHTS, applyRights, checkRights, grantStatements, quoteIdent } from '../scripts/provisioning-db-grants.mjs';
+import { RIGHTS, applyRights, checkRights, grantStatements, quoteIdent, rowPolicyName } from '../scripts/provisioning-db-grants.mjs';
 
 const REALM = 'sip.prov.test.example';
 const PUBLIC_URL = 'https://prov.test.example';
@@ -40,6 +40,7 @@ describe("the database rights of the provisioning service's own user", () => {
   let phone;
   let token;
   let certificate;
+  let pbxAccount;
 
   // Each connection is switched as it leaves the pool, so one made earlier cannot run as the owner.
   const runAs = (statement) => {
@@ -116,6 +117,11 @@ describe("the database rights of the provisioning service's own user", () => {
     await db.Extension.update({ params: { noAnswer: { kind: 'agent', instanceId: randomUUID() } } }, { where: { id: own.id }, validate: false });
     ({ phone } = await createPhone(ctx, { kind: 'deskphone', mac: mac(1), model: 'D735', label: 'Ada desk', people: [ada.id] }));
     token = /\/snom\/([a-z2-7]{26})\//.exec((await provisionPhone(ctx, phone.id)).provisioning.url)[1];
+    // A PBX account of the same organisation: not a line, so the user must not see or touch it.
+    pbxAccount = await db.PhoneRegistration.create({
+      organisationId, mode: 'registrar', kind: 'pbx', handler: 'pbx', registrar: REALM, name: 'Office PBX',
+      username: `pbx${stamp}`, password: 'made-up-pbx-password', status: 'active', state: 'initial',
+    });
 
     await dropRole();
     await admin.query(`CREATE ROLE ${quoteIdent(role)} LOGIN PASSWORD '${password}'`);
@@ -193,6 +199,47 @@ describe("the database rights of the provisioning service's own user", () => {
     expect(await db.DeviceFetchLog.findByPk(old.id)).toBeNull();
   });
 
+  test('the user sees, makes and removes line accounts only, and never reads the sealed password', async () => {
+    const [{ kinds }] = await sequelize.query('SELECT array_agg(DISTINCT kind) AS kinds FROM phone_registrations', { type: 'SELECT' });
+    expect(kinds).toEqual(['device']);
+    expect(await sequelize.query('SELECT id FROM phone_registrations WHERE id = :id', { replacements: { id: pbxAccount.id }, type: 'SELECT' })).toEqual([]);
+    const [, deleted] = await sequelize.query('DELETE FROM phone_registrations WHERE id = :id', { replacements: { id: pbxAccount.id } });
+    expect(deleted.rowCount).toBe(0);
+    await expect(sequelize.query(
+      `INSERT INTO phone_registrations (id, mode, kind, handler, organisation_id, username, password, registrar, status, state, created_at, updated_at)
+       VALUES (gen_random_uuid(), 'registrar', 'pbx', 'pbx', :organisationId, :username, '', :realm, 'active', 'initial', now(), now())`,
+      { replacements: { organisationId, username: `made${stamp}`, realm: REALM } },
+    )).rejects.toThrow(/row-level security/);
+    await refused('SELECT password FROM phone_registrations LIMIT 1');
+    await refused('SELECT previous_ha1 FROM phone_registrations LIMIT 1');
+    await refused('SELECT * FROM phone_registrations LIMIT 1');
+    runAs('RESET ROLE');
+    try {
+      expect(await db.PhoneRegistration.findByPk(pbxAccount.id)).not.toBeNull();
+    } finally {
+      runAs(`SET ROLE ${quoteIdent(role)}`);
+    }
+  });
+
+  test('another user with a plain read of the table still sees every row', async () => {
+    const other = `${role}_other`;
+    await admin.query(`DROP ROLE IF EXISTS ${quoteIdent(other)}`);
+    await admin.query(`CREATE ROLE ${quoteIdent(other)}`);
+    try {
+      await admin.query(`GRANT SELECT ON phone_registrations TO ${quoteIdent(other)}`);
+      const { rows: [{ total }] } = await admin.query('SELECT count(*)::int AS total FROM phone_registrations');
+      await admin.query('BEGIN');
+      await admin.query(`SET LOCAL ROLE ${quoteIdent(other)}`);
+      const { rows: [{ seen }] } = await admin.query('SELECT count(*)::int AS seen FROM phone_registrations');
+      await admin.query('ROLLBACK');
+      expect(seen).toBe(total);
+      expect(seen).toBeGreaterThan(6);
+    } finally {
+      await admin.query(`REVOKE ALL ON phone_registrations FROM ${quoteIdent(other)}`);
+      await admin.query(`DROP ROLE ${quoteIdent(other)}`);
+    }
+  });
+
   test.each([
     'SELECT 1 FROM agents LIMIT 1',
     'SELECT 1 FROM users LIMIT 1',
@@ -250,11 +297,27 @@ describe("the database rights of the provisioning service's own user", () => {
     expect(await checkRights(admin, { role })).toEqual([]);
   });
 
+  test('the check names row security that is off or a row policy that is gone', async () => {
+    await admin.query(`DROP POLICY ${quoteIdent(rowPolicyName(role))} ON phone_registrations`);
+    await admin.query('ALTER TABLE phone_registrations DISABLE ROW LEVEL SECURITY');
+    await admin.query(`GRANT SELECT (password) ON phone_registrations TO ${quoteIdent(role)}`);
+    expect(await checkRights(admin, { role })).toEqual([
+      'more than the list: SELECT on phone_registrations (password)',
+      'less than the list: row security is off on phone_registrations',
+      "less than the list: rows of phone_registrations limited to kind = 'device' AND mode = 'registrar'",
+    ]);
+    await applyRights(admin, { role });
+    expect(await checkRights(admin, { role })).toEqual([]);
+  });
+
   test('the statements name every entry of the list once', () => {
     const statements = grantStatements({ role: 'r', database: 'd' }).join('\n');
     for (const right of RIGHTS) {
       const name = quoteIdent(right.table || right.sequence);
-      expect(statements.split(`"public".${name} TO`).length - 1).toBe(right.update ? 2 : 1);
+      const whole = right.select === true || right.insert || right.delete || right.sequence;
+      expect(statements.split(`"public".${name} TO`).length - 1).toBe((whole ? 1 : 0) + (right.update ? 1 : 0));
     }
+    // The column list of a read with exceptions is made when the statement runs.
+    expect(statements).toContain("a.attname <> ALL (ARRAY['password', 'previous_ha1'])");
   });
 });
