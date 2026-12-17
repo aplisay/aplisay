@@ -44,9 +44,10 @@ data:
   SIP_CODECS: "opus,G722,PCMU,PCMA"
   # One UDP port for each leg. Open it only to where audio comes from: on a
   # plain RTP leg voiceblender sends its audio to whoever last sent that port
-  # a packet.
-  RTP_PORT_MIN: "10000"
-  RTP_PORT_MAX: "20000"
+  # a packet. start.sh refuses a range that overlaps 10000-20000 (sipbridge's
+  # range on the same host) or 32768-60999 (the kernel's own ports).
+  RTP_PORT_MIN: "22000"
+  RTP_PORT_MAX: "23999"
   # Every Deepgram request the engine makes goes to Deepgram's EU endpoint,
   # with mip_opt_out=true. start.sh starts the engine with these two values
   # only. ../../README.md, "voiceblender".

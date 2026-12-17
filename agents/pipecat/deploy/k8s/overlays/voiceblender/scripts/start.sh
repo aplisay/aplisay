@@ -39,6 +39,28 @@ esac
 [ "${DEEPGRAM_MIP_OPT_OUT:-}" = "true" ] ||
   fail "DEEPGRAM_MIP_OPT_OUT must be true: voiceblender starts only with Deepgram's model improvement opt-out"
 
+# The audio range must not share a port with sipbridge's range on the same
+# host (10000-20000) or with the kernel's ports for outgoing connections
+# (32768-60999): a firewall rule for one would then open the other.
+port_number() {
+  case "$2" in
+    "" | *[!0-9]* | ??????*) fail "$1 must be a port number, not '$2'" ;;
+  esac
+  # No leading zeros: the shell would read the number as octal.
+  n="$(printf '%s' "$2" | "$bb" sed 's/^0*//')"
+  echo "${n:-0}"
+}
+rtp_min="$(port_number RTP_PORT_MIN "${RTP_PORT_MIN:-}")" || exit 1
+rtp_max="$(port_number RTP_PORT_MAX "${RTP_PORT_MAX:-}")" || exit 1
+[ "$rtp_min" -ge 1024 ] && [ "$rtp_max" -le 65535 ] && [ "$rtp_min" -le "$rtp_max" ] ||
+  fail "RTP_PORT_MIN-RTP_PORT_MAX ($rtp_min-$rtp_max) is not a range of ports above 1023"
+for reserved in "10000 20000" "32768 60999"; do
+  set -- $reserved
+  if [ "$rtp_min" -le "$2" ] && [ "$rtp_max" -ge "$1" ]; then
+    fail "RTP_PORT_MIN-RTP_PORT_MAX ($rtp_min-$rtp_max) overlaps $1-$2"
+  fi
+done
+
 [ -n "${HOST_IP:-}" ] || fail "HOST_IP is not set"
 ext_file="${EXT_IP_FILE:-/etc/node-meta/ext-ip}"
 ext="$("$bb" tr -d '[:space:]' < "$ext_file")" || fail "cannot read $ext_file"

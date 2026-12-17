@@ -59,6 +59,8 @@ def start(tmp_path):
         "EXT_IP_FILE": str(ext_ip),
         "DEEPGRAM_BASE_URL": EU,
         "DEEPGRAM_MIP_OPT_OUT": "true",
+        "RTP_PORT_MIN": "22000",
+        "RTP_PORT_MAX": "23999",
     }
 
     def run(**changes: str | None) -> tuple[int, str]:
