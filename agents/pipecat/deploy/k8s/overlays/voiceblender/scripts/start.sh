@@ -104,6 +104,22 @@ if [ -n "${SIP_TLS_PORT:-}" ] && [ -z "${SIP_TLS_CERT:-}" ]; then
   [ -n "${SIP_TLS_CERT:-}" ] || fail "SIP_TLS_PORT is set and there is no certificate"
 fi
 
+# The SBC's CA, from the optional ConfigMap sbc-ca (key ca.crt). With it the
+# engine checks the SBC's certificate on calls out; the system's own CAs are
+# kept beside it. Turning checks off as well would make the file do nothing.
+ca_file="${SBC_CA_FILE:-/etc/sbc-ca/ca.crt}"
+if [ -z "${SIP_TLS_CA_FILE:-}" ] && [ -s "$ca_file" ]; then
+  export SIP_TLS_CA_FILE="$ca_file"
+fi
+insecure="$(printf '%s' "${SIP_TLS_INSECURE_SKIP_VERIFY:-}" | "$bb" tr 'A-Z' 'a-z')"
+case "$insecure" in
+  true | 1 | yes | on) insecure=yes ;;
+  *) insecure=no ;;
+esac
+if [ -n "${SIP_TLS_CA_FILE:-}" ] && [ "$insecure" = yes ]; then
+  fail "SIP_TLS_CA_FILE is set and SIP_TLS_INSECURE_SKIP_VERIFY is on: the engine would check no certificate. Turn SIP_TLS_INSECURE_SKIP_VERIFY off"
+fi
+
 export INSTANCE_ID="${NODE_NAME:-$HOST_IP}"
 
 echo "start: voiceblender on $HOST_IP (public $ext), SIP ${SIP_PORT:-5060}, TLS ${SIP_TLS_PORT:-off} (${SIP_TLS_CERT:-no certificate}), RTP ${RTP_PORT_MIN:-?}-${RTP_PORT_MAX:-?}, Deepgram $DEEPGRAM_BASE_URL (mip_opt_out $DEEPGRAM_MIP_OPT_OUT)"

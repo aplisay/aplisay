@@ -434,6 +434,13 @@ voiceblender's own variable names.
 - **The engine runs as a user that is not root, with a read-only root file
   system.** This was run with an image built from voiceblender's source. It
   was not run with the Docker Hub image.
+- **The SBC's certificate.** Put your SBC's CA in a ConfigMap `sbc-ca`, key
+  `ca.crt`. The engine then checks the SBC's certificate on calls out, with
+  the system's own CAs beside it. Without the ConfigMap nothing changes.
+  `start.sh` refuses the CA together with `SIP_TLS_INSECURE_SKIP_VERIFY` on.
+  Name the SBC by a host name its certificate carries in
+  `PIPECAT_SIP_OUTBOUND`: dialled by address, the engine checks the chain of
+  the certificate but not the name in it.
 - **`pipecat-engine`** is a headless Service with one address for each engine.
   It is for call control and for a SIP edge. Nothing here uses it.
 - **Deepgram.** `DEEPGRAM_BASE_URL=https://api.eu.deepgram.com` and
