@@ -796,6 +796,122 @@ describe('an emergency call and the state of the number\'s address record', () =
   });
 });
 
+describe('short codes', () => {
+  const ROB_LINE = 'ln-p-rob-desk-1';
+  const dial = (snapshot, digits, lineId = ROB_LINE) => plan(snapshot, { kind: 'dialled', lineId, digits });
+  const saved = process.env.PBX_SHORT_CODES;
+  const setCodes = (value) => {
+    if (value === undefined) delete process.env.PBX_SHORT_CODES;
+    else process.env.PBX_SHORT_CODES = value;
+  };
+  afterEach(() => setCodes(saved));
+
+  // Every string of one to three digits, every reserved short code, and a few longer strings.
+  const SHORT_STRINGS = [
+    ...Array.from({ length: 10 }, (_, i) => String(i)),
+    ...Array.from({ length: 100 }, (_, i) => String(i).padStart(2, '0')),
+    ...Array.from({ length: 1000 }, (_, i) => String(i).padStart(3, '0')),
+    '1470', '1471', '1479', '1571', '18000', '18009', '116000', '116123', '118118', '1010', '9999', '1120', '9110',
+  ];
+
+  test('unset, every short string is answered as before: an extension, an emergency call, or invalid_number', () => {
+    setCodes(undefined);
+    const s = baseSnapshot();
+    const index = build(s);
+    let extensions = 0;
+    for (const digits of SHORT_STRINGS) {
+      const result = dial(s, digits);
+      const extension = index.extensionByNumber.get(digits);
+      let got;
+      let want;
+      if (['999', '112'].includes(digits)) [got, want] = [result.action, 'emergency'];
+      else if (extension) [got, want, extensions] = [result.target?.extensionId, extension.id, extensions + 1];
+      else [got, want] = [`${result.action} ${result.reason}`, 'refuse invalid_number'];
+      expect({ digits, got }).toEqual({ digits, got: want });
+    }
+    expect(extensions).toBe(s.extensions.length);
+  });
+
+  test('a bad list routes nothing', () => {
+    setCodes('101,999');
+    expect(dial(baseSnapshot(), '101').action).toBe('ring');
+    expect(dial(baseSnapshot(), '111')).toMatchObject({ action: 'refuse', reason: 'invalid_number' });
+  });
+
+  test('a listed code goes out showing the number the line shows, in the form the trunk takes it', () => {
+    setCodes('111=+44111,105');
+    const s = baseSnapshot();
+    expect(dial(s, '111')).toMatchObject({
+      action: 'outside',
+      outside: { number: '111', presentNumber: '+442079460820', shortCode: { code: '111', dial: '+44111' } },
+      from: { lineId: ROB_LINE, presentNumber: '+442079460820' },
+      caller: { internal: true },
+    });
+    expect(dial(s, '105').outside).toEqual({ number: '105', presentNumber: '+442079460820', shortCode: { code: '105', dial: '105' } });
+    // Not listed: as before.
+    expect(dial(s, '119')).toMatchObject({ action: 'refuse', reason: 'invalid_number' });
+  });
+
+  test('the code wins over an extension on the same digits, of any type', () => {
+    const s = baseSnapshot();
+    setCodes(undefined);
+    expect(dial(s, '101').target).toMatchObject({ extensionId: 'x-101' });
+    setCodes('101');
+    expect(dial(s, '101')).toMatchObject({ action: 'outside', outside: { number: '101', shortCode: { code: '101' } } });
+    ext(s, 'x-310').number = '111';
+    setCodes(undefined);
+    expect(dial(s, '111').action).toBe('connection');
+    setCodes('111');
+    expect(dial(s, '111').action).toBe('outside');
+    // A call to the extension by its id still rings it.
+    expect(plan(s, toExtension('x-101')).action).toBe('ring');
+  });
+
+  test('a line with no number to show is refused with no_caller_id', () => {
+    setCodes('101');
+    const s = baseSnapshot();
+    s.organisation.mainNumber = null;
+    s.numbers = s.numbers.filter((n) => n.extensionId !== 'x-100');
+    expect(dial(s, '101')).toMatchObject({ action: 'refuse', reason: 'no_caller_id', from: { lineId: ROB_LINE, presentNumber: null } });
+  });
+
+  test('it needs the phone system on, as any call does', () => {
+    setCodes('101');
+    const off = baseSnapshot();
+    off.organisation.capabilities = [];
+    expect(dial(off, '101')).toMatchObject({ action: 'refuse', reason: 'phone_system_disabled' });
+    const gone = baseSnapshot();
+    gone.organisation.status = 'deactivated';
+    expect(dial(gone, '101')).toMatchObject({ action: 'refuse', reason: 'organisation_deactivated' });
+    const owing = baseSnapshot();
+    Object.assign(owing.organisation, { balance: -100, chargeUnpaidSince: new Date(WED_1930.valueOf() - 31 * 86_400_000) });
+    expect(dial(owing, '101')).toMatchObject({ action: 'refuse', reason: 'charge_unpaid' });
+  });
+
+  test('999, 112 and the stand-in are as they were, with every code listed that may be', () => {
+    const savedStandIn = process.env.PBX_EMERGENCY_STAND_IN;
+    try {
+      process.env.PBX_EMERGENCY_STAND_IN = '55501';
+      setCodes(undefined);
+      const s = baseSnapshot();
+      s.organisation.capabilities = [];
+      const before = ['999', '112', '55501'].map((digits) => dial(s, digits));
+      setCodes('100,101,105,111,116,119,123,155,159,195,18000,18009,116000,116123');
+      expect(['999', '112', '55501'].map((digits) => dial(s, digits))).toEqual(before);
+      expect(before.map((p) => p.action)).toEqual(['emergency', 'emergency', 'emergency']);
+    } finally {
+      if (savedStandIn === undefined) delete process.env.PBX_EMERGENCY_STAND_IN;
+      else process.env.PBX_EMERGENCY_STAND_IN = savedStandIn;
+    }
+  });
+
+  test('a call to an extension or to one line is never a short code', () => {
+    setCodes('101');
+    expect(plan(baseSnapshot(), toExtension('x-101')).action).toBe('ring');
+    expect(plan(baseSnapshot(), { kind: 'line', lineNumber: 101, callerId: CALLER }).action).not.toBe('outside');
+  });
+});
+
 describe('caller ID for a call out from a line', () => {
   const ROB_LINE = 'ln-p-rob-desk-1';
   const presented = (snapshot, lineId = ROB_LINE) => plan(snapshot, { kind: 'dialled', lineId, digits: '02079460999' });

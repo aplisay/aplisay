@@ -60,7 +60,7 @@ export default function (logger) {
       },
     },
     responses: {
-      200: { description: 'The plan. `action` is one of ring, forward, connection, agent, outside, emergency, release, refuse. `agent` names the agent to hand the call to: `agent.instanceId`, `agent.agentId` and `agent.runtime`.', content: { 'application/json': { schema: { type: 'object' } } } },
+      200: { description: 'The plan. `action` is one of ring, forward, connection, agent, outside, emergency, release, refuse. `agent` names the agent to hand the call to: `agent.instanceId`, `agent.agentId` and `agent.runtime`. An `outside` plan for a short code listed in `PBX_SHORT_CODES` has `outside.number` set to the code and `outside.shortCode` (`code`, and `dial`: the form the trunk takes it in).', content: { 'application/json': { schema: { type: 'object' } } } },
       400: { description: 'The request is not valid', content: { 'application/json': { schema: { $ref: '#/components/schemas/DirectoryError' } } } },
       default: { description: 'An error occurred', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
     },

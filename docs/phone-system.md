@@ -154,6 +154,8 @@ After an upgrade from a version that stored line passwords, `tools/agent-admin.j
 | `PBX_LINE_PASSWORD_RESET` | `true` lets an admin reset a line's SIP password and read the new one once. Unset means off |
 | `PROV_PUBLIC_URL` | The https address desk phones fetch their settings from. See [phone-provisioning.md](phone-provisioning.md) for the other `PROV_*` settings |
 | `CALLCTL_SHARED_TOKEN` | The token call control sends as `x-callctl-token` |
+| `PBX_SHORT_CODES` | The UK short codes a desk phone may call, such as `101,111`. See [Short codes](#short-codes). Unset means off |
+| `PBX_SHORT_CODE_TRUNK` | The trunk every short code goes out on. Unset means the trunk of the number the line shows |
 | `PBX_EMERGENCY_STAND_IN` | Digits that get the plan for 999. See [The emergency stand-in](#the-emergency-stand-in). Unset means off |
 
 ## Internal routes for call control
@@ -218,6 +220,17 @@ The lines stay registered and the phones still fetch their settings, so an emerg
 - **The record.** Call control marks the call `standIn: true` (see [What a call read shows](#what-a-call-read-shows)).
 
 Leave it unset. Set it for a route test only, and remove it straight after: while it is set, anyone on a desk phone who dials those digits calls the test number, and call control applies no outbound policy and no limits to the call.
+
+### Short codes
+
+`PBX_SHORT_CODES` lists the UK short codes a desk phone may call, such as `101,111`. It is empty by default, and a short code is then refused with `invalid_number`, as before.
+
+- **The form.** Each entry is a code, or a code and the form the trunk takes it in: `101`, `101=44101` or `101=+44101`. No other form is allowed, so an entry can only ever call its own code. The server does not start with a bad entry. It refuses 999, 112 and 911, which have their own path; anything that is not a UK short code (see [Numbers an extension cannot use](#numbers-an-extension-cannot-use)); directory enquiries (118); and the codes that act on the caller's own line at the exchange (141, 1470 to 1479, 1571).
+- **The plan.** Digits dialled on a line that are exactly a listed code get `action: "outside"`, with `outside.number` set to the code, `outside.presentNumber` to the number the line shows, and `outside.shortCode` (`code`, `dial`). A line that shows no number is refused with `no_caller_id`. The organisation's switches apply as to any call: a code is refused when the phone system is off, the organisation is deactivated, or its phones are stopped for an unpaid charge. 999, 112 and the emergency stand-in are decided before all of this, and do not change.
+- **Extensions.** A listed code wins over an extension on the same digits. Short codes are already kept from new extensions, but an older extension, or a `connection` extension, may still sit on one. `tools/agent-admin.js reserved-extensions` lists them.
+- **The authorisation.** Call control asks `outbound-authorisation` as for any call out. The leg is allowed with the code `short_code`, on the trunk named by `PBX_SHORT_CODE_TRUNK`, or else on the trunk of the number the line shows. The organisation's outbound policy, its limits and number filter, the trunk's filter and the `outbound` flag of the number do not refuse it. The decision is still written, so the limits count the call as they count any call out. It is refused with `phone_system_disabled`, with `no_caller_id` when the line shows no number of the organisation, and with `short_code_no_trunk` when no trunk is found.
+- **Agents.** An agent can never call or transfer to a short code. The setting does not change the workers' authorisation.
+- **The record and usage.** The call is a call out to the code: `direction: "out"`, the code as the number called, and `shortCode` on the call and its leg (see [What a call read shows](#what-a-call-read-shows)). The leg is metered as any call out on a `chargeable` trunk. A rate card's destination tariff prices it by the prefix `44` and the code, such as `44101`. A prefix such as `441` matches it too, so give each code its own prefix.
 
 ### A call that belongs to an agent
 
@@ -400,6 +413,7 @@ Call control sends these facts with the call's writes (`POST /agent-db/pbx/calls
 | `addressState` | An emergency call | The state of that number's 999 record when the call was placed |
 | `numberFrom` | An emergency call | `plan`, `kept` (from the line's last plan) or `none` |
 | `standIn` | An emergency call | `true` when it was a call to the [emergency stand-in](#the-emergency-stand-in): a route test, not an emergency call |
+| `shortCode` | A call out to a short code, and its leg | The code, such as `101`, when it was a call to one of the [short codes](#short-codes) |
 | `kind` | A leg | `line`, `external` (a mobile), `outside` (the leg of a call out), `emergency` |
 | `keyToAnswer`, `keyPressedAt` | A mobile leg | It had to wait for the key, and when the key came |
 | `entryId`, `phoneId`, `phoneLabel`, `lineId`, `lineNumber`, `key`, `number` | A leg | The person, phone, line and number it rang |
