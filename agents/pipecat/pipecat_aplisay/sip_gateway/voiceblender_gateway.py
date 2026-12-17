@@ -116,6 +116,27 @@ class PendingAttach:
     created_at: float
 
 
+# Routing roles for the recording of a bridged part: each listener leg hears one party.
+_PARTY_ROLES = ("bridge-caller", "bridge-target")
+_LISTEN_ROLES = ("listen-bridge-caller", "listen-bridge-target")
+LISTEN_SIDES = ("caller", "target")
+# How long a listener leg's socket has to open before its channel is given up.
+_LISTENER_OPEN_SECS = 5.0
+
+
+@dataclass
+class LegListeners:
+    """Two listen-only legs in a bridge room, one for each party, and where
+    their audio goes. Index 0 is the caller, 1 the target."""
+
+    room_id: str
+    joiner: Any
+    legs: dict[int, str] = field(default_factory=dict)
+    opened: tuple[asyncio.Event, asyncio.Event] = field(
+        default_factory=lambda: (asyncio.Event(), asyncio.Event())
+    )
+
+
 @dataclass
 class Handoff:
     """The answer given to one "take this leg" request from call control.
@@ -778,8 +799,8 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
         # Bridged-segment transcription (``options.bridgedTransferTranscribe``):
         # final stt.text events for a bridged human leg, keyed by leg id.
         self._bta_stt_watchers: dict[str, Callable[[str], Awaitable[None]]] = {}
-        # Room listeners: session id -> where the room's audio is written.
-        self._room_listeners: dict[str, Any] = {}
+        # The listener legs of recorded bridges, by session id.
+        self._leg_listeners: dict[str, LegListeners] = {}
 
     # ---- Human-to-agent transfer watchers --------------------------------
 
@@ -827,37 +848,100 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
             "DELETE", f"/v1/legs/{leg_id}/stt", None, raise_on_error=False
         )
 
-    # ---- Room listeners ---------------------------------------------------
+    # ---- Leg listeners ----------------------------------------------------
 
-    async def start_room_listener(self, room_id: str, sink: Any) -> str:
-        """Have the engine send a room's audio to this worker: the mix of
-        its legs, one channel. The engine joins us to the room as a Pipecat
-        agent that says nothing, and the ``/voiceblender/agent`` socket
-        passes each frame to ``sink.append_pcm``. Returns the session id."""
+    async def start_leg_listeners(
+        self, room_id: str, caller_leg: str, target_leg: str, joiner: Any
+    ) -> str:
+        """Have the engine send each party of a bridge room to this worker on
+        a socket of its own, for ``joiner.push``. Each is a muted websocket leg
+        in the room that the room's routing matrix lets hear one party. They
+        take no audio tap, so they run beside the legs' speech-to-text. A side
+        whose leg cannot join is closed on the joiner, and its channel is
+        silence. Returns the session id."""
         session_id = f"vb-listen-{uuid.uuid4()}"
-        self._room_listeners[session_id] = sink
+        listeners = LegListeners(room_id=room_id, joiner=joiner)
+        self._leg_listeners[session_id] = listeners
         try:
             await self._call_api(
-                "POST",
-                f"/v1/rooms/{room_id}/agent/pipecat",
-                {"websocket_url": f"{self.worker_ws_base}/voiceblender/agent/{session_id}"},
+                "PATCH",
+                f"/v1/rooms/{room_id}/routing",
+                {
+                    "updates": [
+                        {"listener_role": listen, "sources": [party]}
+                        for listen, party in zip(_LISTEN_ROLES, _PARTY_ROLES)
+                    ]
+                },
             )
-        except Exception:
-            self._room_listeners.pop(session_id, None)
+            for leg_id, role in zip((caller_leg, target_leg), _PARTY_ROLES):
+                await self._call_api("PATCH", f"/v1/legs/{leg_id}/role", {"role": role})
+            for side, name in enumerate(LISTEN_SIDES):
+                leg = await self._call_api(
+                    "POST",
+                    "/v1/legs",
+                    {
+                        "type": "websocket",
+                        "url": f"{self.worker_ws_base}/voiceblender/listen/{session_id}/{name}",
+                        "sample_rate": 16000,
+                        "app_id": self.app_id,
+                    },
+                )
+                if not (leg or {}).get("id"):
+                    raise RuntimeError(f"voiceblender gave no id for the {name} listener leg")
+                listeners.legs[side] = leg["id"]
+        except BaseException:
+            await self.stop_leg_listeners(session_id)
             raise
+        await asyncio.gather(*(self._join_listener(listeners, side) for side in (0, 1)))
         return session_id
 
-    async def stop_room_listener(self, room_id: str) -> None:
+    async def _join_listener(self, listeners: LegListeners, side: int) -> None:
+        name = LISTEN_SIDES[side]
+        leg_id = listeners.legs[side]
+        error = f"its socket did not open in {_LISTENER_OPEN_SECS:.0f} s"
+        try:
+            await asyncio.wait_for(listeners.opened[side].wait(), _LISTENER_OPEN_SECS)
+        except asyncio.TimeoutError:
+            pass
+        else:
+            # The leg is connected once its socket is open, but the engine may
+            # not have marked it so yet.
+            for _ in range(10):
+                try:
+                    await self._call_api(
+                        "POST",
+                        f"/v1/rooms/{listeners.room_id}/legs",
+                        {"leg_id": leg_id, "role": _LISTEN_ROLES[side], "mute": True},
+                    )
+                    return
+                except Exception as e:  # noqa: BLE001
+                    error = str(e)
+                    await asyncio.sleep(0.1)
+        logger.bind(room=listeners.room_id, leg_id=leg_id).warning(
+            f"bridged transfer: the {name} channel of the recording is silence: {error}"
+        )
+        listeners.joiner.close(side)
         with contextlib.suppress(Exception):
-            await self._call_api(
-                "DELETE", f"/v1/rooms/{room_id}/agent", None, raise_on_error=False
-            )
+            await self._call_api("DELETE", f"/v1/legs/{leg_id}", {"reason": "normal"})
 
-    def room_listener(self, session_id: str) -> Optional[Any]:
-        return self._room_listeners.get(session_id)
+    def leg_listeners(self, session_id: str) -> Optional[LegListeners]:
+        return self._leg_listeners.get(session_id)
 
-    def clear_room_listener(self, session_id: str) -> None:
-        self._room_listeners.pop(session_id, None)
+    def forget_leg_listeners(self, session_id: str) -> Optional[LegListeners]:
+        """From here on a listener's socket that closes is expected."""
+        return self._leg_listeners.pop(session_id, None)
+
+    async def delete_leg_listeners(self, listeners: Optional[LegListeners]) -> None:
+        """Hang up the listener legs. Deleting the bridge room hangs them up
+        too, so a leg that has gone already is not an error."""
+        if listeners is None:
+            return
+        for leg_id in listeners.legs.values():
+            with contextlib.suppress(Exception):
+                await self._call_api("DELETE", f"/v1/legs/{leg_id}", {"reason": "normal"})
+
+    async def stop_leg_listeners(self, session_id: str) -> None:
+        await self.delete_leg_listeners(self.forget_leg_listeners(session_id))
 
     # ---- Injection points used by the worker ----------------------------
 
@@ -1481,7 +1565,8 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
         # pending_attaches check below isn't sufficient on its own — without
         # this guard we'd reject our own outbound leg as an unrouted inbound.
         leg_type = event.get("leg_type") or ""
-        if "outbound" in leg_type:
+        # ``websocket_out``: a recording's listener leg, which the engine dials.
+        if "outbound" in leg_type or leg_type == "websocket_out":
             logger.bind(leg_id=leg_id, leg_type=leg_type).debug(
                 "leg.ringing for outbound leg, ignoring (handled by originate)"
             )
