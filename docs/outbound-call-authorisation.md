@@ -254,6 +254,15 @@ so on up to an hour between tries, until it is sent or the day ends. The front
 end sends the email to the organisation's admins. Decisions are kept for 40
 days.
 
+**The callback without the balance events.** The same callback gets the
+`balanceLow` and `balanceNegative` events. A billing service that bills an
+organisation some other way, and does not want those events, sets
+`billingConfig.balanceEvents` to `false` (`PATCH
+/organisations/{organisationId}/billing`). The notice above is still sent. The
+field is true when absent, a PATCH that leaves it out keeps the stored value,
+and every read returns it. A client should read it back after a change: a
+server older than the field drops it without an error.
+
 **It fails closed.** If the policy cannot be read, or a count cannot be made, or
 the decision cannot be written, or the decision cannot take the organisation's
 lock within a second, the call is refused with `outbound_policy_unavailable`.

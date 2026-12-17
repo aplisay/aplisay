@@ -7,7 +7,8 @@ import { isSafeCallbackUrl } from '../../../../lib/balance-callback.js';
  *   GET    read `billingBlocked` + `billingConfig` + `chargeableNumberLimit` +
  *          `agentLimit`.
  *   PATCH  set any of them. `billingConfig` is validated whole (callbackUrl must
- *          pass the SSRF guard, hashKey ≥ 16 chars, balanceLowPennies ≥ 0) or
+ *          pass the SSRF guard, hashKey ≥ 16 chars, balanceLowPennies ≥ 0,
+ *          balanceEvents a boolean that keeps its stored value when left out) or
  *          cleared with null; `billingBlocked` is the hard call-refusal lever
  *          that Call.start() enforces; `chargeableNumberLimit` is the generic
  *          spend-policy cap on numbers held on chargeable (non-owned) trunks
@@ -33,7 +34,7 @@ import { isSafeCallbackUrl } from '../../../../lib/balance-callback.js';
 export default function (logger) {
   const shape = (org) => ({
     billingBlocked: !!org.billingBlocked,
-    billingConfig: org.billingConfig ?? null,
+    billingConfig: org.billingConfig ? { ...org.billingConfig, balanceEvents: org.billingConfig.balanceEvents !== false } : null,
     chargeableNumberLimit: org.chargeableNumberLimit ?? null,
     agentLimit: org.agentLimit ?? null,
     customVoiceLimit: org.customVoiceLimit ?? null,
@@ -51,7 +52,7 @@ export default function (logger) {
     tags: ['Organisations', 'Billing'],
     parameters: [{ in: 'path', name: 'organisationId', required: true, schema: { type: 'string' } }],
     responses: {
-      200: { description: 'Billing controls' },
+      200: { description: 'Billing controls', content: { 'application/json': { schema: { $ref: '#/components/schemas/BillingControls' } } } },
       404: { description: 'Not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/NotFound' } } } },
       default: { description: 'An error occurred', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
     },
@@ -115,6 +116,9 @@ export default function (logger) {
           return res.status(400).send({ message: 'billingConfig must be an object or null' });
         }
         const { callbackUrl, hashKey, balanceLowPennies = null } = cfg;
+        // Left out, it keeps the stored value, so a client that does not know
+        // the field never turns the balance events back on.
+        const balanceEvents = 'balanceEvents' in cfg ? cfg.balanceEvents : org.billingConfig?.balanceEvents !== false;
         if (typeof callbackUrl !== 'string' || !isSafeCallbackUrl(callbackUrl)) {
           return res.status(400).send({ message: 'billingConfig.callbackUrl must be a safe public http(s) URL' });
         }
@@ -124,8 +128,13 @@ export default function (logger) {
         if (balanceLowPennies !== null && (!Number.isFinite(Number(balanceLowPennies)) || Number(balanceLowPennies) < 0)) {
           return res.status(400).send({ message: 'billingConfig.balanceLowPennies must be a non-negative number or null' });
         }
+        if (typeof balanceEvents !== 'boolean') {
+          return res.status(400).send({ message: 'billingConfig.balanceEvents must be a boolean' });
+        }
         // Whole-value replace with exactly the known keys — nothing extra rides along.
-        org.billingConfig = { callbackUrl, hashKey, balanceLowPennies: balanceLowPennies === null ? null : Number(balanceLowPennies) };
+        org.billingConfig = {
+          callbackUrl, hashKey, balanceLowPennies: balanceLowPennies === null ? null : Number(balanceLowPennies), balanceEvents,
+        };
       }
     }
 
@@ -150,16 +159,7 @@ export default function (logger) {
             type: 'object',
             properties: {
               billingBlocked: { type: 'boolean', description: 'Hard block: Call.start() refuses new calls while true.' },
-              billingConfig: {
-                description: 'Balance-callback config, or null to clear.',
-                nullable: true,
-                type: 'object',
-                properties: {
-                  callbackUrl: { type: 'string', description: 'HMAC-signed balanceLow/balanceNegative POST target (public http(s)).' },
-                  hashKey: { type: 'string', description: 'Shared HMAC secret (≥ 16 chars).' },
-                  balanceLowPennies: { type: 'number', nullable: true, description: 'Low-balance threshold in pennies (null = no balanceLow events).' },
-                },
-              },
+              billingConfig: { $ref: '#/components/schemas/BillingConfig' },
               chargeableNumberLimit: {
                 type: 'integer',
                 nullable: true,
@@ -184,7 +184,7 @@ export default function (logger) {
       },
     },
     responses: {
-      200: { description: 'The updated billing controls' },
+      200: { description: 'The updated billing controls', content: { 'application/json': { schema: { $ref: '#/components/schemas/BillingControls' } } } },
       400: { description: 'Invalid', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
       404: { description: 'Not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/NotFound' } } } },
     },
