@@ -1,4 +1,4 @@
-import { listPhones } from '../../lib/pbx/directory-views.js';
+import { listPhones, withoutAddresses } from '../../lib/pbx/directory-views.js';
 import { createPhone } from '../../lib/pbx/directory.js';
 import { directoryContext, attempt, sendWrite } from '../../lib/pbx/route-helpers.js';
 import { PHONES_TAG, organisationIdQuery, dryRunQuery, errorResponses, ok, body, ref } from '../../lib/pbx/api-docs.js';
@@ -7,7 +7,8 @@ export default function (logger) {
   const list = (req, res) => attempt(res, logger, async () => {
     const ctx = await directoryContext(req, res, 'phone', 'read', { gate: true });
     if (!ctx) return;
-    res.send({ phones: await listPhones(ctx.organisation.id, { kind: req.query.kind, entryId: req.query.entryId }) });
+    const phones = await listPhones(ctx.organisation.id, { kind: req.query.kind, entryId: req.query.entryId });
+    res.send({ phones: phones.map((phone) => withoutAddresses(phone, res.locals.user)) });
   });
   list.apiDoc = {
     summary: 'List the phones of the phone system.',

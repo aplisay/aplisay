@@ -217,6 +217,27 @@ function init(app, logger) {
       return;
     }
 
+    // The SIP edge reports lock-outs with a token of its own, which opens that
+    // one route and nothing else. With no token set the route is closed.
+    const lockoutPath = /^\/api\/agent-db\/pbx\/lockouts\/?$/i.test(req.path);
+    const sipedgeToken = process.env.SIPEDGE_LOCKOUT_TOKEN;
+    const presentedSipedge = req.headers['x-sipedge-token'];
+    if (lockoutPath || presentedSipedge) {
+      if (!lockoutPath || !sipedgeToken || !presentedSipedge || !tokensMatch(presentedSipedge, sipedgeToken)) {
+        res.status(403).json({ message: 'Forbidden: this route takes the sipedge token only' });
+        return;
+      }
+      res.locals.user = {
+        id: 'sipedge',
+        user_id: 'sipedge',
+        name: 'SIP edge (internal)',
+        isSipEdge: true
+      };
+      res.locals.user.sql = { where: { userId: 'system' } };
+      next();
+      return;
+    }
+
     // Call control gets its own token and its own paths. It decides routing
     // for every organisation, so a worker's shared token must not open these
     // paths, and this token opens nothing else. With no token set the paths
