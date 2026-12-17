@@ -258,7 +258,7 @@ export default defineAgent({
         outboundCall,
         outboundInfo,
         registrationOriginated,
-        trunkInfo,
+        referAllowed,
         registrationRegistrar,
         registrationTransport,
         registrationUsername,
@@ -346,7 +346,7 @@ export default defineAgent({
         getConsultInProgress: () => consultInProgress,
         outbound: outboundCall,
         registrationOriginated,
-        trunkInfo,
+        referAllowed,
         sipIdentityFlags,
         registrationRegistrar,
         registrationTransport,
@@ -928,6 +928,7 @@ async function getCallInfo(ctx: JobContext, room: Room): Promise<CallScenario> {
   let outboundInfo: OutboundInfo | null = null;
   let registrationOriginated = false;
   let trunkInfo: TrunkInfo | null = null;
+  let referAllowed = false;
   let registrationRegistrar: string | null = null;
   let registrationTransport: string | null = null;
   // Registration trunk username (e.g. "8092"), used as the calling number toward
@@ -1293,6 +1294,7 @@ async function getCallInfo(ctx: JobContext, room: Room): Promise<CallScenario> {
                 "trunk info retrieved from phone endpoint",
               );
             }
+            referAllowed = numInfo.referAllowed === true;
             // The number row names its instance. There is deliberately no
             // lookup by bare number behind this: an inbound call is
             // resolved by (number, trunk) or not at all, so a number that
@@ -1341,7 +1343,7 @@ async function getCallInfo(ctx: JobContext, room: Room): Promise<CallScenario> {
     outboundCall,
     outboundInfo,
     registrationOriginated,
-    trunkInfo,
+    referAllowed,
     sipIdentityFlags: pickSipIdentityFlags(outboundCall ? metaTrunkFlags : trunkInfo?.flags),
     registrationRegistrar,
     registrationTransport,
@@ -1466,7 +1468,7 @@ async function setupCallAndUtilities({
   getConsultInProgress,
   outbound,
   registrationOriginated,
-  trunkInfo,
+  referAllowed,
   sipIdentityFlags = null,
   registrationRegistrar,
   registrationTransport,
@@ -1722,7 +1724,7 @@ async function setupCallAndUtilities({
         aplisayId,
         outbound: outbound === true,
         registrationOriginated: registrationOriginated || false,
-        trunkInfo,
+        referAllowed,
         sipIdentityFlags,
         registrationRegistrar,
         registrationTransport,

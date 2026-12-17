@@ -19,7 +19,6 @@ import {
   type OutboundAuthorisation,
   type PhoneNumberInfo,
   type PhoneRegistrationInfo,
-  type TrunkInfo,
 } from "./api-client.js";
 import { resolveUsageVendors } from "./usage-vendors.js";
 import { sipAttribute } from "./sip-attributes.js";
@@ -197,7 +196,8 @@ export interface TransferContext {
   /** True for an originated call: callerId is then the agent's number and calledId the far party. */
   outbound?: boolean;
   registrationOriginated: boolean;
-  trunkInfo: TrunkInfo | null | undefined;
+  /** The server's answer for a trunk call: whether a transfer may use SIP REFER. */
+  referAllowed?: boolean;
   /** Identity flags of the trunk the session's own number is on. */
   sipIdentityFlags?: SipIdentityFlags | null;
   /** Set by handleTransfer for the legs this transfer dials. */
@@ -267,18 +267,19 @@ function isSipParticipant(participant: ParticipantInfo): boolean {
 
 /**
  * Determines if a participant can perform SIP REFER
- * canRefer defaults to:
+ * canRefer is:
  * - true for registration endpoint SIP calls
- * - false for trunk-based SIP calls (unless explicitly set to true in trunk flags)
+ * - the server's answer for trunk-based SIP calls
  * - false for WebRTC participants
- * - false if trunk doesn't exist
+ * - false with no answer from the server
  *
- * @param trunkInfo - Trunk information from phone endpoint lookup (may be null)
+ * @param referAllowed - The server's answer from the phone endpoint lookup.
+ *   The worker does not decide this from the trunk's flags.
  */
-function canParticipantRefer(
+export function canParticipantRefer(
   participant: ParticipantInfo,
   registrationOriginated: boolean,
-  trunkInfo: TrunkInfo | null | undefined
+  referAllowed: boolean | undefined
 ): boolean {
   // WebRTC participants cannot REFER
   if (!isSipParticipant(participant)) {
@@ -290,19 +291,10 @@ function canParticipantRefer(
     return true;
   }
 
-  // For trunk-based calls, check trunk flags
-  if (trunkInfo) {
-    const canRefer = trunkInfo.flags?.canRefer === true;
-    logger.debug(
-      { trunkId: trunkInfo.id, canRefer, flags: trunkInfo.flags },
-      "Checked canRefer from trunk flags"
-    );
-    return canRefer;
-  }
-
-  // No trunk info, default to false
-  logger.debug({}, "No trunk info available, assuming canRefer=false");
-  return false;
+  // For trunk-based calls, the server's answer
+  const canRefer = referAllowed === true;
+  logger.debug({ canRefer }, "canRefer for a trunk call, as the server answered");
+  return canRefer;
 }
 
 /**
@@ -2260,11 +2252,11 @@ export async function handleTransfer(
     context.registrationUsername = registrationEgress.registrationUsername;
   }
 
-  // Check canRefer capability (using trunk info from context)
+  // Check canRefer capability (the server's answer, from context)
   const canRefer = canParticipantRefer(
     participant,
     registrationOriginated,
-    context.trunkInfo
+    context.referAllowed
   );
   const isSip = isSipParticipant(participant);
 

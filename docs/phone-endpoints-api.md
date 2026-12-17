@@ -188,7 +188,7 @@ The `options` object carries provider-specific and behavioural settings for the 
 }
 ```
 
-> **Trunk counterpart:** SIP trunks default to **bridging** for transfers. To make a trunk default to **SIP REFER** instead, set `forceReferTransfer: true` in the trunk's `flags` (trunk configuration, not this endpoint API). The same per-transfer `forceRefer` / `forceBridged` parameters override either default. See [call-transfers.md](./call-transfers.md#transfer-mode-selection).
+> **Trunk counterpart:** SIP trunks default to **bridging** for transfers. To make a trunk default to **SIP REFER** instead, set `forceReferTransfer: true` in the trunk's `flags` (trunk configuration, not this endpoint API). That takes effect only on a trunk that is not chargeable and is assigned to the agent's organisation, and a per-transfer `forceRefer` does not change that: see [SIP REFER on a trunk call](./call-transfers.md#sip-refer-on-a-trunk-call). The per-transfer `forceBridged` parameter overrides either default. See [call-transfers.md](./call-transfers.md#transfer-mode-selection).
 
 #### Registrar accounts (`mode: registrar`)
 

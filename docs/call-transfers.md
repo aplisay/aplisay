@@ -27,7 +27,7 @@ The decision on which to use is transparent to the LLM tools call and the most a
 #### 1. Bridging (Case 1)
 
 **When used:**
-- The original caller is a SIP participant but `canRefer` is not available or disabled
+- The original caller is a SIP participant but SIP REFER is not available on the call
 - The `forceBridged` parameter is set to `true` (overrides REFER capability)
 
 **How it works:**
@@ -50,9 +50,8 @@ The decision on which to use is transparent to the LLM tools call and the most a
 
 **When used:**
 - The original caller is a SIP participant
-- The SIP trunk or registration endpoint has `canRefer` capability enabled
-- For registration-originated calls, `canRefer` defaults to `true`
-- For trunk-based calls, `canRefer` must be explicitly enabled in the trunk configuration (no trunks are currently known to support this)
+- For registration-originated calls, SIP REFER is available by default
+- For trunk-based calls, SIP REFER is available only on a trunk that meets the conditions in [SIP REFER on a trunk call](#sip-refer-on-a-trunk-call)
 
 **How it works:**
 - The system sends a SIP REFER request to the original caller's endpoint
@@ -102,19 +101,35 @@ Whether a transfer is completed by **bridging** (media stays on the platform) or
 **Overrides**, in order of precedence (highest first):
 
 1. **Per-transfer parameter** on the `transfer` tool call:
-   - `forceRefer: true` — force the transfer to complete via SIP REFER.
+   - `forceRefer: true` — complete the transfer via SIP REFER, on a call that may use it: a registration call, or a trunk call that meets the conditions in [SIP REFER on a trunk call](#sip-refer-on-a-trunk-call). On any other call it has no effect. The Pipecat worker reads this parameter. The LiveKit worker does not.
    - `forceBridged: true` — force the transfer to stay bridged on the platform.
    - `forceRefer` wins if both are somehow set.
 2. **Endpoint / trunk option** (configured against the phone endpoint, not per call):
-   - `forceReferTransfer: true` in a **trunk's** options — make this trunk default to REFER instead of bridging.
+   - `canRefer: true` or `forceReferTransfer: true` in a **trunk's** flags — make calls in on this trunk default to REFER instead of bridging, where the trunk meets the conditions in [SIP REFER on a trunk call](#sip-refer-on-a-trunk-call).
    - `bridged_transfer: true` in a **registration endpoint's** options — make this endpoint default to bridging instead of REFER. (Registration options are snake_case to match the other keys on that structure; in code the value surfaces as the camelCase `forceBridged`. See [phone-endpoints-api.md](./phone-endpoints-api.md).)
 3. **Origin default** from the table above.
+
+#### SIP REFER on a trunk call
+
+A transfer on a trunk call can use SIP REFER only when all of these hold for the trunk:
+
+- an operator has set `canRefer: true` or `forceReferTransfer: true` in the trunk's `flags`;
+- the trunk is not chargeable;
+- the trunk is assigned to the organisation of the agent on the call.
+
+For a call in, the trunk is the one the call arrived on. For a call the platform placed, it is the one the call left by.
+
+The API server decides this and gives the worker the answer for the call. The workers do not read the trunk's flags for it, and nothing in the `transfer` tool call changes it. On a trunk call that cannot use SIP REFER, `forceRefer: true` has no effect: the transfer is bridged and the worker logs a warning.
+
+A call in on a trunk that meets the conditions defaults to SIP REFER. A call the platform placed on a trunk defaults to bridging: on the Pipecat worker, `forceRefer: true` selects SIP REFER where the conditions hold. The LiveKit worker bridges it.
+
+Registration calls are not affected. They use SIP REFER by default.
 
 **Caller identity on the transfer leg.** A bridged or consultative transfer leg presents the agent's number in `From`. On the LiveKit worker, the trunk flags `sendPai`, `sendRpid` and `fromOriginalCaller` add `P-Asserted-Identity` or `Remote-Party-ID` with the agent's number, and can put the original caller in `From`. See [Trunk flags](./phone-endpoints-api.md#trunk-flags).
 
 ### Consultative Transfers
 
-Consultative transfers run a consultation phase first and then finalise either by **bridging** the two legs together or, where the origin supports it, by an **attended SIP REFER (REFER-with-Replaces, RFC 3891)** that hands both legs off to the upstream and drops the platform out of the media path entirely. The choice follows exactly the same [Transfer mode selection](#transfer-mode-selection) rules as blind transfers: bridging is the default on SIP trunks, attended REFER is the default for registration endpoints, and `forceRefer` / `forceBridged` (per transfer) or `forceReferTransfer` (trunk) / `bridged_transfer` (registration) override it.
+Consultative transfers run a consultation phase first and then finalise either by **bridging** the two legs together or, where the origin supports it, by an **attended SIP REFER (REFER-with-Replaces, RFC 3891)** that hands both legs off to the upstream and drops the platform out of the media path entirely. The choice follows exactly the same [Transfer mode selection](#transfer-mode-selection) rules as blind transfers: bridging is the default on SIP trunks, attended REFER is the default for registration endpoints, and `forceRefer` / `forceBridged` (per transfer) or `forceReferTransfer` (trunk) / `bridged_transfer` (registration) override it. A trunk call uses REFER only where [SIP REFER on a trunk call](#sip-refer-on-a-trunk-call) allows it.
 
 When the attended-REFER path is taken, the platform sends the original caller a `REFER` whose `Refer-To` embeds `?Replaces=<consult-dialog>` identifying the consultation leg; the caller re-INVITEs the transfer target directly, replacing the consultation dialog, and both bot legs drop out. If a gateway cannot drive an attended REFER, it transparently falls back to bridging so the transfer still completes.
 
@@ -209,7 +224,7 @@ All transfer functions use the `transfer` platform function with the following s
         "type": "boolean",
         "source": "static",
         "required": false,
-        "description": "When true, forces the transfer to complete via SIP REFER (with ?Replaces for the consultative finalize) even when the origin would default to bridging. Defaults to false. Takes precedence over forceBridged when both are set. See 'Transfer mode selection'."
+        "description": "When true, completes the transfer via SIP REFER (with ?Replaces for the consultative finalize) even when the origin would default to bridging, on a call that may use SIP REFER. On any other call it has no effect and the transfer is bridged. Defaults to false. Takes precedence over forceBridged when both are set. See 'Transfer mode selection'."
       }
     }
   },
@@ -258,7 +273,7 @@ export default {
 - The agent session ends immediately after the transfer
 - The system automatically chooses between SIP REFER and bridging based on the call's origin (see [Transfer mode selection](#transfer-mode-selection))
 - Optional `callerId` can be specified to override the caller ID presented to the transfer target
-- Optional `forceBridged` can be set to `true` to force bridging, or `forceRefer` to force SIP REFER, overriding the origin default
+- Optional `forceBridged` can be set to `true` to force bridging, or `forceRefer` to select SIP REFER on a call that may use it, overriding the origin default
 
 ### Example 2: Consultative Transfer Agent
 
@@ -582,9 +597,9 @@ The tone is generated by the worker and is supported on both the LiveKit and Pip
 
 ### Forcing the transfer mechanism
 
-By default, the system selects the transfer mechanism (bridging or SIP REFER) from the call's origin — see [Transfer mode selection](#transfer-mode-selection). You can override this per transfer with `forceBridged: true` (force bridging) or `forceRefer: true` (force SIP REFER, including the attended REFER-with-Replaces finalize for consultative transfers). `forceRefer` takes precedence if both are set. To change the default for a whole endpoint instead of per call, use the `forceReferTransfer` (trunk) or `bridged_transfer` (registration) endpoint options documented in [phone-endpoints-api.md](./phone-endpoints-api.md).
+By default, the system selects the transfer mechanism (bridging or SIP REFER) from the call's origin — see [Transfer mode selection](#transfer-mode-selection). You can override this per transfer with `forceBridged: true` (force bridging) or `forceRefer: true` (select SIP REFER, including the attended REFER-with-Replaces finalize for consultative transfers, on a call that may use it: see [SIP REFER on a trunk call](#sip-refer-on-a-trunk-call)). `forceRefer` takes precedence if both are set. To change the default for a whole endpoint instead of per call, use the `forceReferTransfer` (trunk) or `bridged_transfer` (registration) endpoint options documented in [phone-endpoints-api.md](./phone-endpoints-api.md).
 
-The example below forces bridging; set `forceRefer` instead to force SIP REFER.
+The example below forces bridging; set `forceRefer` instead to select SIP REFER.
 
 ```json
 {
