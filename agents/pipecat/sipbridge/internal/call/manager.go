@@ -505,6 +505,7 @@ func (m *Manager) dialAndWireRTP(ctx context.Context, p OriginateParams) (*Call,
 		_ = m.sip.Hangup(ctx, out.CallID)
 		return nil, nil, fmt.Errorf("call: rtp remote: %w", err)
 	}
+	rtpSess.SetCallID(out.CallID)
 	pt := rtp.PayloadPCMU
 	if !answer.HasPCMU && answer.HasPCMA {
 		pt = rtp.PayloadPCMA
@@ -1056,6 +1057,7 @@ func (m *Manager) onInvite(
 		rtpSess.Close()
 		return nil, fmt.Errorf("call: rtp remote: %w", err)
 	}
+	rtpSess.SetCallID(callID)
 
 	// 2a. Negotiate SRTP — picks plaintext / SDES / DTLS-SRTP based on
 	// the offer + our policy. Returns a *sipx.RejectError mapped to a
