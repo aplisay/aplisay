@@ -438,6 +438,14 @@ voiceblender's own variable names.
   `ca.crt`. The engine then checks the SBC's certificate on calls out, with
   the system's own CAs beside it. Without the ConfigMap nothing changes.
   `start.sh` refuses the CA together with `SIP_TLS_INSECURE_SKIP_VERIFY` on.
+  Dialled by address, the engine checks the chain of the certificate but
+  not the name in it. So give the SBC a name that its certificate carries,
+  such as `sbc1.sbc.internal`, use the name in `PIPECAT_SIP_OUTBOUND`, and
+  put the name and address in the pod's `/etc/hosts` with `hostAliases`
+  (the kubelet writes them for a pod on the host network too). The engine
+  then reads the address from the file and asks no DNS server: a name it has
+  to look up in a DNS server that does not answer delays the call by about
+  16 seconds and then fails it.
   Name the SBC by a host name its certificate carries in
   `PIPECAT_SIP_OUTBOUND`: dialled by address, the engine checks the chain of
   the certificate but not the name in it.
