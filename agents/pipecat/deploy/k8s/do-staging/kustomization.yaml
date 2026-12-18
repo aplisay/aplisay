@@ -10,7 +10,8 @@
 #
 # Images default to :next (staging) from the base — no env-production component.
 # The engine is our own build of voiceblender, named by the upstream commit it
-# was built from. The overlay's Docker Hub image stays the default elsewhere.
+# was built from, and a hash of the patches applied on top when there are any.
+# The overlay's Docker Hub image stays the default elsewhere.
 #
 #     kubectl apply -k do-staging
 #
@@ -30,11 +31,11 @@ components:
   - ../components/cloud-digitalocean
   - ../components/webrtc-do        # adds 443 -> :8082 (WebRTC) on the SAME LB
 
-# The tag is an upstream commit id and never moves, so a cached image is the image.
+# The tag never moves, so a cached image is the image.
 images:
   - name: vpbx/voiceblender
     newName: europe-west1-docker.pkg.dev/llm-voice/containers/aplisay-b2bua/voiceblender
-    newTag: fb9d81e7df3448223c201e00c63dbdb5bfeddcc9
+    newTag: fb9d81e7df3448223c201e00c63dbdb5bfeddcc9-p0ab415dafe4d
 
 patches:
   - target:
