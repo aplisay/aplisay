@@ -100,4 +100,4 @@ patches:
       #     '{.metadata.annotations.service\.beta\.kubernetes\.io/do-loadbalancer-certificate-id}'
       - op: add
         path: /metadata/annotations/service.beta.kubernetes.io~1do-loadbalancer-certificate-id
-        value: 3a8b9adb-24db-4114-8f19-aaf66ec4f341
+        value: 781d1150-9e04-436b-b8b8-d25cfd8c3fba
