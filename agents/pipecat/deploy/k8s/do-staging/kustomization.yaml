@@ -54,6 +54,23 @@ patches:
       - op: add
         path: /data/VOICEBLENDER_ENGINE_TRUNK
         value: "1"
+      # Here so that it can change with a roll alone. A value in the settings
+      # bundle still wins over this one.
+      - op: replace
+        path: /data/PIPECAT_SIP_OUTBOUND
+        value: "sips:test.sbc.aplisay.net:5061;transport=tls"
+  - target:
+      kind: DaemonSet
+      name: pipecat-sip
+    patch: |-
+      # The SBC's own name, which its certificate carries. The engine reads the
+      # address from /etc/hosts and asks no DNS server for it.
+      - op: add
+        path: /spec/template/spec/hostAliases
+        value:
+          - ip: "35.242.148.88"
+            hostnames:
+              - sbc-test.sbc.internal
   - target:
       kind: ConfigMap
       name: voiceblender-config
@@ -79,6 +96,12 @@ patches:
       - op: replace
         path: /data/RTP_PORT_MAX
         value: "23999"
+      # The engine does not check the SBC's certificate yet. start.sh refuses
+      # this together with the ConfigMap sbc-ca: turn it off in the same roll
+      # that adds the CA.
+      - op: add
+        path: /data/SIP_TLS_INSECURE_SKIP_VERIFY
+        value: "true"
   - target:
       kind: Service
       name: pipecat-sip
