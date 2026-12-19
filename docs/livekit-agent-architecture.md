@@ -204,9 +204,7 @@ For reference, the LiveKit pipeline registry today contains:
 ```
 openai/gpt-4o-mini
 openai/gpt-4o
-openai/gpt-5-mini
-google/gemini-2.5-flash
-google/gemini-2.0-flash
+openai/gpt-6-luna
 ```
 
 The exact contents are scoped to the handler and will change over time; the list is illustrative, not prescriptive.

@@ -12,20 +12,24 @@
  * Per target card it adds, when missing, the token lines the Pipecat worker
  * meters for each model in MODELS, under the roster id it records as `detail`
  * (`google/gemini-live-1`). Lines already present are left untouched, so
- * re-running is a no-op.
+ * re-running is a no-op. It also carries the lines for the rows that replace
+ * retired ones: `openai/gpt-6-luna`, which both voice workers record, and the
+ * text handler's bare `claude-sonnet-5-5`, which `text:anthropic/claude-sonnet-4-5`
+ * now runs as.
  *
  * Pricing (micros, 1e-6 GBP, per token): the USD-per-million list digits
  * (scripts/add-sonnet5-rate-lines.mjs) scaled by the card's factor, read from
  * its Sonnet 5 input line as scripts/add-xai-rate-lines.mjs does, or set with
  * PIPECAT_1_19_PRICE_FACTOR. A card with neither gets the raw digits.
  *
- * List prices, read 2026-12-19 from Google's and Anthropic's pricing pages:
+ * List prices, read 2026-12-19 from Google's, Anthropic's and OpenAI's pages:
  *   - The Live models: audio prices, since the worker reports audio and text
  *     tokens together and a call is almost all audio. Google lists no cache
  *     price for gemini-4-live; its cache reads take 10% of input, the rule
  *     scripts/add-gemini-live-rate-lines.mjs uses for Gemini 2.5.
  *   - Claude Haiku 5.5: the prices for prompts up to 100,000 tokens. Cache
- *     writes take the 5-minute write price.
+ *     writes take the 5-minute write price, here and for Sonnet 5.5.
+ *   - GPT-6 Luna, from OpenAI's model page: prompts up to 272,000 tokens.
  *
  * Target cards: the default card ($RATE_NAME, else the `defaultRateName`
  * Metadata singleton, else 'default') plus every other card whose covering
@@ -53,6 +57,15 @@ export const MODELS = {
   'anthropic/claude-fable-5-2': {
     provider: 'anthropic',
     prices: { input_tokens: 8, output_tokens: 40, cache_read_tokens: 0.2, cache_write_tokens: 10 },
+  },
+  'openai/gpt-6-luna': {
+    provider: 'openai',
+    prices: { input_tokens: 0.1, output_tokens: 0.5, cache_read_tokens: 0.01, cache_write_tokens: 0.125 },
+  },
+  // A text-handler detail: bare, as lib/models/anthropic.js records it.
+  'claude-sonnet-5-5': {
+    provider: 'anthropic',
+    prices: { input_tokens: 2, output_tokens: 10, cache_read_tokens: 0.1, cache_write_tokens: 2.5 },
   },
 };
 

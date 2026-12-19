@@ -1940,37 +1940,21 @@ async def _build_realtime(
     return task, context, llm
 
 
-async def _build_pipeline(
-    transport: BaseTransport,
-    model_name: str,
-    agent: dict,
-    metadata: dict,
-    tools: list[dict],
-    system_prompt: str,
-    audio_buffer: Optional[AudioBufferProcessor],
-    relay_endpoint: "Optional[Any]" = None,
-    tone_injector: "Optional[Any]" = None,
-    on_inactivity_hangup: "Optional[Callable[[], Awaitable[None]]]" = None,
-    aux_tap: "Optional[Any]" = None,
-    output_tap: "Optional[Any]" = None,
-    opening: Optional[str] = None,
-    background_injector: "Optional[Any]" = None,
-) -> tuple[PipelineTask, LLMContext, Any]:
-    model_id = model_id_from_name(model_name)
-    options = agent.get("options") or {}
-
-    # STT
-    stt = build_stt_service(agent)
-
-    # LLM
+def build_pipeline_llm(model_id: str, system_prompt: str) -> Any:
+    """The LLM service of a pipeline row (``openai/gpt-4o-mini``)."""
     if model_id.startswith("openai/"):
         from pipecat.services.openai.llm import OpenAILLMService
 
+        from .pipeline_model_ids import OPENAI_NO_REASONING_MODELS
+
         _, openai_model = model_id.split("/", 1)
+        openai_settings = OpenAILLMService.Settings(system_instruction=system_prompt)
+        if openai_model in OPENAI_NO_REASONING_MODELS:
+            openai_settings.extra = {"reasoning_effort": "none"}
         llm = OpenAILLMService(
             api_key=_require_env("OPENAI_API_KEY"),
             model=openai_model,
-            settings=OpenAILLMService.Settings(system_instruction=system_prompt),
+            settings=openai_settings,
         )
     elif model_id.startswith("google/"):
         from pipecat.services.google.llm import GoogleLLMService
@@ -2001,6 +1985,33 @@ async def _build_pipeline(
         )
     else:
         raise RuntimeError(f"Unsupported LLM in pipeline mode: {model_id}")
+    return llm
+
+
+async def _build_pipeline(
+    transport: BaseTransport,
+    model_name: str,
+    agent: dict,
+    metadata: dict,
+    tools: list[dict],
+    system_prompt: str,
+    audio_buffer: Optional[AudioBufferProcessor],
+    relay_endpoint: "Optional[Any]" = None,
+    tone_injector: "Optional[Any]" = None,
+    on_inactivity_hangup: "Optional[Callable[[], Awaitable[None]]]" = None,
+    aux_tap: "Optional[Any]" = None,
+    output_tap: "Optional[Any]" = None,
+    opening: Optional[str] = None,
+    background_injector: "Optional[Any]" = None,
+) -> tuple[PipelineTask, LLMContext, Any]:
+    model_id = model_id_from_name(model_name)
+    options = agent.get("options") or {}
+
+    # STT
+    stt = build_stt_service(agent)
+
+    # LLM
+    llm = build_pipeline_llm(model_id, system_prompt)
 
     tts = build_tts_service(agent)
 

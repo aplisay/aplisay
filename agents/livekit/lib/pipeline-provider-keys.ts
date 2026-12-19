@@ -15,6 +15,7 @@ import * as elevenlabs from "@livekit/agents-plugin-elevenlabs";
 import * as google from "@livekit/agents-plugin-google";
 import * as openai from "@livekit/agents-plugin-openai";
 import type { Agent } from "./api-client.js";
+import { pipelineReasoningEffort } from "./livekit-model-registry.js";
 import {
   inferTtsVendor,
   langToSttSuffix,
@@ -152,10 +153,12 @@ export function buildProviderPipelineLlm(
     });
   }
   if (plugin === "openai") {
+    const reasoningEffort = pipelineReasoningEffort(`openai/${modelId}`);
     return new openai.LLM({
       model: modelId,
       temperature,
       strictToolSchema: false,
+      ...(reasoningEffort ? { reasoningEffort } : {}),
     });
   }
   throw new Error(

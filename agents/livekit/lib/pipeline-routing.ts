@@ -25,6 +25,7 @@ import {
   providerSttKey,
   providerTtsKey,
 } from "./pipeline-provider-keys.js";
+import { pipelineReasoningEffort } from "./livekit-model-registry.js";
 import { inferenceSttModelOptions } from "./stt-formatting.js";
 import { deepgramEndpointSet } from "./deepgram-endpoint.js";
 
@@ -163,7 +164,10 @@ export function buildPipelineLlm(agent: Agent, modelName: string, route: StageRo
     route.fallback && m
       ? `${m[1]!.toLowerCase()}/${m[2]}`
       : m?.[2] || process.env.LIVEKIT_PIPELINE_LLM || "openai/gpt-4o-mini";
-  return buildOnInference(route, model, () => new inference.LLM({ model }));
+  const effort = m ? pipelineReasoningEffort(`${m[1]!.toLowerCase()}/${m[2]}`) : undefined;
+  return buildOnInference(route, model, () =>
+    new inference.LLM(effort ? { model, modelOptions: { reasoning_effort: effort } } : { model }),
+  );
 }
 
 /** An STT outside an AgentSession (auxiliary, output audit, bridged call), routed as the pipeline STT is. */

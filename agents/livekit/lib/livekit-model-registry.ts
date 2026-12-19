@@ -53,12 +53,33 @@ export const LIVEKIT_REALTIME_MODEL_ROWS: ReadonlyArray<
  * LLM id matches LiveKit Inference model strings.
  */
 export const LIVEKIT_PIPELINE_MODEL_ROWS = [
-  ["openai", "gpt-4o-mini", "OpenAI GPT-4o mini (LiveKit pipeline)"],
-  ["openai", "gpt-4o", "OpenAI GPT-4o (LiveKit pipeline)"],
-  ["openai", "gpt-5-mini", "OpenAI GPT-5 mini (LiveKit pipeline)"],
-  ["google", "gemini-2.5-flash", "Google Gemini 2.5 Flash (LiveKit pipeline)"],
-  ["google", "gemini-2.0-flash", "Google Gemini 2.0 Flash (LiveKit pipeline)"],
+  // OpenAI shuts gpt-4o and gpt-4o-mini down on 2027-01-14 (Inference serves them from Azure
+  // until 2027-04-14): move them to gpt-6-luna before then. The pipeline path resolves no aliases yet.
+  ["openai", "gpt-4o-mini", "OpenAI GPT-4o mini (LiveKit pipeline, deprecated)"],
+  ["openai", "gpt-4o", "OpenAI GPT-4o (LiveKit pipeline, deprecated)"],
+  // Sent reasoning effort none (pipelineReasoningEffort): on Chat Completions it calls functions only then.
+  ["openai", "gpt-6-luna", "OpenAI GPT-6 Luna (LiveKit pipeline)"],
 ] as const;
+
+/**
+ * Pipeline ids no longer offered. They keep their pipeline flags, so an agent saved on one
+ * is not run as a realtime model; it fails at the provider until its owner picks another
+ * model. OpenAI shut `gpt-5-mini` down on 2026-12-11 (Inference serves it from Azure until
+ * 2027-07-13). Inference retired `gemini-2.0-flash` on 2026-02-13 and `gemini-2.5-flash`
+ * on 2026-10-20.
+ */
+export const LIVEKIT_RETIRED_PIPELINE_MODEL_IDS: ReadonlyArray<string> = [
+  "openai/gpt-5-mini",
+  "google/gemini-2.0-flash",
+  "google/gemini-2.5-flash",
+];
+
+const PIPELINE_REASONING_EFFORT: Readonly<Record<string, "none">> = { "openai/gpt-6-luna": "none" };
+
+/** The `reasoning_effort` a pipeline row's LLM must be sent, if any. */
+export function pipelineReasoningEffort(modelId: string): "none" | undefined {
+  return PIPELINE_REASONING_EFFORT[modelId];
+}
 
 /**
  * Deprecated model ids kept RESOLVABLE for agents already saved on them, mapped
@@ -120,6 +141,7 @@ const realtimeFlagsFor = (vendor: string, overrides?: RowFlags) => ({
 
 /**
  * Map of `provider/modelId` (segment after `livekit:`) -> flags for routing (realtime vs pipeline).
+ * A `retired` id is known but not offered (LIVEKIT_RETIRED_PIPELINE_MODEL_IDS).
  */
 export const livekitModelIdFlags: Record<
   string,
@@ -129,10 +151,12 @@ export const livekitModelIdFlags: Record<
     pipeline: boolean;
     externalTts?: boolean;
     delegation?: boolean;
+    retired?: boolean;
   }
 > = Object.fromEntries([
   ...LIVEKIT_REALTIME_MODEL_ROWS.map(([a, b, , flags]) => [`${a}/${b}`, realtimeFlagsFor(a, flags)]),
   ...LIVEKIT_PIPELINE_MODEL_ROWS.map(([a, b]) => [`${a}/${b}`, pipelineFlag]),
+  ...LIVEKIT_RETIRED_PIPELINE_MODEL_IDS.map((id) => [id, { ...pipelineFlag, retired: true }]),
 ]);
 
 export function isLivekitPipelineModelId(modelId: string): boolean {
