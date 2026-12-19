@@ -30,6 +30,9 @@ resources:
 components:
   - ../components/cloud-digitalocean
   - ../components/webrtc-do        # adds 443 -> :8082 (WebRTC) on the SAME LB
+  # Call control drives these engines. Make the Secret engine-api-token first,
+  # and roll call control before the pods.
+  - ../components/engine-api-token
 
 # The tag never moves, so a cached image is the image.
 images:

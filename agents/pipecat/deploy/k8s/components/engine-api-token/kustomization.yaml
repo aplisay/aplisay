@@ -107,4 +107,6 @@ patches:
               - name: engine-api-token
                 secret:
                   secretName: engine-api-token
-                  defaultMode: 0440
+                  # Not 0440: with no fsGroup the kubelet leaves the files to
+                  # root, and the proxy is not root. Only the proxy mounts it.
+                  defaultMode: 0444
