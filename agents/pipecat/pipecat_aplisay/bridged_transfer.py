@@ -955,38 +955,40 @@ async def run_sipbridge_bta_watch(
         while True:
             data = await websocket.receive_bytes()
             try:
-                frame = await serializer.deserialize(data)
+                # Pipecat 1.19 serializers return a list of frames.
+                frames = await serializer.deserialize(data)
             except Exception:  # noqa: BLE001
                 continue
-            if isinstance(frame, AudioRawFrame):
-                if getattr(frame, "num_channels", 1) == 2:
-                    if recorder is not None:
-                        await recorder.append_pcm(
-                            frame.audio, frame.sample_rate, 2
-                        )
-                    # Local copies: a takeover on the matcher's timeout task can
-                    # clear the variables between the two feeds.
-                    caller_feed, target_feed = caller_stt, target_stt
-                    if caller_feed is not None and target_feed is not None:
-                        left, right = bt.split_stereo(frame.audio)
-                        await caller_feed.feed(left)
-                        await target_feed.feed(right)
-                        if meter is not None and frame.sample_rate:
-                            # s16le mono: two bytes a sample.
-                            meter.audio(bt.CALLER, len(left) / 2 / frame.sample_rate * 1000.0)
-                            meter.audio(bt.TARGET, len(right) / 2 / frame.sample_rate * 1000.0)
-                continue
-            if not isinstance(frame, InputTransportMessageFrame):
-                continue
-            message = frame.message
-            if (
-                matcher is not None
-                and isinstance(message, dict)
-                and message.get("type") == "dtmf"
-                and message.get("source") == "transfer_target"
-                and message.get("digit")
-            ):
-                await matcher.feed(str(message["digit"]))
+            for frame in frames:
+                if isinstance(frame, AudioRawFrame):
+                    if getattr(frame, "num_channels", 1) == 2:
+                        if recorder is not None:
+                            await recorder.append_pcm(
+                                frame.audio, frame.sample_rate, 2
+                            )
+                        # Local copies: a takeover on the matcher's timeout task can
+                        # clear the variables between the two feeds.
+                        caller_feed, target_feed = caller_stt, target_stt
+                        if caller_feed is not None and target_feed is not None:
+                            left, right = bt.split_stereo(frame.audio)
+                            await caller_feed.feed(left)
+                            await target_feed.feed(right)
+                            if meter is not None and frame.sample_rate:
+                                # s16le mono: two bytes a sample.
+                                meter.audio(bt.CALLER, len(left) / 2 / frame.sample_rate * 1000.0)
+                                meter.audio(bt.TARGET, len(right) / 2 / frame.sample_rate * 1000.0)
+                    continue
+                if not isinstance(frame, InputTransportMessageFrame):
+                    continue
+                message = frame.message
+                if (
+                    matcher is not None
+                    and isinstance(message, dict)
+                    and message.get("type") == "dtmf"
+                    and message.get("source") == "transfer_target"
+                    and message.get("digit")
+                ):
+                    await matcher.feed(str(message["digit"]))
     except WebSocketDisconnect:
         pass
     except asyncio.CancelledError:

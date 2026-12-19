@@ -39,9 +39,11 @@ class DtmfProtobufFrameSerializer(ProtobufFrameSerializer):
     unchanged by the base class.
     """
 
-    async def deserialize(self, data: str | bytes) -> Optional[Frame]:
-        frame = await super().deserialize(data)
+    async def deserialize(self, data: str | bytes) -> list[Frame]:
+        frames = await super().deserialize(data)
+        return [out for frame in frames if (out := self._dtmf_frame(frame)) is not None]
 
+    def _dtmf_frame(self, frame: Frame) -> Optional[Frame]:
         # Only DTMF-typed transport messages are special-cased; everything
         # else (audio, transcription, other control messages) passes through.
         if not isinstance(frame, InputTransportMessageFrame):

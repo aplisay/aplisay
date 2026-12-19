@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { inference, initializeLogger, voice } from "@livekit/agents";
+import { inference, initializeLogger, llm, voice } from "@livekit/agents";
 
 // Which route each pipeline stage takes (provider plugin or LiveKit Inference), at the five
 // places that build one: pipeline STT, LLM and TTS, the side STT engines and the bridged STT.
@@ -31,7 +31,7 @@ const deepgram = await import("@livekit/agents-plugin-deepgram");
 const elevenlabs = await import("@livekit/agents-plugin-elevenlabs");
 const openai = await import("@livekit/agents-plugin-openai");
 const { default: logger } = await import("../lib/logger.js");
-const { pipelineSttRoute, pipelineLlmRoute, pipelineTtsRoute } = await import("../lib/pipeline-routing.js");
+const { buildPipelineLlm, pipelineSttRoute, pipelineLlmRoute, pipelineTtsRoute } = await import("../lib/pipeline-routing.js");
 const { buildPipelineTts, createVoiceModelAndSession } = await import("../lib/voice-session-factory.js");
 const { buildAuxStt, buildOutputStt, resolveAuxSttVendor } = await import("../lib/aux-stt.js");
 const { buildBridgeStt } = await import("../lib/bridge-transcription.js");
@@ -467,4 +467,50 @@ test("usage vendors name the configured vendor, not the route", async () => {
     assert.equal(row.provider, "assemblyai", row.unit);
     assert.notEqual(row.provider, "inference");
   }
+});
+
+test("GPT-6 Luna is sent reasoning effort none, on Inference and on its plugin", async () => {
+  // On Chat Completions it calls functions only at that effort.
+  const LUNA = "livekit:openai/gpt-6-luna";
+  const build = (env: Record<string, string | undefined>, modelName: string) =>
+    withEnv(env, () => buildPipelineLlm(makeAgent(), modelName, pipelineLlmRoute(modelName))) as any;
+
+  const onInference = build(KEYS_OFF, LUNA);
+  assert.ok(onInference instanceof inference.LLM);
+  assert.equal(onInference.opts.modelOptions.reasoning_effort, "none");
+  assert.equal(build(KEYS_OFF, OPENAI).opts.modelOptions.reasoning_effort, undefined);
+
+  // The plugin keeps its options private, so read the request it sends. Its client
+  // binds fetch when it is built.
+  const sent: any[] = [];
+  const saved = globalThis.fetch;
+  globalThis.fetch = (async (_url: unknown, init: any) => {
+    sent.push(JSON.parse(init.body));
+    return new Response(JSON.stringify({ error: { message: "test" } }), {
+      status: 400,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+  let direct: any;
+  try {
+    direct = build(KEYS_ON, LUNA);
+  } finally {
+    globalThis.fetch = saved;
+  }
+  assert.ok(direct instanceof openai.LLM);
+  direct.on("error", () => {});
+  const stream = direct.chat({
+    chatCtx: new llm.ChatContext(),
+    connOptions: { maxRetry: 0, retryIntervalMs: 0, timeoutMs: 1000 },
+  });
+  try {
+    for await (const _ of stream) {
+      // drain
+    }
+  } catch {
+    // the 400
+  }
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].model, "gpt-6-luna");
+  assert.equal(sent[0].reasoning_effort, "none");
 });

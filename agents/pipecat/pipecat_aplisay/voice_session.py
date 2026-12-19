@@ -790,8 +790,9 @@ def _wire_inactivity_kick(
     - **realtime, non-Ultravox** (OpenAI Realtime / Gemini Live): these
       services don't consume ``TTSSpeakFrame``. Mirror the greeting's realtime
       path — append a developer message instructing the model to read the
-      phrase verbatim, then run the LLM. Pipecat's Gemini service ignores a
-      message appended after the seed; ``gemini_service.py`` sends it.
+      phrase verbatim, and run the LLM. Pipecat's Gemini service would send it
+      as content that does not complete a turn; ``gemini_service.py`` sends it
+      as a turn the model answers.
     - **realtime, Ultravox**: Ultravox's ``process_frame`` only acts on
       ``LLMContextFrame`` / ``InterruptionFrame`` / ``InputTextRawFrame`` /
       ``InputAudioRawFrame`` / ``VADUserStoppedSpeakingFrame`` (see
@@ -823,7 +824,7 @@ def _wire_inactivity_kick(
 
     from loguru import logger as _logger
 
-    from pipecat.frames.frames import LLMMessagesAppendFrame, LLMRunFrame
+    from pipecat.frames.frames import LLMMessagesAppendFrame
 
     try:
         from pipecat.frames.frames import TTSSpeakFrame
@@ -872,13 +873,13 @@ def _wire_inactivity_kick(
             elif mode == "pipeline" and TTSSpeakFrame is not None:
                 await task.queue_frames([TTSSpeakFrame(message)])
             else:
+                # One append that runs: see call_session._wire_greeting.
                 await task.queue_frames(
                     [
                         LLMMessagesAppendFrame(
                             [{"role": "developer", "content": verbatim_instruction}],
-                            run_llm=False,
+                            run_llm=True,
                         ),
-                        LLMRunFrame(),
                     ]
                 )
         except Exception as e:  # noqa: BLE001
@@ -1653,18 +1654,22 @@ async def _build_realtime(
     elif model_id.startswith("google/"):
         # Gemini Live: the row's model and voice, on the subclass that sends
         # appended instructions (the inactivity kick) to the live session.
-        # Pipecat's default language (en-US) stays, see build_gemini_live_service.
-        from .gemini import gemini_live_voice
+        # See build_gemini_live_service for the language.
+        from .gemini import gemini_live_voice, takes_language_code
         from .gemini_service import build_gemini_live_service
 
         warn_tts_speed_unsupported(agent, model_id)
 
         _, gemini_model = model_id.split("/", 1)
+        # A tag Pipecat's enum does not know keeps the default rather than going
+        # out raw: the session refuses a language code it does not accept.
+        language = _language_setting(agent, "tts") if takes_language_code(model_id) else None
         llm = build_gemini_live_service(
             api_key=_require_env("GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_API_KEY"),
             model=gemini_model,
             system_prompt=system_prompt,
             voice=gemini_live_voice(agent),
+            language=language if isinstance(language, Language) else None,
         )
     elif grok_voice_model:
         # Use the Grok subclass for platform injection, vendor overrides and provider-close handling. See docs/grok.md.
@@ -1935,37 +1940,21 @@ async def _build_realtime(
     return task, context, llm
 
 
-async def _build_pipeline(
-    transport: BaseTransport,
-    model_name: str,
-    agent: dict,
-    metadata: dict,
-    tools: list[dict],
-    system_prompt: str,
-    audio_buffer: Optional[AudioBufferProcessor],
-    relay_endpoint: "Optional[Any]" = None,
-    tone_injector: "Optional[Any]" = None,
-    on_inactivity_hangup: "Optional[Callable[[], Awaitable[None]]]" = None,
-    aux_tap: "Optional[Any]" = None,
-    output_tap: "Optional[Any]" = None,
-    opening: Optional[str] = None,
-    background_injector: "Optional[Any]" = None,
-) -> tuple[PipelineTask, LLMContext, Any]:
-    model_id = model_id_from_name(model_name)
-    options = agent.get("options") or {}
-
-    # STT
-    stt = build_stt_service(agent)
-
-    # LLM
+def build_pipeline_llm(model_id: str, system_prompt: str) -> Any:
+    """The LLM service of a pipeline row (``openai/gpt-4o-mini``)."""
     if model_id.startswith("openai/"):
         from pipecat.services.openai.llm import OpenAILLMService
 
+        from .pipeline_model_ids import OPENAI_NO_REASONING_MODELS
+
         _, openai_model = model_id.split("/", 1)
+        openai_settings = OpenAILLMService.Settings(system_instruction=system_prompt)
+        if openai_model in OPENAI_NO_REASONING_MODELS:
+            openai_settings.extra = {"reasoning_effort": "none"}
         llm = OpenAILLMService(
             api_key=_require_env("OPENAI_API_KEY"),
             model=openai_model,
-            settings=OpenAILLMService.Settings(system_instruction=system_prompt),
+            settings=openai_settings,
         )
     elif model_id.startswith("google/"):
         from pipecat.services.google.llm import GoogleLLMService
@@ -1996,6 +1985,33 @@ async def _build_pipeline(
         )
     else:
         raise RuntimeError(f"Unsupported LLM in pipeline mode: {model_id}")
+    return llm
+
+
+async def _build_pipeline(
+    transport: BaseTransport,
+    model_name: str,
+    agent: dict,
+    metadata: dict,
+    tools: list[dict],
+    system_prompt: str,
+    audio_buffer: Optional[AudioBufferProcessor],
+    relay_endpoint: "Optional[Any]" = None,
+    tone_injector: "Optional[Any]" = None,
+    on_inactivity_hangup: "Optional[Callable[[], Awaitable[None]]]" = None,
+    aux_tap: "Optional[Any]" = None,
+    output_tap: "Optional[Any]" = None,
+    opening: Optional[str] = None,
+    background_injector: "Optional[Any]" = None,
+) -> tuple[PipelineTask, LLMContext, Any]:
+    model_id = model_id_from_name(model_name)
+    options = agent.get("options") or {}
+
+    # STT
+    stt = build_stt_service(agent)
+
+    # LLM
+    llm = build_pipeline_llm(model_id, system_prompt)
 
     tts = build_tts_service(agent)
 

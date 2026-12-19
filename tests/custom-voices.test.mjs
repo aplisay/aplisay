@@ -606,7 +606,9 @@ describe('custom voices', () => {
   test('the builder\'s list_voices refuses a model id the handler does not list', async () => {
     const { error } = await listVoices({ modelName: 'pipecat:anthropic/claude-sonnet-4-6', search: ['british'] }, orgA.id);
     expect(error).toMatch(/^Unknown model pipecat:anthropic\/claude-sonnet-4-6/);
-    expect(error).toContain('pipecat:anthropic/claude-sonnet-4-5');
+    expect(error).toContain('pipecat:anthropic/claude-haiku-5-5');
+    // A retired id is known but not offered (lib/models/pipecat.js).
+    expect(error).not.toContain('claude-sonnet-4-5');
     expect(error).toContain('pipecat:openai/gpt-live-1');
     expect((await listVoices({ modelName: 'livekit:openai/no-such-model' }, orgA.id)).error).toMatch(/^Unknown model livekit:/);
   });

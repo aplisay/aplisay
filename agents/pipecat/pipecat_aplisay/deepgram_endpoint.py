@@ -69,12 +69,11 @@ def exit_on_bad_settings(env: Optional[Mapping[str, str]] = None) -> None:
 
 def check_stt_host(service: Any, endpoint: DeepgramEndpoint) -> None:
     """Pipecat's DeepgramSTTService falls back to the default host, with only a
-    warning, when it cannot build a client for ``base_url``. Refuse instead."""
+    warning, when it cannot read ``base_url``. Refuse instead."""
     if not endpoint.ws_base:
         return
-    try:
-        host = service._client._client_wrapper.get_environment().production
-    except AttributeError as e:
-        raise RuntimeError(f"cannot confirm the Deepgram host is {endpoint.ws_base}") from e
-    if host.rstrip("/") != endpoint.ws_base:
-        raise RuntimeError(f"Deepgram STT client uses {host}, not {endpoint.ws_base}")
+    url = getattr(service, "_url", None)
+    if not isinstance(url, str):
+        raise RuntimeError(f"cannot confirm the Deepgram host is {endpoint.ws_base}")
+    if not url.startswith(f"{endpoint.ws_base}/"):
+        raise RuntimeError(f"Deepgram STT client uses {url}, not {endpoint.ws_base}")

@@ -491,7 +491,7 @@ def test_greeting_text_is_spoken_verbatim_after_a_held_first_run():
     asyncio.run(session2._wire_greeting(transport2, task2, agent2, "realtime", GROK))
     asyncio.run(transport2.handlers["on_client_connected"]())
     assert session2._llm_service.calls == []
-    assert len(task2.frames) == 2 and isinstance(task2.frames[1], LLMRunFrame)
+    assert len(task2.frames) == 1 and task2.frames[0].run_llm
     assert "Greet warmly." in task2.frames[0].messages[0]["content"]
 
 

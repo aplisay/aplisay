@@ -72,25 +72,11 @@ def deepgram_stt_service(query_params: dict, **kwargs: Any) -> Any:
     """A ``DeepgramSTTService`` that also sends ``query_params`` on the
     WebSocket URL. Plain service when there are none.
 
-    The Deepgram SDK's ``listen.v1.connect()`` has no argument for some query
-    parameters (``no_delay``), and refuses unknown keyword arguments, so they go
-    in ``request_options["additional_query_parameters"]``, which it merges into
-    the URL. tests/test_stt_formatting.py checks this still holds."""
+    Pipecat's settings have no field for some query parameters (``no_delay``),
+    so they go in ``addons``, which it adds to the ``/v1/listen`` URL.
+    tests/test_stt_formatting.py checks this still holds."""
     from pipecat.services.deepgram.stt import DeepgramSTTService
 
-    if not query_params:
-        return DeepgramSTTService(**kwargs)
-
-    class _QueryParamDeepgramSTTService(DeepgramSTTService):
-        def _build_connect_kwargs(self) -> dict:
-            connect_kwargs = super()._build_connect_kwargs()
-            request_options = dict(connect_kwargs.get("request_options") or {})
-            extra = dict(request_options.get("additional_query_parameters") or {})
-            extra.update(
-                {k: str(v).lower() if isinstance(v, bool) else str(v) for k, v in query_params.items()}
-            )
-            request_options["additional_query_parameters"] = extra
-            connect_kwargs["request_options"] = request_options
-            return connect_kwargs
-
-    return _QueryParamDeepgramSTTService(**kwargs)
+    if query_params:
+        kwargs["addons"] = {**(kwargs.get("addons") or {}), **query_params}
+    return DeepgramSTTService(**kwargs)
