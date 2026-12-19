@@ -790,8 +790,9 @@ def _wire_inactivity_kick(
     - **realtime, non-Ultravox** (OpenAI Realtime / Gemini Live): these
       services don't consume ``TTSSpeakFrame``. Mirror the greeting's realtime
       path — append a developer message instructing the model to read the
-      phrase verbatim, then run the LLM. Pipecat's Gemini service ignores a
-      message appended after the seed; ``gemini_service.py`` sends it.
+      phrase verbatim, and run the LLM. Pipecat's Gemini service would send it
+      as content that does not complete a turn; ``gemini_service.py`` sends it
+      as a turn the model answers.
     - **realtime, Ultravox**: Ultravox's ``process_frame`` only acts on
       ``LLMContextFrame`` / ``InterruptionFrame`` / ``InputTextRawFrame`` /
       ``InputAudioRawFrame`` / ``VADUserStoppedSpeakingFrame`` (see
@@ -823,7 +824,7 @@ def _wire_inactivity_kick(
 
     from loguru import logger as _logger
 
-    from pipecat.frames.frames import LLMMessagesAppendFrame, LLMRunFrame
+    from pipecat.frames.frames import LLMMessagesAppendFrame
 
     try:
         from pipecat.frames.frames import TTSSpeakFrame
@@ -872,13 +873,13 @@ def _wire_inactivity_kick(
             elif mode == "pipeline" and TTSSpeakFrame is not None:
                 await task.queue_frames([TTSSpeakFrame(message)])
             else:
+                # One append that runs: see call_session._wire_greeting.
                 await task.queue_frames(
                     [
                         LLMMessagesAppendFrame(
                             [{"role": "developer", "content": verbatim_instruction}],
-                            run_llm=False,
+                            run_llm=True,
                         ),
-                        LLMRunFrame(),
                     ]
                 )
         except Exception as e:  # noqa: BLE001
@@ -1653,18 +1654,22 @@ async def _build_realtime(
     elif model_id.startswith("google/"):
         # Gemini Live: the row's model and voice, on the subclass that sends
         # appended instructions (the inactivity kick) to the live session.
-        # Pipecat's default language (en-US) stays, see build_gemini_live_service.
-        from .gemini import gemini_live_voice
+        # See build_gemini_live_service for the language.
+        from .gemini import gemini_live_voice, takes_language_code
         from .gemini_service import build_gemini_live_service
 
         warn_tts_speed_unsupported(agent, model_id)
 
         _, gemini_model = model_id.split("/", 1)
+        # A tag Pipecat's enum does not know keeps the default rather than going
+        # out raw: the session refuses a language code it does not accept.
+        language = _language_setting(agent, "tts") if takes_language_code(model_id) else None
         llm = build_gemini_live_service(
             api_key=_require_env("GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_API_KEY"),
             model=gemini_model,
             system_prompt=system_prompt,
             voice=gemini_live_voice(agent),
+            language=language if isinstance(language, Language) else None,
         )
     elif grok_voice_model:
         # Use the Grok subclass for platform injection, vendor overrides and provider-close handling. See docs/grok.md.

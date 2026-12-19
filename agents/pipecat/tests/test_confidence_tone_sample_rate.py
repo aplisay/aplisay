@@ -75,10 +75,10 @@ def test_start_frame_alone_does_not_set_the_emit_rate() -> None:
             "this regression is about pipecat's default leaking into StartFrame"
         )
         inj = _injector(output_transport=SimpleNamespace(sample_rate=16000))
+        # No frame check: pipecat 1.19's run_test also passes on a MetricsFrame.
         await run_test(
             inj,
             frames_to_send=[],
-            expected_down_frames=[],
             pipeline_params=PipelineParams(),
         )
         # StartFrame's 24 kHz is recorded only as the last-resort fallback...

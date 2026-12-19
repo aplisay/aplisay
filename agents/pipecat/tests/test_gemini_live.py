@@ -5,11 +5,11 @@ Gemini service against a fake Live session (no network):
 
 * The row's model id and voice never reached the service, which ran Pipecat's
   default Live model with its default voice whatever the row or the agent said.
-* A message appended mid-call (the inactivity kick: a developer message and an
-  ``LLMRunFrame``) landed in the local context only. The service forwards tool
-  results from an updated context and nothing else, so the prompt was never
-  spoken. ``gemini_service.AplisayGeminiLiveLLMService`` sends it as a user
-  turn, once neither the model nor the caller is speaking.
+* A message appended mid-call (the inactivity kick) landed in the local
+  context only, so the prompt was never spoken. Since Pipecat 1.17 the service
+  sends it from the frame, at once, as content that does not complete a turn.
+  ``gemini_service.AplisayGeminiLiveLLMService`` sends it as a user turn that
+  completes, once neither the model nor the caller is speaking.
 * A same-model ``transfer_agent`` took the in-place route, whose frames the
   service stores or ignores: the old prompt and tools stayed and the new agent
   never opened. Gemini rows now restart, as Ultravox, GPT-Live, Grok and
@@ -65,6 +65,7 @@ from pipecat_aplisay.gemini import (  # noqa: E402
     MODEL_ALIASES,
     gemini_live_voice,
     is_gemini_live_model_id,
+    takes_language_code,
 )
 from pipecat_aplisay.gemini_service import (  # noqa: E402
     AplisayGeminiLiveLLMService,
@@ -74,6 +75,7 @@ from pipecat_aplisay.transcript_observer import TranscriptForwardingObserver  # 
 from pipecat_aplisay.transfer_prompts import HANDOVER_OPENING_INSTRUCTION  # noqa: E402
 from pipecat_aplisay.usage import usage_vendors  # noqa: E402
 from pipecat_aplisay.voice_mode import model_id_from_name  # noqa: E402
+from pipecat.transcriptions.language import Language  # noqa: E402
 
 BARE = "gemini-2.5-flash-native-audio-preview-12-2025"
 GEMINI = f"pipecat:{GEMINI_LIVE_MODEL_ID}"
@@ -149,7 +151,45 @@ def test_build_voice_session_passes_the_rows_model_and_the_agents_voice(monkeypa
                 transport=None, model_name=model_name, agent=agent, metadata={}, tools=[], system_prompt="sys"
             )
         )
-    assert seen == {"api_key": "test-key", "model": BARE, "system_prompt": "sys", "voice": "Kore"}
+    # The 2.5 model takes no language code, so the agent's en-GB is not sent.
+    assert seen == {"api_key": "test-key", "model": BARE, "system_prompt": "sys", "voice": "Kore", "language": None}
+
+
+def _built(monkeypatch, model_name: str, agent: dict) -> dict:
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    seen: dict = {}
+
+    def fake_build(**kwargs):
+        seen.update(kwargs)
+        raise _Stop
+
+    monkeypatch.setattr(gemini_service, "build_gemini_live_service", fake_build)
+    with pytest.raises(_Stop):
+        asyncio.run(
+            voice_session.build_voice_session(
+                transport=None, model_name=model_name, agent=agent, metadata={}, tools=[], system_prompt="sys"
+            )
+        )
+    return seen
+
+
+@pytest.mark.parametrize("bare", ["gemini-live-1", "gemini-4-live"])
+def test_the_current_live_rows_run_as_named_in_the_agents_language(monkeypatch, bare):
+    model_id = f"google/{bare}"
+    assert is_gemini_live_model_id(model_id) and takes_language_code(model_id)
+    assert model_id_from_name(f"pipecat:{model_id}") == model_id
+    assert usage_vendors({}, f"pipecat:{model_id}")["llm"] == {"vendor": "google", "model": model_id, "authoritative": True}
+
+    seen = _built(monkeypatch, f"pipecat:{model_id}", {"options": {"tts": {"voice": "Kore", "language": "en-gb"}}})
+    assert (seen["model"], seen["voice"], seen["language"]) == (bare, "Kore", Language.EN_GB)
+    # No language on the agent, or one Pipecat cannot name: Pipecat's default stays.
+    assert _built(monkeypatch, f"pipecat:{model_id}", {})["language"] is None
+
+    llm = build_gemini_live_service(api_key="k", model=bare, system_prompt=SYSTEM, voice="Charon", language=Language.EN_GB)
+    assert llm._settings.model == f"models/{bare}"
+    assert llm._settings.language == "en-GB"
+    # Pipecat 1.19 speaks the Gemini 3 protocol to both (the realtime nudge after a seed).
+    assert llm._uses_gemini_3_protocol is True
 
 
 # --- the live session, through a real aggregator pair ----------------------------------
@@ -187,20 +227,30 @@ def _offline(llm) -> tuple[_Session, list[int]]:
 
     async def connect(session_resumption_handle=None) -> None:
         connects.append(1)
-        await llm._handle_session_ready(session)
+        # As the real connect does: it records the instruction it configured the
+        # session with, and the session opens from a task, after connect returns.
+        llm._sent_system_instruction = llm._settings.system_instruction
+        llm.create_task(llm._handle_session_ready(session))
 
     llm._connect = connect
     return session, connects
 
 
+def _role_and_text(turn) -> tuple[str, str]:
+    """The seed sends Content objects; the subclass and Pipecat's append path send dicts."""
+    if isinstance(turn, dict):
+        return turn["role"], turn["parts"][0]["text"]
+    return turn.role, turn.parts[0].text
+
+
 def _turns(sent: tuple[list, bool]) -> list[tuple[str, str]]:
     turns, _complete = sent
-    return [(turn.role, turn.parts[0].text) for turn in turns]
+    return [_role_and_text(turn) for turn in turns]
 
 
 def _kick_frames() -> list:
     """Exactly what ``_wire_inactivity_kick`` queues on a realtime row."""
-    return [LLMMessagesAppendFrame([{"role": "developer", "content": KICK}], run_llm=False), LLMRunFrame()]
+    return [LLMMessagesAppendFrame([{"role": "developer", "content": KICK}], run_llm=True)]
 
 
 async def _until(predicate: Callable[[], bool], timeout: float = 5.0) -> None:
@@ -253,9 +303,8 @@ class _Call:
 
     async def __aenter__(self) -> "_Call":
         self.run = asyncio.create_task(PipelineRunner(handle_sigint=False).run(self.task))
-        await self.task.queue_frames(
-            [LLMMessagesAppendFrame([{"role": "developer", "content": GREETING}], run_llm=False), LLMRunFrame()]
-        )
+        # The greeting as call_session._wire_greeting queues it on a realtime row.
+        await self.task.queue_frames([LLMMessagesAppendFrame([{"role": "developer", "content": GREETING}], run_llm=True)])
         await _until(lambda: len(self.session.client_content) == 1)
         return self
 
@@ -272,10 +321,16 @@ class _Call:
 
 def _after(cls, frames: list, **call_options) -> _Call:
     """Run ``frames`` after the seed and return the call for inspection."""
+    appended = sum(len(f.messages) for f in frames if isinstance(f, LLMMessagesAppendFrame))
 
     async def scenario() -> _Call:
         async with _Call(cls, **call_options) as call:
+            before = len(call.context.get_messages())
             await call.task.queue_frames(frames)
+            if appended and isinstance(call.llm, AplisayGeminiLiveLLMService):
+                # An append that runs the LLM comes back to the service as an
+                # upstream context frame, which can land after the EndFrame.
+                await _until(lambda: call.llm._sent_messages == before + appended)
         return call
 
     return asyncio.run(asyncio.wait_for(scenario(), 20))
@@ -293,12 +348,13 @@ def test_the_greeting_seeds_the_session_once(cls):
     assert call.session.closed is True
 
 
-def test_pipecat_service_never_hears_a_message_appended_after_the_seed():
+def test_pipecat_service_sends_a_message_appended_after_the_seed_at_once():
+    """The control: since Pipecat 1.17 the stock service sends the kick from the
+    frame, as content that does not complete a turn, whoever is speaking."""
     call = _after(STOCK, _kick_frames())
-    # the aggregator added it and ran the LLM, as the frames ask
     assert [m.get("content") for m in call.context.get_messages()][-1] == KICK
-    # nothing after the seed reached the Live session: the kick was silent
-    assert len(call.session.client_content) == 1
+    assert _turns(call.session.client_content[1]) == [("user", KICK)]
+    assert call.session.client_content[1][1] is False
 
 
 def test_an_appended_instruction_is_sent_as_a_user_turn_that_completes():
@@ -557,7 +613,7 @@ def _record_order(call: _Call) -> list[tuple[str, str]]:
         await push(text, result=result)
 
     async def sent(*, turns=None, turn_complete=True):
-        events.extend(("sent", turn.parts[0].text) for turn in turns or [])
+        events.extend(("sent", _role_and_text(turn)[1]) for turn in turns or [])
         await send(turns=turns, turn_complete=turn_complete)
 
     call.llm._push_user_transcription = pushed

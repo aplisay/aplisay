@@ -12,7 +12,6 @@ import os
 import subprocess
 import sys
 import urllib.parse
-from contextlib import asynccontextmanager
 
 import pytest
 
@@ -43,38 +42,8 @@ def eu(monkeypatch):
         monkeypatch.setenv(name, value)
 
 
-@pytest.fixture
-def stt_urls(monkeypatch):
-    """Every URL the Deepgram SDK would open a socket to, stopped before it opens."""
-    import deepgram.listen.v1.client as sdk_client
-    import deepgram.listen.v1.raw_client as raw_client
-
-    seen: list[str] = []
-
-    @asynccontextmanager
-    async def fake_connect(url, **_):
-        seen.append(url)
-        raise _Stop()
-        yield  # pragma: no cover
-
-    # This suite has no network guard, so a stub that missed would reach Deepgram. With raising
-    # on (the default), a seam a later SDK renames fails the test here instead.
-    monkeypatch.setattr(sdk_client, "websockets_client_connect", fake_connect)
-    monkeypatch.setattr(raw_client, "websockets_client_connect", fake_connect)
-    return seen
-
-
-def _stt_url(service, seen: list[str]) -> urllib.parse.ParseResult:
-    async def connect_once():
-        with pytest.raises(_Stop):
-            async with service._client.listen.v1.connect(**service._build_connect_kwargs()):
-                pass  # pragma: no cover
-
-    asyncio.run(connect_once())
-    return urllib.parse.urlparse(seen[-1])
-
-
-def _tts_url(service, monkeypatch) -> urllib.parse.ParseResult:
+def _socket_url(service, monkeypatch) -> urllib.parse.ParseResult:
+    """The URL the service would open its socket to, stopped before it opens."""
     seen: list[str] = []
 
     async def fake_connect(url, **_):
@@ -84,11 +53,20 @@ def _tts_url(service, monkeypatch) -> urllib.parse.ParseResult:
     async def no_error_frame(*_args, **_kwargs):
         return None
 
-    # As for the STT stub: a renamed method fails the test instead of opening a socket.
+    # This suite has no network guard, so a stub that missed would reach Deepgram: a renamed
+    # method fails the test here instead of opening a socket.
     monkeypatch.setattr(service, "_websocket_connect", fake_connect)
     monkeypatch.setattr(service, "push_error_frame", no_error_frame)
     asyncio.run(service._connect_websocket())
     return urllib.parse.urlparse(seen[-1])
+
+
+def _stt_url(service, monkeypatch) -> urllib.parse.ParseResult:
+    return _socket_url(service, monkeypatch)
+
+
+def _tts_url(service, monkeypatch) -> urllib.parse.ParseResult:
+    return _socket_url(service, monkeypatch)
 
 
 def _agent(stt=None, tts=None) -> dict:
@@ -172,15 +150,15 @@ def test_the_worker_process_refuses_to_start_on_a_value_it_does_not_know():
 
 
 @pytest.mark.parametrize("name", list(STT_BUILDERS))
-def test_stt_uses_the_eu_host_and_the_opt_out(name, eu, stt_urls):
-    url = _stt_url(STT_BUILDERS[name](), stt_urls)
+def test_stt_uses_the_eu_host_and_the_opt_out(name, eu, monkeypatch):
+    url = _stt_url(STT_BUILDERS[name](), monkeypatch)
     assert f"{url.scheme}://{url.netloc}{url.path}" == "wss://api.eu.deepgram.com/v1/listen"
     assert urllib.parse.parse_qs(url.query)["mip_opt_out"] == ["true"]
 
 
 @pytest.mark.parametrize("name", list(STT_BUILDERS))
-def test_stt_unset_is_as_before(name, stt_urls):
-    url = _stt_url(STT_BUILDERS[name](), stt_urls)
+def test_stt_unset_is_as_before(name, monkeypatch):
+    url = _stt_url(STT_BUILDERS[name](), monkeypatch)
     assert f"{url.scheme}://{url.netloc}{url.path}" == "wss://api.deepgram.com/v1/listen"
     assert "mip_opt_out" not in urllib.parse.parse_qs(url.query)
 
@@ -212,12 +190,9 @@ def test_a_value_it_does_not_know_builds_no_service(env, monkeypatch):
 
 
 def test_stt_refuses_when_pipecat_falls_back_to_the_default_host(eu, monkeypatch):
-    """Pipecat keeps the default host, with only a warning, when it cannot build a client for base_url."""
-    import deepgram
+    """Pipecat keeps the default host, with only a warning, when it cannot read base_url."""
+    import pipecat.services.deepgram.stt as deepgram_stt
 
-    def broken(**_kwargs):
-        raise TypeError("an SDK that wants another argument")
-
-    monkeypatch.setattr(deepgram, "DeepgramClientEnvironment", broken)
+    monkeypatch.setattr(deepgram_stt, "_websocket_base_url", lambda _base: "wss://api.deepgram.com")
     with pytest.raises(RuntimeError, match="not wss://api.eu.deepgram.com"):
         build_stt_service(_agent())

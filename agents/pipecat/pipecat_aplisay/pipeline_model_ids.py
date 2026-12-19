@@ -13,7 +13,12 @@ PIPELINE_MODEL_IDS: frozenset[str] = frozenset(
         "openai/gpt-5-mini",
         "google/gemini-2.5-flash",
         "google/gemini-2.0-flash",
+        "google/gemini-4-neon",
+        "google/gemini-4-hydrogen",
+        "google/gemini-4-carbon",
         "anthropic/claude-sonnet-4-5",
+        "anthropic/claude-haiku-5-5",
+        "anthropic/claude-fable-5-2",
         "xai/grok-4.20-0309-non-reasoning",
         "xai/grok-4.3",
     }

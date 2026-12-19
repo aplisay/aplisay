@@ -1,13 +1,13 @@
 """Pipecat's Gemini Live service plus the mid-call instruction path.
 
 Pipecat's ``GeminiLiveLLMService`` seeds the Live session from the first
-context frame and, from later ones, forwards tool results only. A message the
-worker appends mid-call (the inactivity kick: a developer message and an
-``LLMRunFrame``, see ``voice_session._wire_inactivity_kick``) reaches the local
-context and nothing else, so it is never spoken. This subclass keeps a
-watermark of the context messages the server already holds and sends each new
-developer or system message as a user turn with ``turn_complete=True``, which
-makes the model answer it. User and assistant messages are never resent: the
+context frame and, from later ones, forwards tool results only. Since Pipecat
+1.17 it also sends an appended message (the inactivity kick, see
+``voice_session._wire_inactivity_kick``) from the frame, but as content that
+does not complete a turn, at once, whoever is speaking. This subclass turns
+that path off, keeps a watermark of the context messages the server already
+holds and sends each new developer or system message as a user turn with
+``turn_complete=True``, which makes the model answer it. User and assistant messages are never resent: the
 server holds the audio they were transcribed from.
 
 A client-content message interrupts a running generation, so an instruction
@@ -34,13 +34,14 @@ recorded each as a user turn of its own.
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import Any, Optional
 
 from loguru import logger
 from pipecat.frames.frames import InterimTranscriptionFrame
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.frame_processor import FrameDirection
 from pipecat.services.google.gemini_live.llm import GeminiLiveLLMService
+from pipecat.transcriptions.language import Language
 from pipecat.utils.time import time_now_iso8601
 
 from .realtime_context import DTMF_MESSAGE, platform_message_text
@@ -101,9 +102,28 @@ class AplisayGeminiLiveLLMService(GeminiLiveLLMService):
 
     async def _send_instructions(self, texts: list[str]) -> None:
         logger.bind(count=len(texts)).debug("Gemini Live: sending appended instructions as a user turn")
-        # Upstream's single-response path: client content with turn_complete=True,
-        # plus the realtime nudge Gemini 3.x needs before it will answer.
-        await self._create_single_response([{"role": "user", "content": text} for text in texts])
+        await self._send_user_turns(texts)
+
+    async def _send_user_turns(self, texts: list[str]) -> None:
+        """User turns the model answers now: client content that completes the
+        turn, then the blank realtime text that Gemini 3 and later models need
+        before they answer. Upstream's own seed sends the same."""
+        if self._disconnecting or not self._session:
+            return
+        turns = [{"role": "user", "parts": [{"text": text}]} for text in texts]
+        await self.start_ttfb_metrics()
+        try:
+            await self._session.send_client_content(turns=turns, turn_complete=True)
+            if self._uses_gemini_3_protocol:
+                await self._session.send_realtime_input(text=" ")
+        except Exception as e:  # noqa: BLE001
+            await self._handle_send_error(e)
+
+    async def _handle_messages_append(self, frame: Any) -> None:
+        # Pipecat 1.17 sends appended messages from the frame as well. They
+        # reach the context, and _handle_context sends them from there with
+        # the hold rules above, so a second copy is not sent.
+        return
 
     async def inject_dtmf(self, digits: str) -> None:
         """Keypad digits: a user turn the model answers now. The DTMF aggregator
@@ -112,7 +132,7 @@ class AplisayGeminiLiveLLMService(GeminiLiveLLMService):
             logger.debug(f"{self}: dropping DTMF {digits!r}; the session is not ready")
             return
         logger.bind(digits=digits).debug("Gemini Live: sending keypad digits as a user turn")
-        await self._create_single_response([{"role": "user", "content": DTMF_MESSAGE.format(digits=digits)}])
+        await self._send_user_turns([DTMF_MESSAGE.format(digits=digits)])
 
     async def _handle_msg_turn_complete(self, message: Any) -> None:
         await super()._handle_msg_turn_complete(message)
@@ -186,21 +206,21 @@ class AplisayGeminiLiveLLMService(GeminiLiveLLMService):
 
 
 def build_gemini_live_service(
-    *, api_key: str, model: str, system_prompt: str, voice: str
+    *, api_key: str, model: str, system_prompt: str, voice: str, language: Optional[Language] = None
 ) -> AplisayGeminiLiveLLMService:
     """Construct the service for one session.
 
-    ``model`` is the bare id from the row (``gemini-2.5-flash-native-audio-preview-12-2025``).
-    Pipecat's default language setting (``en-US``) is left in place and goes out
-    as the speech config's language code; LiveKit sends none. Google's Live API
-    guide says native-audio models choose the language themselves, so the
-    system prompt is the way to pin one.
+    ``model`` is the bare id from the row (``gemini-live-1``). ``language``, when
+    given, is the session's language code; without it Pipecat's default
+    (``en-US``) goes out. Google's 2.5 native-audio models ignore the code and
+    choose the language themselves, so the worker passes one only for the rows
+    in ``gemini.LANGUAGE_CODE_MODEL_IDS``; LiveKit sends none.
     """
-    return AplisayGeminiLiveLLMService(
-        api_key=api_key,
-        settings=AplisayGeminiLiveLLMService.Settings(
-            model=model if model.startswith("models/") else f"models/{model}",
-            system_instruction=system_prompt,
-            voice=voice,
-        ),
+    settings = AplisayGeminiLiveLLMService.Settings(
+        model=model if model.startswith("models/") else f"models/{model}",
+        system_instruction=system_prompt,
+        voice=voice,
     )
+    if language is not None:
+        settings.language = language
+    return AplisayGeminiLiveLLMService(api_key=api_key, settings=settings)

@@ -72,6 +72,10 @@ def _new_ultravox_service():
     llm._explicitly_unregistered_function_names = set()
     # pipecat-ai >= 1.8: register_function() checks the cancel-tool names.
     llm._cancel_tool_names = set()
+    # pipecat-ai >= 1.19: register_function() checks the extension tool names
+    # and whether async tool cancellation is on.
+    llm._extension_tool_names = set()
+    llm._enable_async_tool_cancellation = False
     return llm
 
 

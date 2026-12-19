@@ -196,7 +196,12 @@ def _developer_text(frames) -> list[str]:
 def test_handover_or_takeover_generation_opens_with_the_platform_instruction(mode, model_name, greeting, kind):
     frames = _opening_frames(_agent(greeting=greeting), mode, model_name, kind=kind)
     assert _developer_text(frames) == [OPENING[kind]]
-    assert isinstance(frames[-1], LLMRunFrame)
+    if model_name == GPT_LIVE:
+        assert isinstance(frames[-1], LLMRunFrame)
+    else:
+        # One append that runs: on pipecat 1.19 a separate run frame can reach a
+        # realtime service before the appended message is in its context.
+        assert [type(f) for f in frames] == [LLMMessagesAppendFrame] and frames[0].run_llm
     # The greeting text is never spoken on a handover or a takeover.
     assert not any(isinstance(f, TTSSpeakFrame) for f in frames)
 

@@ -88,10 +88,11 @@ ON_TIME = [(SPEECH[0], UserStartedSpeakingFrame()), (SPEECH[1] + 0.1, UserStoppe
 
 
 class TestLateSpeakingFlags:
-    def test_the_stock_processor_cuts_into_speech_before_the_flag(self, monkeypatch) -> None:
-        """The control: the turn starts 1.2 s into the speech, as OpenAI Live's does."""
+    def test_the_stock_processor_keeps_speech_whole_since_pipecat_1_19(self, monkeypatch) -> None:
+        """The control: the turn starts 1.2 s into the speech, as OpenAI Live's does.
+        Up to pipecat 1.15 the stock processor cut zeros into it; from 1.19 it does not."""
         user = asyncio.run(_record(abp.AudioBufferProcessor, LATE_FLAG, 10.0, monkeypatch))
-        assert _inserted(user) > 0
+        assert _inserted(user) == 0
 
     def test_the_gated_processor_leaves_speech_whole(self, monkeypatch) -> None:
         user = asyncio.run(_record(SpeechGatedAudioBufferProcessor, LATE_FLAG, 10.0, monkeypatch))

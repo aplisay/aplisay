@@ -4,7 +4,6 @@ See docs/stt-formatting.md. Mirrors agents/livekit/test/stt-formatting.test.ts."
 
 import asyncio
 import urllib.parse
-from contextlib import asynccontextmanager
 
 import pytest
 
@@ -20,6 +19,11 @@ def deepgram_key(monkeypatch):
 
 def _agent(stt: dict) -> dict:
     return {"options": {"stt": stt}}
+
+
+def _query(service) -> dict[str, str]:
+    """The ``/v1/listen`` query parameters the service would open its socket with."""
+    return dict(service._query_params())
 
 
 def test_formatted_bundle_has_no_numerals():
@@ -53,61 +57,53 @@ def test_wrong_types_are_dropped():
 
 
 def test_unset_keeps_the_service_defaults(deepgram_key):
-    kwargs = build_stt_service(_agent({}))._build_connect_kwargs()
-    assert kwargs["smart_format"] == "false"
-    assert kwargs["punctuate"] == "true"
-    assert "endpointing" not in kwargs
-    assert "request_options" not in kwargs
+    query = _query(build_stt_service(_agent({})))
+    assert query["smart_format"] == "false"
+    assert query["punctuate"] == "true"
+    assert "endpointing" not in query
+    assert "no_delay" not in query
 
 
 def test_formatted_primary(deepgram_key):
-    kwargs = build_stt_service(_agent({"formatted": True, "language": "en-GB"}))._build_connect_kwargs()
-    assert kwargs["smart_format"] == "true"
-    assert kwargs["punctuate"] == "true"
-    assert kwargs["numerals"] == "false"
-    assert kwargs["language"] == "en-GB"
-    assert "endpointing" not in kwargs
-    assert kwargs["request_options"] == {"additional_query_parameters": {"no_delay": "true"}}
+    query = _query(build_stt_service(_agent({"formatted": True, "language": "en-GB"})))
+    assert query["smart_format"] == "true"
+    assert query["punctuate"] == "true"
+    assert query["numerals"] == "false"
+    assert query["language"] == "en-GB"
+    assert "endpointing" not in query
+    assert query["no_delay"] == "true"
 
 
 def test_formatted_aux_engine(deepgram_key):
-    kwargs = build_stt_service(_agent({"formatted": True}), long_pause=True)._build_connect_kwargs()
-    assert kwargs["endpointing"] == "1500"
-    assert kwargs["request_options"]["additional_query_parameters"]["no_delay"] == "true"
+    query = _query(build_stt_service(_agent({"formatted": True}), long_pause=True))
+    assert query["endpointing"] == "1500"
+    assert query["no_delay"] == "true"
 
 
 def test_endpointing_false_is_sent(deepgram_key):
-    kwargs = build_stt_service(_agent({"endpointing": False}))._build_connect_kwargs()
-    assert kwargs["endpointing"] == "false"
+    query = _query(build_stt_service(_agent({"endpointing": False})))
+    assert query["endpointing"] == "false"
 
 
-def test_the_sdk_puts_no_delay_on_the_url(deepgram_key, monkeypatch):
-    """The SDK's connect() has no no_delay argument; it must still reach the URL."""
-    import deepgram.listen.v1.client as sdk_client
-    import deepgram.listen.v1.raw_client as raw_client
-
+def test_no_delay_reaches_the_url(deepgram_key, monkeypatch):
+    """Pipecat's settings have no no_delay field; it must still reach the URL."""
     seen: dict = {}
 
     class _Stop(Exception):
         pass
 
-    @asynccontextmanager
     async def fake_connect(url, **_):
         seen["url"] = url
         raise _Stop()
-        yield  # pragma: no cover
 
-    # The SDK has opened the socket from either module across versions; patch both so no test reaches the network.
-    monkeypatch.setattr(sdk_client, "websockets_client_connect", fake_connect, raising=False)
-    monkeypatch.setattr(raw_client, "websockets_client_connect", fake_connect, raising=False)
+    async def no_error_frame(*_args, **_kwargs):
+        return None
+
     service = build_stt_service(_agent({"formatted": True}), long_pause=True)
-
-    async def connect_once():
-        with pytest.raises(_Stop):
-            async with service._client.listen.v1.connect(**service._build_connect_kwargs()):
-                pass  # pragma: no cover
-
-    asyncio.run(connect_once())
+    # A renamed method fails the test instead of opening a socket.
+    monkeypatch.setattr(service, "_websocket_connect", fake_connect)
+    monkeypatch.setattr(service, "push_error_frame", no_error_frame)
+    asyncio.run(service._connect_websocket())
     query = urllib.parse.parse_qs(urllib.parse.urlparse(seen["url"]).query)
     assert query["no_delay"] == ["true"]
     assert query["smart_format"] == ["true"]
