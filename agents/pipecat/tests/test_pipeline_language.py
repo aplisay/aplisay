@@ -93,24 +93,24 @@ def test_no_language_declared_resolves_to_none():
 def test_deepgram_stt_sends_the_regional_tag(api_keys):
     # nova-3 accepts en-GB alongside bare `en`, so the region is not truncated.
     stt = build_stt_service(_agent(stt={"language": "en-GB"}))
-    assert stt._build_connect_kwargs()["language"] == "en-GB"
+    assert dict(stt._query_params())["language"] == "en-GB"
 
 
 def test_deepgram_stt_takes_the_tts_language_as_fallback(api_keys):
     stt = build_stt_service(_agent(tts={"language": "fr-FR"}))
-    assert stt._build_connect_kwargs()["language"] == "fr-FR"
+    assert dict(stt._query_params())["language"] == "fr-FR"
 
 
 def test_deepgram_stt_keeps_its_default_when_unset(api_keys):
     # The field must be OMITTED, not passed as None — None would clear
     # Deepgram's own Language.EN default rather than leave it alone.
     stt = build_stt_service(_agent())
-    assert stt._build_connect_kwargs()["language"] == "en"
+    assert dict(stt._query_params())["language"] == "en"
 
 
 def test_deepgram_stt_ignores_the_non_specific_sentinels(api_keys):
     stt = build_stt_service(_agent(stt={"language": "any"}))
-    assert stt._build_connect_kwargs()["language"] == "en"
+    assert dict(stt._query_params())["language"] == "en"
 
 
 # GoogleSTTService needs default_event_loop for synchronous grpc.aio construction from Python 3.12. See PR #326.

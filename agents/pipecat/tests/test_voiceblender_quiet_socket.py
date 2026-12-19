@@ -67,7 +67,7 @@ def _sent_while(speaks: list[bool]) -> list[bytes]:
 
 
 def _is_silence(data: bytes) -> bool:
-    frame = asyncio.run(ProtobufFrameSerializer().deserialize(data))
+    [frame] = asyncio.run(ProtobufFrameSerializer().deserialize(data))
     return (frame.audio, frame.sample_rate, frame.num_channels) == (bytes(640), 16000, 1)
 
 

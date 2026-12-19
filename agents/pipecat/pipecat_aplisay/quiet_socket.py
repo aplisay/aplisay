@@ -50,7 +50,8 @@ async def keep_quiet_socket_open(
         while True:
             await sleep(quiet_secs)
             if now() - sent_at >= quiet_secs:
-                await websocket.send_bytes(silence)
+                for payload in silence:
+                    await websocket.send_bytes(payload)
     except Exception as e:  # noqa: BLE001
         # Nearly always: the socket has closed.
         logger.debug(f"voiceblender quiet socket: keeper ended: {e}")

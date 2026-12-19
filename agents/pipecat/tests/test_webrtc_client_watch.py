@@ -39,6 +39,9 @@ def _report(transport_packets: int | None, rtp_packets: int = 0) -> RTCStatsRepo
             packetsReceived=rtp_packets,
             packetsLost=0,
             jitter=0,
+            trackIdentifier="track_1",
+            bytesReceived=0,
+            nackCount=0,
         )
     )
     if transport_packets is not None:

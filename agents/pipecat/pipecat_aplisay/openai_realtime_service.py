@@ -1,9 +1,10 @@
 """OpenAI Realtime with the platform's mid-call context injection. See PR #364.
 
 Pipecat's ``OpenAIRealtimeLLMService`` seeds the server conversation once, from
-the first context frame. After that it only sends tool results. Appended
-messages stop at the context aggregators, so its ``_handle_messages_append``
-never runs, and nothing the worker adds to the context later reaches OpenAI.
+the first context frame. After that it only sends tool results, and, since
+Pipecat 1.17, appended messages as items from the frame, with a response only
+when the assistant aggregator asks for one. This subclass sends them from the
+context instead and turns that path off.
 
 This subclass follows ``grok_service.AplisayGrokRealtimeLLMService``. Each new
 developer or system context message goes out as a ``system`` conversation item
@@ -68,6 +69,12 @@ class AplisayOpenAIRealtimeLLMService(OpenAIRealtimeLLMService):
         # Marked like the stock's own seed items; the server's echo is then dropped.
         self._messages_added_manually[item.id] = True
         await self.send_client_event(events.ConversationItemCreateEvent(item=item))
+
+    async def _handle_messages_append(self, frame) -> None:  # noqa: ANN001
+        # Pipecat 1.17 sends appended messages from the frame as well. They
+        # reach the context, and _handle_context sends them from there, so a
+        # second copy is not sent. Same as the Grok subclass.
+        return
 
     async def inject_dtmf(self, digits: str) -> None:
         """Keypad digits: a user message and a new response. The DTMF

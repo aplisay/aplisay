@@ -233,24 +233,22 @@ def test_build_realtime_uses_the_subclass(monkeypatch):
 
 @pytest.mark.parametrize("stock", [True, False], ids=["stock", "aplisay"])
 def test_a_developer_message_appended_after_the_first_reply(monkeypatch, stock):
-    """The inactivity kick's frames after the first response: nothing reaches
-    OpenAI with the stock service, an item and a response with the subclass."""
+    """The inactivity kick's frame after the first response: one item and one
+    response. The stock service sends them since pipecat 1.17; the subclass
+    sends them once, from the context."""
     appended = {"role": "developer", "content": "Say goodbye now."}
 
     async def scenario():
         async with _running(monkeypatch, _agent(), stock=stock) as live:
             assert isinstance(live.llm, AplisayOpenAIRealtimeLLMService) is not stock
             await live.first_run()
-            await live.task.queue_frames([LLMMessagesAppendFrame([appended], run_llm=False), LLMRunFrame()])
+            await live.task.queue_frames([LLMMessagesAppendFrame([appended], run_llm=True)])
             await live.settle()
             # The aggregator added the message to the local context either way.
             assert live.context.get_messages()[-1] == appended
             return list(live.sent)
 
     sent = asyncio.run(scenario())
-    if stock:
-        assert sent == []
-        return
     assert _kinds(sent) == ["conversation.item.create", "response.create"]
     item = sent[0]["item"]
     assert item["type"] == "message" and item["role"] == "system"

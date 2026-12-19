@@ -93,9 +93,9 @@ def test_google_stt_rows_name_the_model_built(api_keys, google_credentials, defa
 
 def test_a_scoped_stt_model_is_the_model_deepgram_is_asked_for(api_keys):
     # The engine used to drop the model and run the Pipecat default.
-    kwargs = build_stt_service(_agent(stt={"vendor": "deepgram/nova-2:en"}))._build_connect_kwargs()
-    assert kwargs["model"] == "nova-2"
-    assert build_stt_service(_agent())._build_connect_kwargs()["model"] == "nova-3-general"
+    query = dict(build_stt_service(_agent(stt={"vendor": "deepgram/nova-2:en"}))._query_params())
+    assert query["model"] == "nova-2"
+    assert dict(build_stt_service(_agent())._query_params())["model"] == "nova-3-general"
 
 
 def test_a_scoped_stt_model_is_the_model_google_is_asked_for(api_keys, google_credentials, default_event_loop):

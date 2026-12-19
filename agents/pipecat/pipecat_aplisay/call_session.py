@@ -1106,6 +1106,8 @@ class CallSession:
         except Exception:  # noqa: BLE001
             TTSSpeakFrame = None  # type: ignore[assignment]
 
+        # One append that runs, not an append and an LLMRunFrame: in Pipecat's
+        # realtime mode the run's context can reach the service before the message.
         @transport.event_handler("on_client_connected")
         async def _on_client_connected(*_args, **_kwargs) -> None:
             try:
@@ -1117,9 +1119,8 @@ class CallSession:
                         [
                             LLMMessagesAppendFrame(
                                 [{"role": "developer", "content": platform_opening}],
-                                run_llm=False,
+                                run_llm=True,
                             ),
-                            LLMRunFrame(),
                         ]
                     )
                 elif greeting_text:
@@ -1143,9 +1144,8 @@ class CallSession:
                             [
                                 LLMMessagesAppendFrame(
                                     [{"role": "developer", "content": verbatim}],
-                                    run_llm=False,
+                                    run_llm=True,
                                 ),
-                                LLMRunFrame(),
                             ]
                         )
                 elif greeting_instructions:
@@ -1162,9 +1162,8 @@ class CallSession:
                         [
                             LLMMessagesAppendFrame(
                                 [{"role": "developer", "content": prompt}],
-                                run_llm=False,
+                                run_llm=True,
                             ),
-                            LLMRunFrame(),
                         ]
                     )
                 else:

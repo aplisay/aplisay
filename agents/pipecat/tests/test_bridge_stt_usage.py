@@ -307,7 +307,8 @@ class _FakeWebSocket:
 
 class _FakeSerializer:
     async def deserialize(self, data):
-        return data
+        # As pipecat 1.19's serializers do: a list of frames.
+        return [data]
 
 
 class TestSipbridgeBridgeUsage:
