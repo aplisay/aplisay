@@ -109,6 +109,21 @@ When a directory change gives a phone different lines, the phone's state becomes
 
 The call control and SIP edge sides of this are not built yet.
 
+### The check-sync challenge and the refresh timer
+
+By default the file sets `challenge_checksync` on: the phone answers a check-sync NOTIFY with a digest challenge, and the SIP edge answers that from the line's stored hash. The phone fetches by itself once a day (`settings_refresh_timer` 86400).
+
+Two settings of the provisioning service change this for every Snom phone:
+
+| Setting | Default | What the file then gives |
+|---|---|---|
+| `PROV_SNOM_CHECKSYNC_CHALLENGE` | `on` | `off`: `challenge_checksync` off, `filter_registrar` on, and `checksync_action` set to `sync` |
+| `PROV_SNOM_SETTINGS_REFRESH_SECONDS` | `86400` | That number as `settings_refresh_timer`, from 60 to 86400. Any other value gives 86400 |
+
+With the challenge off, the phone takes a check-sync NOTIFY with no digest. `filter_registrar` makes it take SIP only from the address it sends its REGISTER to. `checksync_action` `sync` makes any check-sync a fetch of the file, never a restart or a factory reset; Snom firmware before 10.1.180 does not have this setting. A fetch gives the phone only its own file, over TLS, against its factory certificate.
+
+A phone takes a new value at its next fetch.
+
 ## States and failures
 
 `device.state` on a phone read:
