@@ -49,6 +49,11 @@ patches:
       - op: add
         path: /data/VOICEBLENDER_INBOUND
         value: dispatch
+      # On only because the engine's API wants the token: anyone who can
+      # reach that API can call out on the trunk.
+      - op: add
+        path: /data/VOICEBLENDER_ENGINE_TRUNK
+        value: "1"
   - target:
       kind: ConfigMap
       name: voiceblender-config
