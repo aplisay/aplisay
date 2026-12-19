@@ -40,6 +40,9 @@ configMapGenerator:
       # The API server must have the same value, or the address it gives a
       # phone is not the one this service answers at.
       - PROV_PUBLIC_URL=https://prov.sip-staging.aplisay.net
+      # Snom phones here take a check-sync NOTIFY with no digest challenge.
+      # See "The check-sync challenge" in docs/phone-provisioning.md.
+      - PROV_SNOM_CHECKSYNC_CHALLENGE=off
 
 patches:
   - target:
