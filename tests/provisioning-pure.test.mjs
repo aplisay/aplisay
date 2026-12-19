@@ -7,7 +7,7 @@ import { makeTestCa } from './setup/test-ca.js';
 import {
   loadTrust, verifyDeviceCertificate, macOfCertificate, certificateFromHeader, parsePemBundle, normaliseFingerprint,
 } from '../lib/provisioning/certificate.js';
-import { renderSnomSettings, parseSnomUserAgent } from '../lib/provisioning/snom.js';
+import { renderSnomSettings, parseSnomUserAgent, snomFileOptions } from '../lib/provisioning/snom.js';
 import { mintToken, hashToken, TOKEN_RE } from '../lib/provisioning/token.js';
 import { provisioningConfig, refusalLimiter, SNOM_ROOT_FINGERPRINTS } from '../lib/provisioning/server.js';
 import { deviceAdminPassword, provisioningPublicUrl } from '../lib/provisioning/address.js';
@@ -158,6 +158,32 @@ describe('the Snom settings file', () => {
       .toEqual([['0', '1', 'Ada B. 100'], ['1', '2', 'Sales'], ['2', '3', 'Other']]);
     expect(xml).toContain('<setting_server perm="R">https://prov.example.net/snom/abcdefghijklmnopqrstuvwxyz/{mac}.xml</setting_server>');
     expect(xml).toContain('<challenge_checksync perm="R">on</challenge_checksync>');
+  });
+
+  test('the check-sync challenge is on, with a daily fetch, unless the deployment says otherwise', () => {
+    expect(snomFileOptions({})).toEqual({ checkSyncChallenge: true, settingsRefreshSeconds: 86400 });
+    for (const value of ['', 'on', 'yes', 'maybe']) {
+      expect(snomFileOptions({ PROV_SNOM_CHECKSYNC_CHALLENGE: value }).checkSyncChallenge).toBe(true);
+    }
+    for (const value of ['off', 'OFF', ' false ', '0', 'no']) {
+      expect(snomFileOptions({ PROV_SNOM_CHECKSYNC_CHALLENGE: value }).checkSyncChallenge).toBe(false);
+    }
+    for (const [value, seconds] of [['300', 300], ['60', 60], ['86400', 86400], ['59', 86400], ['86401', 86400], ['5m', 86400], ['-300', 86400], ['', 86400]]) {
+      expect(snomFileOptions({ PROV_SNOM_SETTINGS_REFRESH_SECONDS: value }).settingsRefreshSeconds).toBe(seconds);
+    }
+    const xml = renderSnomSettings({ ...profile, ...snomFileOptions({}) });
+    expect(xml).toBe(renderSnomSettings(profile));
+    expect(xml).not.toContain('filter_registrar');
+    expect(xml).not.toContain('checksync_action');
+  });
+
+  test('with the challenge off, the phone takes SIP only from its registrar and a check-sync only fetches', () => {
+    const xml = renderSnomSettings({ ...profile, checkSyncChallenge: false, settingsRefreshSeconds: 900 });
+    expect(xml).toContain('<challenge_checksync perm="R">off</challenge_checksync>');
+    expect(xml).toContain('<filter_registrar perm="R">on</filter_registrar>');
+    expect(xml).toContain('<checksync_action perm="R">sync</checksync_action>');
+    expect(xml).toContain('<settings_refresh_timer perm="R">900</settings_refresh_timer>');
+    expect([...xml.matchAll(/<user_pass idx="\d+" perm="R">([^<]*)<\/user_pass>/g)].every((m) => m[1] === '')).toBe(true);
   });
 
   test('a key with no line is cleared', () => {
