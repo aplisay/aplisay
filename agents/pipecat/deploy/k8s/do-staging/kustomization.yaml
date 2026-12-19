@@ -54,11 +54,11 @@ patches:
       - op: add
         path: /data/VOICEBLENDER_ENGINE_TRUNK
         value: "1"
-      # Here so that it can change with a roll alone. A value in the settings
-      # bundle still wins over this one.
+      # By the name the SBC's certificate carries: the engine checks the name
+      # only when it dials by name. A value in the settings bundle wins.
       - op: replace
         path: /data/PIPECAT_SIP_OUTBOUND
-        value: "sips:test.sbc.aplisay.net:5061;transport=tls"
+        value: "sips:sbc-test.sbc.internal:5061;transport=tls"
   - target:
       kind: DaemonSet
       name: pipecat-sip
@@ -96,12 +96,11 @@ patches:
       - op: replace
         path: /data/RTP_PORT_MAX
         value: "23999"
-      # The engine does not check the SBC's certificate yet. start.sh refuses
-      # this together with the ConfigMap sbc-ca: turn it off in the same roll
-      # that adds the CA.
+      # Needs the ConfigMap sbc-ca (key ca.crt), made by hand: without it every
+      # call out fails. start.sh refuses "true" here together with it.
       - op: add
         path: /data/SIP_TLS_INSECURE_SKIP_VERIFY
-        value: "true"
+        value: "false"
   - target:
       kind: Service
       name: pipecat-sip
