@@ -1,6 +1,8 @@
 /**
  * Browser phones through the real routes and the test database: the token
- * the web app's server asks for, and what appedge asks about a device.
+ * the web app's server asks for, what appedge asks about a device, and calls
+ * from a browser phone's line as call control asks about them. A plan or a
+ * decision is an answer from this server: no test places a call.
  */
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -416,6 +418,108 @@ describe('browser phones', () => {
           desk: { status: 403, code: 'removed' },
         });
       });
+    });
+  });
+
+  describe('a call from a browser phone line', () => {
+    const resolve = (body) => ok(post('system', '/agent-db/pbx/resolve', { callId: randomUUID(), request: body }));
+    const authorise = (body) => ok(post('system', '/agent-db/pbx/outbound-authorisation', body));
+    const lineOf = (phone, number) => phone.lines.find((line) => line.number === number);
+    const usernameOf = async (line) => (await PhoneRegistration.findByPk((await db.Line.findByPk(line.id)).endpointId)).username;
+    let own;
+    let sales;
+    let robOwn;
+    let bea;
+    beforeAll(async () => {
+      // Tests above take people off phones and put them back, which makes new lines.
+      for (const name of ['priyaBrowser', 'robBrowser', 'priyaDesk']) made[name] = await ok(get('ownerA', `/phones/${made[name].id}`));
+      own = { fromLine: lineOf(made.priyaBrowser, '231').id, fromPhone: made.priyaBrowser.id };
+      sales = { fromLine: lineOf(made.priyaBrowser, '250').id, fromPhone: made.priyaBrowser.id };
+      robOwn = { fromLine: lineOf(made.robBrowser, '230').id, fromPhone: made.robBrowser.id };
+      bea = { fromLine: made.beaBrowser.lines[0].id, fromPhone: made.beaBrowser.id };
+    });
+
+    test('is known by its line and phone', async () => {
+      const plan = await resolve({ kind: 'dialled', ...own, digits: '230' });
+      expect(plan).toMatchObject({
+        action: 'ring',
+        organisationId: orgs.a,
+        from: { lineId: own.fromLine, phoneId: made.priyaBrowser.id, extensionNumber: '231', presentNumber: `+${ddi(1)}` },
+        caller: { number: '231', internal: true },
+      });
+      expect(plan.ring.steps[0].legs).toEqual([expect.objectContaining({ kind: 'browser', phoneId: made.robBrowser.id, lineId: robOwn.fromLine })]);
+      expect((await resolve({ kind: 'dialled', ...own, digits: '999' }))).toMatchObject({
+        action: 'emergency', from: { lineId: own.fromLine }, emergency: { number: '999', presentNumber: `+${ddi(1)}` },
+      });
+    });
+
+    test("is refused on another phone's line, or a line that is not a browser phone's", async () => {
+      const deskLine = lineOf(made.priyaDesk, '231');
+      const cases = {
+        "Rob's line on Priya's phone": { fromLine: robOwn.fromLine, fromPhone: made.priyaBrowser.id },
+        "Priya's line on Rob's phone": { fromLine: own.fromLine, fromPhone: made.robBrowser.id },
+        "another organisation's line": { fromLine: bea.fromLine, fromPhone: made.priyaBrowser.id },
+        'a desk phone line': { fromLine: deskLine.id, fromPhone: made.priyaDesk.id },
+        'a line with no phone': { fromLine: own.fromLine },
+        'a phone with no line': { fromPhone: made.priyaBrowser.id },
+        'ids that are not ids': { fromLine: 'line', fromPhone: 'phone' },
+      };
+      for (const [what, from] of Object.entries(cases)) {
+        expect({ what, plan: await resolve({ kind: 'dialled', ...from, digits: '230' }) })
+          .toMatchObject({ what, plan: { action: 'refuse', reason: 'line_not_found' } });
+        expect({ what, decision: await authorise({ calledId: '+442079460999', ...from, presentNumber: `+${ddi(1)}` }) })
+          .toMatchObject({ what, decision: { allowed: false, code: 'line_not_found' } });
+      }
+    });
+
+    test('is refused once the phone is no longer a browser phone', async () => {
+      const q = (sql) => db.Phone.sequelize.query(sql, { replacements: { id: made.priyaBrowser.id } });
+      await q("UPDATE phones SET kind = 'deskphone' WHERE id = :id");
+      try {
+        expect(await resolve({ kind: 'dialled', ...own, digits: '230' })).toMatchObject({ action: 'refuse', reason: 'line_not_found' });
+      } finally {
+        await q("UPDATE phones SET kind = 'browser' WHERE id = :id");
+      }
+      await q('UPDATE phones SET removed_at = now() WHERE id = :id');
+      try {
+        expect(await resolve({ kind: 'dialled', ...own, digits: '230' })).toMatchObject({ action: 'refuse', reason: 'line_not_found' });
+      } finally {
+        await q('UPDATE phones SET removed_at = NULL WHERE id = :id');
+      }
+      expect((await resolve({ kind: 'dialled', ...own, digits: '230' })).action).toBe('ring');
+    });
+
+    test('fromEndpoint wins when both are given', async () => {
+      const deskLine = lineOf(made.priyaDesk, '250');
+      const plan = await resolve({ kind: 'dialled', fromEndpoint: await usernameOf(deskLine), ...own, digits: '230' });
+      expect(plan.from).toMatchObject({ lineId: deskLine.id, phoneId: made.priyaDesk.id });
+      const refusedEndpoint = await resolve({ kind: 'dialled', fromEndpoint: 'lnobodyhasthisname', ...own, digits: '230' });
+      expect(refusedEndpoint).toMatchObject({ action: 'refuse', reason: 'line_not_found' });
+    });
+
+    test('keeps its caller when call control sends the call on to another extension', async () => {
+      const onward = (from) => resolve({ kind: 'extension', organisationId: orgs.a, extensionId: made.salesExtension.id, callerId: '231', hop: 1, ...from });
+      const plan = await onward(own);
+      expect(plan.from).toMatchObject({ lineId: own.fromLine, phoneId: made.priyaBrowser.id });
+      expect(plan.skipped).toContainEqual({ entryId: made.priya.entry.id, phoneId: made.priyaBrowser.id, reason: 'caller_phone' });
+      // A line that is not on the phone named is left out, as an unknown SIP username is.
+      for (const from of [{ fromLine: own.fromLine, fromPhone: made.robBrowser.id }, bea]) {
+        const left = await onward(from);
+        expect(left.from).toBeUndefined();
+        expect(left.ring.steps[0].legs.map((leg) => leg.phoneId)).toContain(made.priyaBrowser.id);
+      }
+    });
+
+    test('is authorised as a call from its line, as a desk phone line of the same extension is', async () => {
+      const desk = { fromEndpoint: await usernameOf(lineOf(made.priyaDesk, '231')) };
+      for (const calledId of ['+442079460999', '101']) {
+        const body = { calledId, presentNumber: `+${ddi(1)}` };
+        const fromDesk = await withEnv({ PBX_SHORT_CODES: '101' }, () => authorise({ ...body, ...desk }));
+        const fromBrowser = await withEnv({ PBX_SHORT_CODES: '101' }, () => authorise({ ...body, ...own }));
+        expect(fromDesk.code).not.toBe('line_not_found');
+        expect({ calledId, allowed: fromBrowser.allowed, code: fromBrowser.code }).toEqual({ calledId, allowed: fromDesk.allowed, code: fromDesk.code });
+        if (calledId === '101') expect(fromBrowser).toMatchObject({ allowed: true, code: 'short_code', trunkId: TRUNK });
+      }
     });
   });
 });
