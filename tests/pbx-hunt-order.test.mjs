@@ -92,6 +92,16 @@ describe('huntFactsFrom', () => {
     expect(lastEnded.has('sam')).toBe(false);
   });
 
+  test('a mobile still up and maybe waiting for its key is not the last to answer yet', () => {
+    const rows = [
+      leg('l-wait', 'c-new', 1, { entryId: 'rob', extensionId: 'x-200', kind: 'external' }, null),
+      leg('l-done', 'c-old', 9, { entryId: 'priya', extensionId: 'x-200', kind: 'external', answered: true }),
+    ];
+    const facts = huntFactsFrom(rows, of);
+    expect(facts.lastAnswered).toBe('priya');
+    expect(facts.lastEnded.get('rob')).toBe('busy');
+  });
+
   test('a call from a phone shared by two members counts for both', () => {
     const shared = new Map([['rob', [{ id: 'p-front' }]], ['priya', [{ id: 'p-front' }]], ['ellie', [{ id: 'p-ellie-desk' }]]]);
     const { lastEnded } = huntFactsFrom([call('c-out', 20, { fromPhoneId: 'p-front' }, 15)], { ...of, phonesByEntry: shared });
