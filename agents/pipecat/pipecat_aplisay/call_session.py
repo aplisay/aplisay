@@ -566,8 +566,10 @@ class CallSession:
                             TransferRequest(
                                 destination=fallback_decision.dial,
                                 operation="blind",
+                                caller_id_override=self.registration_username,
                                 can_refer=False,
                                 force_bridged=True,
+                                **self._transfer_egress(),
                                 srtp=(
                                     fallback_decision.srtp
                                     if fallback_decision.srtp is not None
@@ -2421,6 +2423,18 @@ class CallSession:
             turns.append((role, content))
         return render_parent_transcript(turns)
 
+    def _transfer_egress(self) -> dict:
+        """The ``TransferRequest`` fields that send a transfer leg out the way
+        this call came in. Every transfer leg needs them: the SBC refuses a
+        trunk leg that has no ``X-Aplisay-Trunk``."""
+        return {
+            "origin_caller_id": self.origin_caller_id,
+            "aplisay_id": self.aplisay_id,
+            "registration_endpoint_id": self.registration_endpoint_id,
+            "b2bua_gateway_ip": self.b2bua_gateway_ip,
+            "b2bua_gateway_transport": self.b2bua_gateway_transport,
+        }
+
     def _resolve_use_refer(self, args: dict) -> bool:
         """Resolve whether the final transfer hop should use SIP REFER
         (with ?Replaces for the consultative finalize) versus a media
@@ -2586,16 +2600,12 @@ class CallSession:
             destination=args["number"],
             operation=op,
             caller_id_override=args.get("callerId") or self.registration_username,
-            origin_caller_id=self.origin_caller_id,
             can_refer=use_refer,  # gateway honours this for the final hop
             force_bridged=force_bridged,
             force_refer=use_refer,
             monitor_dtmf=bool(self._bta_targets),
             tap_audio=bool(self._bta_transcribe) or self._bta_record,
-            aplisay_id=self.aplisay_id,
-            registration_endpoint_id=self.registration_endpoint_id,
-            b2bua_gateway_ip=self.b2bua_gateway_ip,
-            b2bua_gateway_transport=self.b2bua_gateway_transport,
+            **self._transfer_egress(),
             # The authorisation decision resolved the egress trunk for THIS
             # destination, so its contract is the authoritative one; the
             # session's own value is the fallback for callers that skip it.

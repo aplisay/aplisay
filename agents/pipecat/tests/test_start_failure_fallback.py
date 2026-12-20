@@ -489,6 +489,95 @@ def test_the_number_step_refuses_a_sip_address_when_the_platform_gives_no_number
     assert session.gateway_session.transfers == []
 
 
+def _on_voiceblender(monkeypatch, session) -> list:
+    """Put ``session`` on a voiceblender gateway whose engine API is stubbed,
+    and return the body of each leg it dials. A dialled leg answers at once."""
+    from pipecat_aplisay.sip_gateway import voiceblender_gateway
+    from pipecat_aplisay.sip_gateway.voiceblender_gateway import (
+        VoiceblenderSipGateway,
+        _VbGatewaySession,
+    )
+
+    monkeypatch.setenv("PIPECAT_SIP_OUTBOUND", "sbc.example:5060")
+    monkeypatch.delenv("PIPECAT_SIP_PASSWORD", raising=False)
+    monkeypatch.delenv("VOICEBLENDER_ENGINE_TRUNK", raising=False)
+    monkeypatch.setattr(voiceblender_gateway, "_AGENT_REMOVAL_RETRY_SECS", 0)
+    gateway = VoiceblenderSipGateway()
+    legs: list = []
+
+    async def call_api(method, path, body, *, raise_on_error=True):  # noqa: ANN001
+        if (method, path) == ("POST", "/v1/legs"):
+            legs.append(body)
+            gateway._answer_gate("leg-target").set_result(None)
+            return {"id": "leg-target"}
+        return None
+
+    monkeypatch.setattr(gateway, "_call_api", call_api)
+    session.gateway_session = _VbGatewaySession(
+        transport=session.gateway_session.transport,
+        session_id="s1",
+        leg_id="leg-caller",
+        _gateway=gateway,
+    )
+    return legs
+
+
+def _allow_fallback_number(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from pipecat_aplisay import outbound_filter
+
+    async def authorise_destination(**_kwargs):  # noqa: ANN003
+        return SimpleNamespace(allowed=True, srtp=None, failure_message=None, dial="+442079460810")
+
+    monkeypatch.setattr(outbound_filter, "authorise_destination", authorise_destination)
+
+
+def test_the_number_step_names_the_calls_trunk_on_voiceblender(monkeypatch) -> None:
+    seen = _stub_run(monkeypatch, [lambda _s: _Service(fail="fatal")])
+    _allow_fallback_number(monkeypatch)
+    session = _session({"number": "+442079460810"}, _ws_transport())
+    session.aplisay_id = "trunk-1"
+    session.origin_caller_id = "+442079460811"
+    legs = _on_voiceblender(monkeypatch, session)
+
+    asyncio.run(session.run(system_prompt="test"))
+
+    [leg] = legs
+    assert leg["headers"] == {
+        "X-Aplisay-Trunk": "trunk-1",
+        "X-Aplisay-Origin-Caller-Id": "+442079460811",
+    }
+    assert leg["to"] == "sip:+442079460810@sbc.example:5060"
+    assert leg["from"] == "442079460811"
+    assert seen["ended"] == []
+
+
+def test_the_number_step_leaves_by_the_calls_registration_on_voiceblender(monkeypatch) -> None:
+    _stub_run(monkeypatch, [lambda _s: _Service(fail="fatal")])
+    _allow_fallback_number(monkeypatch)
+    session = _session({"number": "+442079460810"}, _ws_transport())
+    session.registration_originated = True
+    session.registration_username = "8092"
+    session.registration_endpoint_id = "reg-1"
+    session.b2bua_gateway_ip = "b2bua.example"
+    session.b2bua_gateway_transport = "tcp"
+    session.origin_caller_id = "+442079460811"
+    legs = _on_voiceblender(monkeypatch, session)
+
+    asyncio.run(session.run(system_prompt="test"))
+
+    [leg] = legs
+    assert leg["to"] == "sip:+442079460810@b2bua.example:5070;transport=tcp"
+    assert leg["from"] == "8092"
+    assert leg["headers"] == {
+        "X-Aplisay-PhoneRegistration": "reg-1",
+        "X-Lk-RealIp": "b2bua.example",
+        "X-Lk-Transport": "tcp",
+        "X-Aplisay-Origin-Caller-Id": "+442079460811",
+    }
+
+
 def _stub_agent_fetch(monkeypatch, fetch: Callable[[str], dict]) -> list:
     """Serve fallback.agent fetches with ``fetch`` and record each
     ``(agent_id, expected_organisation_id)`` requested."""
