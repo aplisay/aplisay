@@ -93,6 +93,16 @@ Three settings say where a call goes in place of ringing. Each is a destination:
 
 An extension cannot name itself as a destination, and an extension that another names cannot be deleted (`extension_is_destination`). A call that is sent on more than 5 times is refused with `too_many_hops`. A leg to an outside number, for a `forward` or a destination, passes the outbound authorisation when it is placed, as a mobile's leg does: the organisation's limits apply to it.
 
+A write is refused when it changes where calls go and:
+
+| Code | Why |
+|---|---|
+| 409 `destination_loop` | The extensions it names, and the ones they name in turn, come back to this one. `detail.extensions` lists the numbers on the way round |
+| 400 `destination_is_ours` | `forwardTo`, or an outside destination, is one of the organisation's own numbers. Name the extension that number rings instead: a call sent out to it would come back in as a new call |
+| 409 `forward_not_allowed` | The outbound rules could never let a leg to that number out: its destination class is closed by the organisation's outbound policy or the brand, or no trunk the organisation's numbers use takes it. `detail.destinationClass` names the class. Limits, hours and the balance are left to the call |
+
+These checks apply only to the setting the write changes, so one held from before does not block another edit. In a batch, each op is checked against the ops before it.
+
 ## Changing several things at once
 
 `POST /directory/batch` applies a list of changes in one go: all of them, or none. Each op is one of `entry.create`, `entry.update`, `entry.delete`, `entry.restore`, `extension.create`, `extension.update`, `extension.delete`, `extension.restore`, `member.add`, `member.remove`, `keyOrder.set` and `huntOrder.set`. An op may name the row it creates with `ref`, and a later op may use `"$name"` in place of that row's id:

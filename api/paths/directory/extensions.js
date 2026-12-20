@@ -33,7 +33,9 @@ export default function (logger) {
       + 'and they become its owner. A type this deployment has not released is refused with 409 `extension_type_not_available` '
       + '(`GET /me` lists the released ones). A `forward` needs `forwardTo` (`forward_to_required`), a full number '
       + '(`invalid_phone`), and has no members (`member_not_allowed_on_type`). A destination in `params` that names the '
-      + 'extension itself, or an extension that is not a live one of this organisation, is refused with `invalid_destination`.',
+      + 'extension itself, or an extension that is not a live one of this organisation, is refused with `invalid_destination`. '
+      + 'A `forwardTo` or outside destination that is one of the organisation\'s own numbers is refused with `destination_is_ours`, '
+      + 'and one the outbound rules could never let out with 409 `forward_not_allowed`.',
     operationId: 'createDirectoryExtension',
     tags: [DIRECTORY_TAG],
     parameters: [dryRunQuery, organisationIdQuery],

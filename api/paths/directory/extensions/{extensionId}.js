@@ -30,7 +30,9 @@ export default function (logger) {
     summary: 'Change an extension.',
     description: 'Send only the fields to change. `params` is merged one level deep, and a key set to null is removed. '
       + 'A change to a type that has no members (`connection`, `forward`, `agent`) is refused with `extension_has_members` '
-      + 'while it has any. The checks of create apply to the result.',
+      + 'while it has any. The checks of create apply to the result. A destination that would send calls round a chain of '
+      + 'extensions back to this one is refused with 409 `destination_loop`. The checks on where calls go apply only to a '
+      + 'destination or `forwardTo` that the change sets.',
     operationId: 'updateDirectoryExtension',
     tags: [DIRECTORY_TAG],
     parameters: [extensionId, dryRunQuery, organisationIdQuery],
