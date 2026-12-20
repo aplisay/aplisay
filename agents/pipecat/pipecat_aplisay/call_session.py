@@ -832,7 +832,11 @@ class CallSession:
                     is_ending=lambda: self._wants_hangup,
                 )
 
-        recording_opts = _resolve_recording_options(agent, self.instance)
+        # Call control records a call it keeps: this worker records nothing of it.
+        if getattr(self.gateway_session, "keeps_call", False):
+            recording_opts = _RecordingOptions(enabled=False, key=None)
+        else:
+            recording_opts = _resolve_recording_options(agent, self.instance)
         task, audio_buffer, llm_context, llm_service = await build_voice_session(
             transport=self.gateway_session.transport,
             model_name=model_name,

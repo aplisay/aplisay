@@ -1,0 +1,174 @@
+"""Calls that call control keeps while this worker's agent talks on them.
+
+Call control owns the caller's leg and the call's room for the whole call.
+It asks this worker to prepare a session, attaches the session's socket to
+the leg itself, and takes every call action from the worker as a request:
+this module is the worker's side of those requests. The engine is never
+commanded from here.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import secrets
+import socket
+from dataclasses import dataclass, field
+from typing import Any, Optional
+from urllib.parse import urlsplit, urlunsplit
+
+from loguru import logger
+from pipecat.transports.base_transport import BaseTransport
+
+from .. import http_client
+from .base import GatewaySession, TransferRequest
+
+# How long an action is sent again after a 503 or no reply, with the same seq.
+ACTION_RETRY_SECS = 10.0
+ACTION_TIMEOUT_SECS = 2.0
+_BACKOFF_FIRST_SECS = 0.1
+_BACKOFF_MAX_SECS = 1.0
+
+
+class CallctlActionError(RuntimeError):
+    """Call control refused an action, or could not be reached in time."""
+
+    def __init__(self, status: int, code: str, message: str = "") -> None:
+        super().__init__(f"call control refused the action: {status} {code} {message}".strip())
+        self.status = status
+        self.code = code
+
+
+@dataclass
+class KeptCall:
+    """What this worker holds for one session of a kept call."""
+
+    call_id: str
+    session_id: str
+    action_key: str = field(default_factory=lambda: secrets.token_urlsafe(32))
+    seq: int = 0
+    # A session's actions go one at a time, each seq one more than the last.
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+
+def callctl_configured() -> bool:
+    return bool(os.environ.get("PIPECAT_CALLCTL_URL") and os.environ.get("PIPECAT_CALLCTL_TOKEN"))
+
+
+class CallctlActions:
+    """Sends a session's actions to call control.
+
+    ``PIPECAT_CALLCTL_URL`` names every copy of call control. A copy that does
+    not lead answers 503 ``not_leading``, so each address of the name is tried
+    in turn, and the whole is tried again with back-off for
+    :data:`ACTION_RETRY_SECS`.
+    """
+
+    def __init__(self, base_url: Optional[str] = None, token: Optional[str] = None) -> None:
+        self.base_url = (base_url or os.environ.get("PIPECAT_CALLCTL_URL") or "").rstrip("/")
+        self.token = token or os.environ.get("PIPECAT_CALLCTL_TOKEN") or ""
+
+    async def _addresses(self) -> list[str]:
+        """The base URL once for each address its host has."""
+        parts = urlsplit(self.base_url)
+        host, port = parts.hostname or "", parts.port
+        try:
+            infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except OSError:
+            return [self.base_url]
+        seen: list[str] = []
+        for info in infos:
+            address = info[4][0]
+            netloc = f"[{address}]" if ":" in address else address
+            url = urlunsplit((parts.scheme, f"{netloc}:{port}" if port else netloc, parts.path, "", ""))
+            if url not in seen:
+                seen.append(url)
+        return seen or [self.base_url]
+
+    async def act(self, kept: KeptCall, action: str, **fields: Any) -> dict:
+        """Do one action for the session. Raises :class:`CallctlActionError`
+        when call control refuses it or cannot be reached in time."""
+        if not self.base_url or not self.token:
+            raise CallctlActionError(0, "not_configured", "PIPECAT_CALLCTL_URL or PIPECAT_CALLCTL_TOKEN is not set")
+        async with kept.lock:
+            seq = kept.seq + 1
+            body = {
+                "id": f"{kept.session_id}-{seq}", "seq": seq, "sessionId": kept.session_id,
+                "actionKey": kept.action_key, "callId": kept.call_id, "action": action,
+                **{k: v for k, v in fields.items() if v is not None},
+            }
+            answer = await self._send(body)
+            kept.seq = seq
+            return answer
+
+    async def _send(self, body: dict) -> dict:
+        loop = asyncio.get_running_loop()
+        give_up = loop.time() + ACTION_RETRY_SECS
+        backoff = _BACKOFF_FIRST_SECS
+        host = urlsplit(self.base_url).netloc
+        client = await http_client.get_client("callctl")
+        last: Optional[CallctlActionError] = None
+        while True:
+            for base in await self._addresses():
+                try:
+                    resp = await client.post(
+                        f"{base}/agent/v1/actions", json=body, timeout=ACTION_TIMEOUT_SECS,
+                        headers={"Authorization": f"Bearer {self.token}", "Host": host},
+                    )
+                except Exception as e:  # noqa: BLE001
+                    last = CallctlActionError(0, "unreachable", str(e))
+                    continue
+                answer = _json(resp)
+                if resp.status_code < 300:
+                    return answer
+                code = str(answer.get("code") or "")
+                last = CallctlActionError(resp.status_code, code, str(answer.get("error") or ""))
+                if resp.status_code != 503:
+                    raise last
+                # not_leading: another address may lead. unavailable: the
+                # action is under way, and the same seq gets its answer.
+            if loop.time() + backoff > give_up:
+                raise last or CallctlActionError(0, "unreachable")
+            await asyncio.sleep(backoff)
+            backoff = min(backoff * 2, _BACKOFF_MAX_SECS)
+
+
+def _json(resp: Any) -> dict:
+    try:
+        value = resp.json()
+    except Exception:  # noqa: BLE001
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+@dataclass
+class KeptGatewaySession(GatewaySession):
+    """The gateway session of a call that call control keeps."""
+
+    transport: BaseTransport
+    session_id: str
+    leg_id: str
+    kept: KeptCall
+    actions: CallctlActions
+    # Call control owns the call's records and recording.
+    keeps_call: bool = True
+
+    async def hangup(self, reason: str) -> None:
+        logger.bind(session_id=self.session_id, reason=reason).info("kept call: asking call control to hang up")
+        try:
+            await self.actions.act(self.kept, "hangup", reason=reason)
+        except CallctlActionError as e:
+            # The call may already be over, or this session no longer on it.
+            logger.bind(session_id=self.session_id, status=e.status, code=e.code).warning("kept call: hangup not done")
+
+    async def send_dtmf(self, digits: str) -> None:
+        await self.actions.act(self.kept, "dtmf", digits=digits)
+
+    async def transfer(self, req: TransferRequest) -> None:
+        operation = "consult" if (req.operation or "blind") == "consultative" else "transfer"
+        await self.actions.act(self.kept, operation, target=req.destination)
+
+    async def shutdown(self) -> None:
+        # The end of this session ends the call, unless call control has
+        # already ended it or taken this session off it: it then refuses.
+        await self.hangup("session_end")

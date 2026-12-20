@@ -307,6 +307,18 @@ The rules the worker keeps:
 6. **A repeat of one `handoffId` gets the same reply and has no second
    effect.** Replies are remembered for about two minutes.
 
+### Calls that call control keeps
+
+For a call whose plan says `keep`, call control does not hand the leg over. It keeps the caller's leg and the call's room for the whole call, and asks the worker only for a session:
+
+1. `POST /dispatch` with `kind: "prepare"`: `prepareId`, `purpose`, `callId`, `organisationId`, `instanceId`, `agentId`, `legId`, `ringing` (the leg's `leg.ringing` event), `callStartedAt`, `attachWithinMs`. The worker loads the instance, checks its agent and organisation, and sends the engine nothing.
+2. The answer is `200 {accepted, sessionId, socketUrl, actionKey}`. Any other answer is a refusal, and so is a lost reply: nothing has happened on the engine. A repeated `prepareId` gets the first answer. Refusals: `409 inbound_dispatch_not_enabled`, `503 callctl_not_configured` (`PIPECAT_CALLCTL_URL` or `PIPECAT_CALLCTL_TOKEN` unset), `503 stopping`, `503 full`, `404 instance_not_found`, `404 agent_not_found`, `404 instance_not_in_organisation`, `503 instance_lookup_failed`, `503 not_ready_in_time`.
+3. Call control answers the caller and attaches `socketUrl` to the leg. The engine opens `/voiceblender/agent/{sessionId}` as for a hand-over, and the session runs as an inbound call, with two differences: it records nothing (call control records the room), and its call actions are requests to call control.
+
+The actions go to `POST /agent/v1/actions` on `PIPECAT_CALLCTL_URL`, with `Authorization: Bearer <PIPECAT_CALLCTL_TOKEN>` and the session's `sessionId`, `actionKey`, the call's `callId` and a `seq` that is one more than the session's last. They are sent one at a time. A 503 (`not_leading` from a copy of call control that does not lead, or `unavailable`) is followed by the next address of the name, and then the whole is tried again, with the same `seq`, for up to 10 s. Any other refusal is raised to the caller of the action. Hang-up and `send_dtmf` are actions; so are transfers, which call control does not carry out yet, so a transfer on such a call fails. The end of the session asks call control to hang up, which it refuses for a call that is already over.
+
+The caller's key presses still come from the engine's event stream, as for a hand-over.
+
 ### Stopping
 
 `POST /drain`, from the worker's own host only, makes the worker refuse

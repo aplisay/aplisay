@@ -102,6 +102,7 @@ from .sip_gateway import (
     normalise_display_name,
 )
 from .sip_gateway.voiceblender_gateway import INBOUND_DISPATCH, LISTEN_SIDES
+from .sip_gateway.kept_session import callctl_configured
 from .webrtc_client_watch import close_when_client_gone
 from .webrtc_peers import forward_to_owner
 from pipecat.serializers.protobuf import ProtobufFrameSerializer
@@ -695,6 +696,8 @@ async def dispatch(request: Request, authorization: Optional[str] = Header(defau
         return await _handle_outbound_dispatch(request.app, payload)
     if kind == "inbound":
         return await _handle_inbound_dispatch(request.app, payload, received_at)
+    if kind == "prepare":
+        return await _handle_prepare_dispatch(request.app, payload)
 
     raise HTTPException(status_code=400, detail=f"unknown dispatch kind {kind!r}")
 
@@ -751,6 +754,73 @@ async def _handle_inbound_dispatch(app: FastAPI, payload: dict, received_at: flo
     return JSONResponse(
         body, status_code=status, background=BackgroundTask(then) if then else None
     )
+
+
+# How long a prepare may take to look the agent up: call control waits about 2 s.
+_PREPARE_LOOKUP_SECS = 1.5
+
+
+async def _handle_prepare_dispatch(app: FastAPI, payload: dict) -> JSONResponse:
+    """Call control asks this worker to make a session ready for a call that
+    it keeps while the agent talks on it.
+
+    No engine call is made: call control answers the caller and attaches the
+    socket itself, and the session's actions go back to it as requests. So
+    any answer but 200 is a refusal, and so is a lost reply. A repeated
+    ``prepareId`` gets the first answer.
+    """
+    required = [payload.get(key) for key in ("prepareId", "callId", "legId", "instanceId")]
+    if not all(isinstance(value, str) and value for value in required):
+        raise HTTPException(status_code=400, detail="prepareId, callId, legId and instanceId are required")
+    gateway = app.state.sip_gateway
+    if not isinstance(gateway, VoiceblenderSipGateway) or gateway.inbound_mode != INBOUND_DISPATCH:
+        status, body = _refused(409, "inbound_dispatch_not_enabled")[:2]
+    elif not callctl_configured():
+        status, body = _refused(503, "callctl_not_configured")[:2]
+    else:
+        status, body, _ = await gateway.handoff_once(
+            "prepare:" + payload["prepareId"], lambda: _decide_prepare(app, gateway, payload)
+        )
+    logger.bind(
+        prepare_id=payload["prepareId"], call_id=payload["callId"], purpose=payload.get("purpose"),
+        status=status, accepted=body.get("accepted"), reason=body.get("reason"),
+    ).info("prepare answered")
+    return JSONResponse(body, status_code=status)
+
+
+async def _decide_prepare(app: FastAPI, gateway: VoiceblenderSipGateway, payload: dict):
+    """Work out the answer to one prepare. Nothing is sent to the engine."""
+    if app.state.draining:
+        return _refused(503, "stopping")
+    if len(app.state.live_calls) >= HEALTHZ_MAX_SESSIONS:
+        return _refused(503, "full")
+    try:
+        async with asyncio.timeout(_PREPARE_LOOKUP_SECS):
+            instance = await api_client.get_instance_by_id(payload["instanceId"])
+    except TimeoutError:
+        return _refused(503, "not_ready_in_time")
+    except api_client.ApiRequestError as e:
+        return _refused(404, "instance_not_found") if e.status == 404 else _refused(503, "instance_lookup_failed")
+    except Exception:  # noqa: BLE001
+        return _refused(503, "instance_lookup_failed")
+    agent = (instance or {}).get("Agent")
+    if not agent:
+        return _refused(404, "agent_not_found")
+    organisation_id = payload.get("organisationId")
+    if organisation_id and agent.get("organisationId") not in (None, organisation_id):
+        return _refused(404, "instance_not_in_organisation")
+    event = payload.get("ringing") if isinstance(payload.get("ringing"), dict) else {}
+    session_id, socket_url, action_key = gateway.prepare_kept(
+        leg_id=payload["legId"],
+        event=event,
+        instance=instance,
+        agent=agent,
+        # A kept call is never from a customer's own phone system, and its
+        # transfers are call control's: no origin rules apply.
+        origin=_InboundOrigin(),
+        call_control_id=payload["callId"],
+    )
+    return 200, {"accepted": True, "sessionId": session_id, "socketUrl": socket_url, "actionKey": action_key}, None
 
 
 async def _decide_inbound_dispatch(
