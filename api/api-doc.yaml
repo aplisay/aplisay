@@ -3974,6 +3974,11 @@ components:
                   days: { type: array, items: { type: integer, minimum: 1, maximum: 7 }, description: "1 is Monday, 7 is Sunday." }
                   from: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' }
                   to: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', description: "A `to` that is not after `from` runs past midnight. The window then belongs to the day it starts on." }
+            closed:
+              type: array
+              maxItems: 100
+              items: { type: string, format: date }
+              description: "Dates, as YYYY-MM-DD in `timezone`, on which the extension is out of hours all day, such as bank holidays. A window that starts on one does not open. Stored in date order, each date once."
         before: { $ref: '#/components/schemas/CallDestination' }
         noAnswer: { $ref: '#/components/schemas/CallDestination' }
         outOfHours: { $ref: '#/components/schemas/CallDestination' }

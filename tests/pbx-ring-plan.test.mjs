@@ -8,9 +8,9 @@
 import { buildRingPlan, agentStep, MAX_HOPS } from '../lib/pbx/ring-plan.js';
 import { indexSnapshot, linesInput, shownNumber } from '../lib/pbx/snapshot.js';
 import { workOutLines } from '../lib/pbx/lines.js';
-import { scheduleInForce, localDayAndMinute } from '../lib/pbx/schedule.js';
+import { scheduleInForce, localDayAndMinute, localDate, dayBefore } from '../lib/pbx/schedule.js';
 import { displayNumber, canonicalDialled, plusE164 } from '../lib/pbx/numbers.js';
-import { validateExtensionParams, effectiveParams } from '../lib/pbx/extension-params.js';
+import { validateExtensionParams, effectiveParams, MAX_CLOSED_DATES } from '../lib/pbx/extension-params.js';
 import {
   pbxRelease, releasedExtensionTypes, releasedDestinationKinds, releasedPhoneKinds,
 } from '../lib/pbx/release.js';
@@ -582,6 +582,13 @@ describe('where the call goes', () => {
     expect(result.action).toBe('agent');
   });
 
+  test('on a closed date a call goes where it goes out of hours', () => {
+    const closed = { ...hours, closed: ['2026-11-11'] };
+    const result = plan(routed({ openingHours: closed, outOfHours }), toExtension('x-200'), WED_NOON);
+    expect(result.hours.open).toBe(false);
+    expect(result.action).toBe('forward');
+  });
+
   test('closed with no out-of-hours destination falls to before', () => {
     const result = plan(routed({ openingHours: hours, before }), toExtension('x-200'), WED_1930);
     expect(result.hours.open).toBe(false);
@@ -1010,6 +1017,34 @@ describe('schedules', () => {
     expect(scheduleInForce(evenings, new Date('2026-11-14T03:00:00Z'))).toBe(false); // Saturday 03:00
   });
 
+  test('a closed date is closed all day, and a window that starts on it does not open', () => {
+    const office = { timezone: 'Europe/London', windows: [{ days: [1, 2, 3, 4, 5], from: '09:00', to: '17:30' }], closed: ['2026-12-25'] };
+    expect(scheduleInForce(office, new Date('2026-12-25T12:00:00Z'))).toBe(false); // Friday, closed
+    expect(scheduleInForce(office, new Date('2026-12-24T12:00:00Z'))).toBe(true);
+    // Friday 13 November closed: its evening window does not open, nor its part after midnight.
+    const friday = { ...evenings, closed: ['2026-11-13'] };
+    expect(scheduleInForce(friday, new Date('2026-11-13T23:00:00Z'))).toBe(false);
+    expect(scheduleInForce(friday, new Date('2026-11-14T01:00:00Z'))).toBe(false);
+    // Saturday closed: Friday's window opens, and closes at midnight.
+    const saturday = { ...evenings, closed: ['2026-11-14'] };
+    expect(scheduleInForce(saturday, new Date('2026-11-13T23:00:00Z'))).toBe(true);
+    expect(scheduleInForce(saturday, new Date('2026-11-14T01:00:00Z'))).toBe(false);
+  });
+
+  test('a closed date is a date in the schedule\'s zone', () => {
+    const allDay = { timezone: 'Asia/Tokyo', windows: [{ days: [1, 2, 3, 4, 5, 6, 7], from: '00:00', to: '00:00' }], closed: ['2026-12-25'] };
+    expect(scheduleInForce(allDay, new Date('2026-12-24T14:00:00Z'))).toBe(true); // 24th 23:00 in Tokyo
+    expect(scheduleInForce(allDay, new Date('2026-12-24T16:00:00Z'))).toBe(false); // 25th 01:00 in Tokyo
+    expect(localDate(new Date('2026-12-24T16:00:00Z'), 'Asia/Tokyo')).toBe('2026-12-25');
+    expect(localDate(new Date('2026-12-24T16:00:00Z'), 'Europe/London')).toBe('2026-12-24');
+  });
+
+  test('dayBefore crosses months, years and leap days', () => {
+    expect(dayBefore('2027-03-01')).toBe('2027-02-28');
+    expect(dayBefore('2028-03-01')).toBe('2028-02-29');
+    expect(dayBefore('2027-01-01')).toBe('2026-12-31');
+  });
+
   test('localDayAndMinute reads the time zone', () => {
     expect(localDayAndMinute(WED_1930, 'Europe/London')).toEqual({ day: 3, minute: 19 * 60 + 30 });
     expect(localDayAndMinute(WED_1930, 'America/New_York')).toEqual({ day: 3, minute: 14 * 60 + 30 });
@@ -1082,6 +1117,16 @@ describe('extension params', () => {
     refusedAs(ok('ring_all', { order: 'fixed' }, '1c'), 'invalid_params', 'params.order');
     expect(ok('hunt', { stepSeconds: 20 }, '1').ok).toBe(false);
     expect(ok('hunt', { order: 'fixed' }, '1').ok).toBe(false);
+  });
+
+  test('opening hours take a list of closed dates, kept in order once each', () => {
+    const hours = { timezone: 'Europe/London', windows: [{ days: [1, 2, 3, 4, 5], from: '09:00', to: '17:30' }] };
+    const checked = ok('ring_all', { openingHours: { ...hours, closed: ['2026-12-28', '2026-12-25', '2026-12-28'] } }, '1c');
+    expect(checked.params.openingHours.closed).toEqual(['2026-12-25', '2026-12-28']);
+    expect(ok('ring_all', { openingHours: { ...hours, closed: [] } }, '1c').ok).toBe(true);
+    for (const closed of ['2026-12-25', ['2026-02-30'], ['2026-13-01'], ['25/12/2026'], [20261225], Array(MAX_CLOSED_DATES + 1).fill('2026-12-25')]) {
+      refusedAs(ok('ring_all', { openingHours: { ...hours, closed } }, '1c'), 'invalid_params', 'params.openingHours');
+    }
   });
 
   test('a destination before release 1c is not available', () => {
