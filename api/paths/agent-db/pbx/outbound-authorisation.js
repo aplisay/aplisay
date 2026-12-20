@@ -1,6 +1,6 @@
 import { PhoneNumber } from '../../../../lib/database.js';
 import { authoriseOutboundDestination } from '../../../../lib/outbound-authorisation.js';
-import { lineOfEndpoint } from '../../../../lib/pbx/resolve.js';
+import { callingLine, namesALine } from '../../../../lib/pbx/resolve.js';
 import { heldNumbersStayInside } from '../../../../lib/pbx/release.js';
 import { listedShortCode } from '../../../../lib/pbx/short-codes.js';
 import { authoriseShortCode } from '../../../../lib/pbx/short-code-authorisation.js';
@@ -16,23 +16,24 @@ import { authoriseShortCode } from '../../../../lib/pbx/short-code-authorisation
  */
 export default function (logger) {
   const authorise = async (req, res) => {
-    const { fromEndpoint, calledId } = req.body || {};
+    const { calledId } = req.body || {};
     let { organisationId } = req.body || {};
+    const fromALine = namesALine(req.body);
     // Cleaned once, so the trunk lookup and the rules on the number read the same thing.
     const presentNumber = String(req.body?.presentNumber ?? '').trim() || null;
     try {
       if (!calledId || typeof calledId !== 'string') {
         return res.status(400).send({ error: 'calledId is required' });
       }
-      if (fromEndpoint) {
-        const line = await lineOfEndpoint(fromEndpoint);
-        if (!line) return res.send({ allowed: false, code: 'line_not_found', reason: 'no line has that SIP username' });
+      if (fromALine) {
+        const line = await callingLine(req.body);
+        if (!line) return res.send({ allowed: false, code: 'line_not_found', reason: 'no line is known by that SIP username, or by that line and phone' });
         organisationId = line.organisationId;
       }
-      if (!organisationId) return res.status(400).send({ error: 'fromEndpoint or organisationId is required' });
+      if (!organisationId) return res.status(400).send({ error: 'fromEndpoint, fromLine and fromPhone, or organisationId is required' });
 
       // Only a line dials a short code. A leg with no line is an outside number rung for a call in.
-      const shortCode = fromEndpoint ? listedShortCode(calledId) : null;
+      const shortCode = fromALine ? listedShortCode(calledId) : null;
       if (shortCode) {
         const decision = await authoriseShortCode({ organisationId, shortCode, presentNumber });
         logger.info({ calledId, organisationId, code: decision.code, trunkId: decision.trunkId }, 'phone system short code leg');
@@ -76,7 +77,9 @@ export default function (logger) {
             properties: {
               calledId: { type: 'string', description: 'The destination number, or from a line a short code. A short code listed in `PBX_SHORT_CODES` is allowed with the code `short_code` and a `shortCode` object (`code`, `dial`), on the trunk named by `PBX_SHORT_CODE_TRUNK` or else the trunk of the number shown. The outbound policy counts it but never refuses it. It is refused with `phone_system_disabled`, `no_caller_id` when the line shows no number of the organisation, or `short_code_no_trunk`.' },
               fromEndpoint: { type: 'string', nullable: true, description: 'The SIP username of the line that is calling.' },
-              organisationId: { type: 'string', nullable: true, description: 'For a leg with no line. Ignored when fromEndpoint is given.' },
+              fromLine: { type: 'string', nullable: true, description: 'For a line with no SIP account, such as a browser phone\'s: the id of the line that is calling. Given with `fromPhone`. A line that is not on that phone, or a phone that is removed or is not a browser phone, is refused with `line_not_found`. Ignored when fromEndpoint is given.' },
+              fromPhone: { type: 'string', nullable: true, description: 'The id of the phone of `fromLine`.' },
+              organisationId: { type: 'string', nullable: true, description: 'For a leg with no line. Ignored when a line is given.' },
               presentNumber: {
                 type: 'string',
                 nullable: true,

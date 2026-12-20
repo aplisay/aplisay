@@ -238,6 +238,29 @@ function init(app, logger) {
       return;
     }
 
+    // appedge, the public service that holds the sockets of phone clients,
+    // gets its own token for /api/agent-db/pbx/app. It faces the internet, so
+    // its token opens nothing else, and the call control token does not open
+    // these paths. With no token set the paths are closed.
+    const isAppEdgePath = /^\/api\/agent-db\/pbx\/app(\/|$)/i.test(req.path);
+    const appedgeToken = process.env.APPEDGE_SHARED_TOKEN;
+    const presentedAppEdge = req.headers['x-appedge-token'];
+    if (isAppEdgePath || presentedAppEdge) {
+      if (!isAppEdgePath || !appedgeToken || !presentedAppEdge || !tokensMatch(presentedAppEdge, appedgeToken)) {
+        res.status(403).json({ message: 'Forbidden: these routes take the appedge token only' });
+        return;
+      }
+      res.locals.user = {
+        id: 'appedge',
+        user_id: 'appedge',
+        name: 'App edge (internal)',
+        isAppEdge: true
+      };
+      res.locals.user.sql = { where: { userId: 'system' } };
+      next();
+      return;
+    }
+
     // Call control gets its own token and its own paths. It decides routing
     // for every organisation, so a worker's shared token must not open these
     // paths, and this token opens nothing else. With no token set the paths

@@ -5,7 +5,7 @@ This page describes the part of the API that lets desk phones register to the pl
 ## What is here today
 
 - **The directory.** People, teams and services, and their extensions. Every organisation has one.
-- **Phones.** Desk phones and outside numbers such as mobiles, and the people each one rings for.
+- **Phones.** Desk phones, browser phones and outside numbers such as mobiles, and the people each one rings for.
 - **Lines.** The keys of a desk phone, worked out by the platform. Each line has its own SIP account.
 - **Number routing.** A number can ring an extension in place of an agent.
 - **Internal routes for call control.** A separate service decides what each call does by asking this API. For a call that belongs to an agent, the answer names the agent.
@@ -18,7 +18,7 @@ Not here yet: the service that carries the calls, phone provisioning, queues, ag
 | Switch | Where | What it does |
 |---|---|---|
 | The `phoneSystem` capability | `PUT /organisations/{id}/capabilities` with `{ "capabilities": ["phoneSystem"] }`. Needs `organisation:setCapabilities`: a platform operator for any organisation, or a brand's service key for the organisations of its brand. A new organisation starts with its brand's defaults (see below) | Switches the phone system on for one organisation. Without it every phone system request answers 403 with code `phone_system_disabled` |
-| `PBX_RELEASE` | An environment variable of the API server | Which extension types and phone kinds the deployment accepts. Unset means `1`: types `connection` and `ring_all`, phones `deskphone` and `external`. `1c` adds types `hunt` and `forward`, opening hours, and where a call goes (see [Hunt groups, forwards and opening hours](#hunt-groups-forwards-and-opening-hours)). `GET /me` gives what is accepted, in `phoneSystemRelease` |
+| `PBX_RELEASE` | An environment variable of the API server | Which extension types and phone kinds the deployment accepts. Unset means `1`: types `connection` and `ring_all`, phones `deskphone` and `external`. `1c` adds types `hunt` and `forward`, opening hours, and where a call goes (see [Hunt groups, forwards and opening hours](#hunt-groups-forwards-and-opening-hours)). `2` adds type `agent`, agents as destinations and whether people are free. `2b` adds phones of kind `browser` (see [Browser phones](#browser-phones)). `GET /me` gives what is accepted, in `phoneSystemRelease` |
 
 A second capability, `phoneRedirect`, lets an organisation's desk phones be bound in the vendor's redirect service (see [phone-provisioning.md](phone-provisioning.md)). Only a platform operator gives or takes it.
 
@@ -207,11 +207,14 @@ After an upgrade from a version that stored line passwords, `tools/agent-admin.j
 | `PBX_LINE_PASSWORD_RESET` | `true` lets an admin reset a line's SIP password and read the new one once. Unset means off |
 | `PROV_PUBLIC_URL` | The https address desk phones fetch their settings from. See [phone-provisioning.md](phone-provisioning.md) for the other `PROV_*` settings |
 | `CALLCTL_SHARED_TOKEN` | The token call control sends as `x-callctl-token` |
+| `APPEDGE_SHARED_TOKEN` | The token appedge sends as `x-appedge-token`. See [Browser phones](#browser-phones). Unset means its routes are closed |
 | `PBX_SHORT_CODES` | The UK short codes a desk phone may call, such as `101,111`. See [Short codes](#short-codes). Unset means off |
 | `PBX_SHORT_CODE_TRUNK` | The trunk every short code goes out on. Unset means the trunk of the number the line shows |
 | `PBX_EMERGENCY_STAND_IN` | Digits that get the plan for 999. See [The emergency stand-in](#the-emergency-stand-in). Unset means off |
 | `SIPEDGE_LOCKOUT_TOKEN` | The token the SIP edge sends as `x-sipedge-token`. See [Line alarms](#line-alarms). Unset means the route is closed |
 | `PBX_LOCKOUT_KEEP_DAYS` | Days an alarm row is kept. Default 90 |
+| `APPEDGE_PUBLIC_URL` | The https address browser phones connect to. See [Browser phones](#browser-phones). Unset means no browser phone token is given |
+| `BROWSER_PHONE_TOKEN_SECRET` | The key browser phone tokens are signed with, at least 32 bytes. Unset means no browser phone token is given or accepted |
 
 ## Line alarms
 
@@ -251,23 +254,60 @@ If the send fails it is tried again after a minute, then 2, 4 and 8 minutes, up 
 
 **Deploying it.** Schema 85 (`tools/agent-admin.js upgrade-db`), which also adds a partial index on `device_fetch_logs` for the sweep, then a restart. Until then the route answers 503 and the edge keeps its rows. Then set `SIPEDGE_LOCKOUT_TOKEN` here and the same token, with `SIPEDGE_LOCKOUT_URL` pointing at the route, in sipedge's settings.
 
+## Browser phones
+
+From `PBX_RELEASE=2b`. A browser phone (`kind: "browser"`) is a web page that rings and makes calls as one person. Its lines are worked out as a desk phone's are, from the people it rings for, and they have no SIP account. The page holds a socket to a separate service, appedge. appedge checks the page's token with this server and passes the calls on to call control.
+
+**The token.** The web app's server asks `POST /phones/{phoneId}/browser-token` with the signed-in user's own credentials. It needs `phone:read`.
+
+```json
+{
+  "token": "bp1.eyJwaG9uZSI6Ij...",
+  "expires": 1797532161997,
+  "device": "0b9a3c51-4c1e-4f0e-9d7a-3b8f6a1d2e4c",
+  "server": "https://phone.example.net",
+  "person": { "id": "6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c", "name": "Priya Nair" },
+  "organisation": { "name": "Example Ltd" }
+}
+```
+
+- Only the phone's person gets a token: the first person the phone rings for, when that entry is linked to the caller's login. The token rings and makes calls as that person, so an admin does not get one for another person's phone (403 `not_your_phone`).
+- The token lasts an hour. `expires` is in ms since 1970. Ask again for a new one.
+- `device` is the phone id. A browser phone is one device.
+- `server` is `APPEDGE_PUBLIC_URL`, the https address the page connects to.
+- Refusals: 404 for a phone that is not in the caller's organisation or was removed, 409 `not_a_browser_phone`, 409 `phone_kind_not_available` before `2b`, 403 `phone_system_disabled`, 403 `organisation_deactivated`, and 503 `browser_phones_not_configured` when `APPEDGE_PUBLIC_URL` or `BROWSER_PHONE_TOKEN_SECRET` is not set, or the secret is shorter than 32 bytes.
+- The form is `bp1.<claims>.<mac>`. The claims are base64url JSON: the phone, the organisation, the person, the user, the expiry and a random nonce. Anyone who holds the token can read them. The mac is base64url HMAC-SHA256 over `bp1.<claims>`, with `BROWSER_PHONE_TOKEN_SECRET`. A new secret ends every token in use. This server never logs a token: treat it as a password.
+
+**Calls from a browser phone.** A browser phone's line has no SIP username, so call control names it by its line id and its phone id: `fromLine` and `fromPhone`, given together, in place of `fromEndpoint`. `resolve` takes them for kinds `dialled` and `extension`, and `outbound-authorisation` takes them as it takes `fromEndpoint`. The line id comes from the page, so the line must be on that phone, and the phone must be a browser phone that is not removed. Otherwise the line is not known: `dialled` is refused with `line_not_found`, `outbound-authorisation` answers `{ "allowed": false, "code": "line_not_found" }`, and `extension` leaves the caller's line out. When both forms come, `fromEndpoint` is used.
+
+**What appedge asks.** appedge asks this server about a device under `/api/agent-db/pbx/app`, with `x-appedge-token` (`APPEDGE_SHARED_TOKEN`). That token opens nothing else. A refusal is a status with `{ "error", "code" }`.
+
+| Route | Use |
+|---|---|
+| `POST /agent-db/pbx/app/check-device` | The body is `{ "token": "bp1..." }`. The answer names the device: `{ "device", "phone", "person", "organisation", "brand", "kind": "browser", "platform": "browser" }`. `device` and `phone` are the phone id, `person` the directory entry id of the phone's person, and `brand` the organisation's brand, left out when it has none. 401 `unknown_token` for a token that is not ours, `expired` for one that has run out |
+| `GET /agent-db/pbx/app/devices/{id}/profile` | What the page is told when it connects: `{ "person": { "id", "name" }, "lines": [{ "id", "label", "number", "extension" }], "status": { "set": "available" }, "emergency": { "numbers": ["999", "112"], "test" } }`. The lines are in key order, as on any phone: the person's own extension, then shared ones, then the overflow line. `number` is the number the line shows on a call out, and `extension` the line's extension. Each is left out when there is none. `test` is `PBX_EMERGENCY_STAND_IN`, left out when it is not set. 404 `no_device` for an id that is no phone |
+
+Both answer 403 `removed` for a phone that was removed or is not a browser phone; whose person is gone, has no login, or whose login is not active; whose organisation lost the phone system or is deactivated; and on a server before `2b`. `check-device` also answers 403 `removed` when the phone now rings for another person than the one the token was made for. appedge asks for the profile each time a page connects.
+
 ## Internal routes for call control
 
 These are under `/api/agent-db/pbx`. They take `x-callctl-token` only. The workers' `x-shared-token` does not open them, and the call control token opens nothing else. With `CALLCTL_SHARED_TOKEN` unset they are closed.
 
 | Route | Use |
 |---|---|
-| `POST /agent-db/pbx/resolve` | What should this call do? The body is `{ callId, request }`. `request.kind` is `number` (a call in on a trunk: `calledNumber`, `trunkId`, `callerId`), `registration` (a call in from a registration: `registrationId`, `calledNumber`, `callerId`), `dialled` (digits from a line: `fromEndpoint`, `digits`), `extension` or `line` (follow-ups about a call in progress), or `agentTarget` (where a transfer goes for an agent on a call that call control keeps: `organisationId`, `instanceId`, `target`, `callerId`, `calledNumber`, `hop`) |
+| `POST /agent-db/pbx/resolve` | What should this call do? The body is `{ callId, request }`. `request.kind` is `number` (a call in on a trunk: `calledNumber`, `trunkId`, `callerId`), `registration` (a call in from a registration: `registrationId`, `calledNumber`, `callerId`), `dialled` (digits from a line: `fromEndpoint`, or `fromLine` and `fromPhone` for a browser phone, and `digits`), `extension` or `line` (follow-ups about a call in progress), or `agentTarget` (where a transfer goes for an agent on a call that call control keeps: `organisationId`, `instanceId`, `target`, `callerId`, `calledNumber`, `hop`) |
 | `POST /agent-db/pbx/outbound-authorisation` | May this leg to an outside number be placed? The same policy the agent workers use. The caller must fail closed |
 | `POST /agent-db/pbx/calls` | Record a call, or an answered leg of one (`parentId`). The caller chooses the id, so a write sent twice is one row |
 | `POST /agent-db/pbx/calls/{callId}/events` | Things that happened on a call and are not rows of their own, such as a phone that rang and was not answered. An outside leg that was not answered or not dialled gives back its place in the organisation's calls in progress ([outbound call authorisation](outbound-call-authorisation.md#the-organisations-outbound-policy)) |
 | `POST /agent-db/pbx/calls/{callId}/end` | The call or leg has ended. It writes the call's usage. Any end may carry `transcribedMs`. A second end of the call itself, sent once its recording is stored, carries `recordedMs` ([billing](billing-calls-from-usage.md#the-phone-system)) |
 | `PUT /agent-db/pbx/calls/{callId}/recording` | The call's recording is finished and in the recording store. See [the recording of a call](#the-recording-of-a-call) |
 | `POST /agent-db/pbx/calls/{callId}/transcript` | What the parties of a call said. See [the transcript of a call](#the-transcript-of-a-call) |
-| `GET /agent-db/pbx/lines` | Every desk phone line with the number it shows. See [the list of lines](#the-list-of-lines) |
+| `GET /agent-db/pbx/lines` | Every desk phone and browser phone line with the number it shows. See [the list of lines](#the-list-of-lines) |
 | `POST /agent-db/pbx/resync/claim` | Which desk phones should be told to fetch their settings? The request may be held open. See [phone provisioning](phone-provisioning.md#telling-a-phone-that-its-settings-changed) |
 
 `POST /agent-db/pbx/lockouts` is under the same path but takes the SIP edge's `x-sipedge-token` only, and that token opens nothing else. See [Line alarms](#line-alarms).
+
+The routes under `/agent-db/pbx/app` are under the same path too, but take appedge's `x-appedge-token` only. That token opens nothing else, and the call control token does not open them. See [Browser phones](#browser-phones).
 
 `resolve` always answers 200 with a plan for a request it could decide. `action` is one of:
 
@@ -287,7 +327,7 @@ The plan applies what the directory knows: members, phones, lines, do-not-ring r
 
 An outside leg of a ring step, such as a person's mobile, has two numbers. `presentNumber` is the number to show: the caller's for a call in from outside, unless the phone is set to show the extension's. `fallbackPresentNumber` is the extension's own number: call control asks the outbound authorisation about that one, and shows it if the carrier refuses the caller's. An extension with no number to show has no number of its own. For a call that came in on a number (`kind: "number"`), the plan then gives the number the call came in on, in both places where it would give the extension's. For any other call to such an extension, `fallbackPresentNumber` is null.
 
-A request with `kind: "extension"` asks again for a call that call control already holds, after an extension's `noAnswer` named another extension. It names the organisation and the extension, with `callerId`, `hop`, and two fields that keep the caller as the first plan had it: `calledNumber`, the number a call from outside came in on, and `fromEndpoint`, the line a call from a phone was dialled on. With `fromEndpoint`, the plan's `caller` and `from` are those of that line, its phone does not ring, and an outside leg shows the extension's number. A line of another organisation is ignored.
+A request with `kind: "extension"` asks again for a call that call control already holds, after an extension's `noAnswer` named another extension. It names the organisation and the extension, with `callerId`, `hop`, and two fields that keep the caller as the first plan had it: `calledNumber`, the number a call from outside came in on, and `fromEndpoint`, the line a call from a phone was dialled on (`fromLine` and `fromPhone` for a browser phone). With the line, the plan's `caller` and `from` are those of that line, its phone does not ring, and an outside leg shows the extension's number. A line of another organisation is ignored.
 
 Every plan for digits dialled on a line has a `from` block: the line, its phone, the extension it calls as, and `from.presentNumber`, the number that line shows on a call out. It is there for an internal call too, so call control can keep it for an emergency call it has to place with no plan. It is null when the line has no number to show.
 
@@ -385,13 +425,16 @@ Each side has its own call record, in its own organisation. Call control records
 
 ### The list of lines
 
-`GET /agent-db/pbx/lines` gives every desk phone line with the number it shows on a call out. Call control reads it when it starts and every few minutes, and keeps the number of each line. An emergency call that it has to place with no plan then still shows a number, also from a line that has made no call since call control started.
+`GET /agent-db/pbx/lines` gives every line of a desk phone or browser phone with the number it shows on a call out. Call control reads it when it starts and every few minutes, and keeps the number of each line. An emergency call that it has to place with no plan then still shows a number, also from a line that has made no call since call control started.
 
 ```json
 {
   "lines": [
     {
       "username": "l4f1c9e2a7b3d5e6f8a0",
+      "line": "...",
+      "phone": "...",
+      "phoneKind": "deskphone",
       "organisationId": "0d8f4171-54c3-45b4-8d5e-87e84b98c324",
       "from": { "lineId": "...", "lineNumber": 100012, "phoneId": "...", "extensionId": "...", "extensionNumber": "201", "presentNumber": "+442079460820" },
       "caller": { "number": "201", "display": "Priya N. 201", "internal": true }
@@ -401,9 +444,10 @@ Each side has its own call record, in its own organisation. Call control records
 }
 ```
 
-- `username` is the SIP username of the line's account: what `resolve` takes as `fromEndpoint`.
+- `username` is the SIP username of the line's account: what `resolve` takes as `fromEndpoint`. A browser phone's line has no SIP account and no `username`.
+- `line` and `phone` are the ids of the line and its phone: what `resolve` takes as `fromLine` and `fromPhone`. `phoneKind` is the kind of the phone, `deskphone` or `browser`.
 - `from` and `caller` are the blocks that a plan for a call from that line carries. `from.presentNumber` is null when the line has no number to show.
-- A phone with no SIP account, such as a browser phone or a mobile, has no line here.
+- An outside number, such as a mobile, has no line here.
 - An organisation's lines are listed whatever its switches: also with the phone system off, a charge unpaid, or the organisation deactivated. An emergency plan is still given for those lines.
 - The state of a number's emergency address record is not here. The plan for the call gives it.
 
