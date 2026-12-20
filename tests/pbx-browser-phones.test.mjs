@@ -1,0 +1,271 @@
+/**
+ * Browser phones through the real routes and the test database: the token
+ * the web app's server asks for.
+ */
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import express from 'express';
+import openapi from 'express-openapi';
+import request from 'supertest';
+import yaml from 'js-yaml';
+import {
+  setupRealDatabase, teardownRealDatabase, Organisation, User, PhoneNumber, PhoneRegistration,
+} from './setup/database-test-wrapper.js';
+import { checkBrowserToken } from '../lib/pbx/browser-phone-token.js';
+
+const log = { info() {}, warn() {}, error() {}, debug() {}, child() { return this; } };
+const REALM = 'sip.phones.test.example';
+const TRUNK = `browser-trunk-${randomUUID().slice(0, 8)}`;
+const SECRET = `browser-secret-${randomUUID()}`;
+const SERVER = 'https://phone.example.test';
+
+const listen = async (app) => {
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  return server;
+};
+
+describe('browser phones', () => {
+  let server;
+  let db;
+  let savedEnv;
+  const users = {};
+  const orgs = {};
+  const made = {};
+  const stamp = String(Date.now()).slice(-6);
+  const ddi = (n) => `4420796${stamp.slice(0, 2)}${String(n).padStart(3, '0')}`;
+  const mac = (n) => `000413${stamp.slice(-4)}${String(n).padStart(2, '0')}`;
+
+  const call = (method) => (user, path, body) => {
+    const req = request(server)[method](`/api${path}`).set('x-test-user', user);
+    return body === undefined ? req : req.send(body);
+  };
+  const get = call('get');
+  const post = call('post');
+  const put = call('put');
+  const del = call('delete');
+  const ok = async (pending, status = 200) => {
+    const res = await pending;
+    if (res.status !== status) throw new Error(`expected ${status}, got ${res.status}: ${JSON.stringify(res.body)}`);
+    return res.body;
+  };
+  const refused = async (pending) => {
+    const res = await pending;
+    return { status: res.status, code: res.body?.code };
+  };
+  /** Run with some settings changed, and put them back after. */
+  async function withEnv(changes, fn) {
+    const before = Object.fromEntries(Object.keys(changes).map((name) => [name, process.env[name]]));
+    const set = (values) => {
+      for (const [name, value] of Object.entries(values)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    };
+    set(changes);
+    try {
+      return await fn();
+    } finally {
+      set(before);
+    }
+  }
+
+  const login = async (key, organisationId, role) => {
+    const id = `browser-${key}-${stamp}-${randomUUID().slice(0, 8)}`;
+    await User.create({ id, organisationId, name: key, email: `${id}@browser.example.com`, role, status: 'active' });
+    users[key] = { id, organisationId, role };
+    return id;
+  };
+  const person = async (owner, name, number, loginUserId) => {
+    const { entry } = await ok(post(owner, '/directory/entries', { kind: 'person', name, ...(loginUserId ? { loginUserId } : {}) }), 201);
+    const { extension } = await ok(post(owner, '/directory/extensions', { number, type: 'ring_all', entryId: entry.id }), 201);
+    return { entry, extension };
+  };
+  const browserPhone = async (owner, label, people) => (await ok(post(owner, '/phones', { kind: 'browser', label, people }), 201)).phone;
+  const tokenFor = (user, phoneId) => post(user, `/phones/${phoneId}/browser-token`);
+
+  beforeAll(async () => {
+    savedEnv = { ...process.env };
+    process.env.PBX_REGISTRAR_DOMAIN = REALM;
+    process.env.PBX_RELEASE = '2b';
+    process.env.BROWSER_PHONE_TOKEN_SECRET = SECRET;
+    process.env.APPEDGE_PUBLIC_URL = SERVER;
+    await setupRealDatabase();
+    db = await import('../lib/database.js');
+
+    const newOrg = async (name) => {
+      const id = randomUUID();
+      await Organisation.create({ id, name, capabilities: ['phoneSystem'] });
+      return id;
+    };
+    orgs.a = await newOrg('Browser phone test A');
+    orgs.b = await newOrg('Browser phone test B');
+    users.ownerA = { id: `owner-a-${stamp}`, organisationId: orgs.a, role: 'owner' };
+    users.ownerB = { id: `owner-b-${stamp}`, organisationId: orgs.b, role: 'owner' };
+    users.operator = { id: `operator-${stamp}`, organisationId: null, role: 'superAdmin' };
+    users.system = { id: 'system', isSystem: true };
+    await login('priya', orgs.a, 'member');
+    await login('rob', orgs.a, 'member');
+    await login('adminA', orgs.a, 'orgAdmin');
+    await login('bea', orgs.b, 'member');
+    await db.Trunk.create({ id: TRUNK, name: 'Browser phone test trunk', handler: 'livekit' });
+    for (const n of [1, 2]) await PhoneNumber.create({ number: ddi(n), handler: 'livekit', organisationId: orgs.a, aplisayId: TRUNK });
+
+    const app = express();
+    app.use(express.json());
+    app.use((req, res, next) => {
+      req.log = log;
+      res.locals.user = users[req.headers['x-test-user']];
+      next();
+    });
+    // express-openapi imports every route file at once, which jest's module
+    // loader cannot do for files that share imports. Load them one by one first.
+    const routeFiles = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((item) => {
+      const path = `${dir}/${item.name}`;
+      if (item.isDirectory()) return routeFiles(path);
+      return item.name.endsWith('.js') ? [path] : [];
+    });
+    for (const top of ['directory', 'phones', 'phone-endpoints', 'organisations', 'agent-db/pbx']) {
+      const files = [...(fs.existsSync(`./api/paths/${top}.js`) ? [`./api/paths/${top}.js`] : []), ...routeFiles(`./api/paths/${top}`)];
+      for (const file of files) await import(`.${file}`);
+    }
+    await openapi.initialize({
+      app,
+      apiDoc: yaml.load(fs.readFileSync('./api/api-doc.yaml', 'utf8')),
+      dependencies: { logger: log, voices: {}, wsServer: {} },
+      paths: './api/paths',
+      routesGlob: '{directory,phones,phone-endpoints,organisations,agent-db/pbx}{.js,/**/*.js}',
+      promiseMode: true,
+      errorMiddleware: (err, req, res, next) => res.status(err.status || 500).json(err),
+    });
+    server = await listen(app);
+
+    made.priya = await person('ownerA', 'Priya Nair', '231', users.priya.id);
+    made.rob = await person('ownerA', 'Rob Parkinson', '230', users.rob.id);
+    made.sales = (await ok(post('ownerA', '/directory/entries', { kind: 'team', name: 'Sales' }), 201)).entry;
+    made.salesExtension = (await ok(post('ownerA', '/directory/extensions', {
+      number: '250', type: 'ring_all', entryId: made.sales.id, members: [made.priya.entry.id],
+    }), 201)).extension;
+    await ok(put('ownerA', `/phone-endpoints/${ddi(1)}`, { extensionId: made.priya.extension.id }));
+    made.priyaBrowser = await browserPhone('ownerA', 'Priya browser', [made.priya.entry.id]);
+    made.robBrowser = await browserPhone('ownerA', 'Rob browser', [made.rob.entry.id]);
+    made.priyaDesk = (await ok(post('ownerA', '/phones', {
+      kind: 'deskphone', mac: mac(1), model: '710', label: 'Priya desk', people: [made.priya.entry.id],
+    }), 201)).phone;
+    made.bea = await person('ownerB', 'Bea Okafor', '330', users.bea.id);
+    made.beaBrowser = await browserPhone('ownerB', 'Bea browser', [made.bea.entry.id]);
+  }, 120000);
+
+  afterAll(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    const ids = Object.values(orgs);
+    const where = { organisationId: ids };
+    // Foreign keys between these tables do not cascade, so clear them in order.
+    for (const model of ['CallEvent', 'Line', 'PhoneChange', 'PhonePerson', 'PhoneRule', 'Phone', 'Device', 'ExtensionMember']) {
+      await db[model].destroy({ where });
+    }
+    await PhoneNumber.destroy({ where });
+    await PhoneRegistration.destroy({ where });
+    await db.Extension.destroy({ where });
+    await db.DirectoryEntry.destroy({ where });
+    await User.destroy({ where });
+    await db.Trunk.destroy({ where: { id: TRUNK } });
+    await Organisation.destroy({ where: { id: ids } });
+    process.env = savedEnv;
+    await teardownRealDatabase();
+  }, 60000);
+
+  test('a browser phone has lines and no SIP account', async () => {
+    expect(made.priyaBrowser.lines.map((line) => [line.kind, line.number])).toEqual([['extension', '231'], ['extension', '250']]);
+    const rows = await db.Line.findAll({ where: { phoneId: made.priyaBrowser.id } });
+    expect(rows.map((row) => row.endpointId)).toEqual([null, null]);
+  });
+
+  test('the phones list takes kind browser', async () => {
+    const { phones } = await ok(get('ownerA', '/phones?kind=browser'));
+    expect(phones.map((phone) => phone.label).sort()).toEqual(['Priya browser', 'Rob browser']);
+  });
+
+  describe('the token for the web app', () => {
+    test('is given to the person the phone rings for', async () => {
+      const before = Date.now();
+      const res = await tokenFor('priya', made.priyaBrowser.id);
+      expect(res.status).toBe(200);
+      expect(res.headers['cache-control']).toBe('no-store');
+      const { token, expires, ...rest } = res.body;
+      expect(rest).toEqual({
+        device: made.priyaBrowser.id,
+        server: SERVER,
+        person: { id: made.priya.entry.id, name: 'Priya Nair' },
+        organisation: { name: 'Browser phone test A' },
+      });
+      expect(expires).toBeGreaterThanOrEqual(before + 3600 * 1000);
+      expect(expires).toBeLessThanOrEqual(Date.now() + 3600 * 1000);
+      expect(token).toMatch(/^bp1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/);
+      expect(checkBrowserToken(token)).toEqual({
+        ok: true, phoneId: made.priyaBrowser.id, organisationId: orgs.a, entryId: made.priya.entry.id, userId: users.priya.id, expires,
+      });
+    });
+
+    test('is not given to anyone else, an admin included', async () => {
+      const cases = {
+        'another person of the organisation': await refused(tokenFor('rob', made.priyaBrowser.id)),
+        'an admin of the organisation': await refused(tokenFor('adminA', made.priyaBrowser.id)),
+        'its owner, with no person': await refused(tokenFor('ownerA', made.priyaBrowser.id)),
+        'a platform operator': await refused(post('operator', `/phones/${made.priyaBrowser.id}/browser-token?organisationId=${orgs.a}`)),
+        'the system': await refused(post('system', `/phones/${made.priyaBrowser.id}/browser-token?organisationId=${orgs.a}`)),
+        'a person of another organisation': await refused(tokenFor('bea', made.priyaBrowser.id)),
+      };
+      expect(cases).toEqual({
+        'another person of the organisation': { status: 403, code: 'not_your_phone' },
+        'an admin of the organisation': { status: 403, code: 'not_your_phone' },
+        'its owner, with no person': { status: 403, code: 'not_your_phone' },
+        'a platform operator': { status: 403, code: 'not_your_phone' },
+        'the system': { status: 403, code: 'not_your_phone' },
+        'a person of another organisation': { status: 404, code: 'not_found' },
+      });
+    });
+
+    test('is only for a browser phone that is there', async () => {
+      const spare = await browserPhone('ownerA', 'Spare browser', [made.priya.entry.id]);
+      await ok(del('ownerA', `/phones/${spare.id}`));
+      expect({
+        desk: await refused(tokenFor('priya', made.priyaDesk.id)),
+        removed: await refused(tokenFor('priya', spare.id)),
+        unknown: await refused(tokenFor('priya', randomUUID())),
+      }).toEqual({
+        desk: { status: 409, code: 'not_a_browser_phone' },
+        removed: { status: 404, code: 'not_found' },
+        unknown: { status: 404, code: 'not_found' },
+      });
+    });
+
+    test('is not given before release 2b, or without its settings', async () => {
+      const ask = () => refused(tokenFor('priya', made.priyaBrowser.id));
+      expect(await withEnv({ PBX_RELEASE: '2' }, ask)).toEqual({ status: 409, code: 'phone_kind_not_available' });
+      const notSetUp = { status: 503, code: 'browser_phones_not_configured' };
+      expect(await withEnv({ BROWSER_PHONE_TOKEN_SECRET: undefined }, ask)).toEqual(notSetUp);
+      expect(await withEnv({ BROWSER_PHONE_TOKEN_SECRET: 'k'.repeat(31) }, ask)).toEqual(notSetUp);
+      expect(await withEnv({ APPEDGE_PUBLIC_URL: undefined }, ask)).toEqual(notSetUp);
+      expect(await withEnv({ APPEDGE_PUBLIC_URL: ' ' }, ask)).toEqual(notSetUp);
+      expect((await tokenFor('priya', made.priyaBrowser.id)).status).toBe(200);
+    });
+
+    test('is not given when the organisation has no phone system, or its phones are stopped', async () => {
+      const ask = () => refused(tokenFor('priya', made.priyaBrowser.id));
+      await Organisation.update({ capabilities: [] }, { where: { id: orgs.a } });
+      try {
+        expect(await ask()).toEqual({ status: 403, code: 'phone_system_disabled' });
+      } finally {
+        await Organisation.update({ capabilities: ['phoneSystem'] }, { where: { id: orgs.a } });
+      }
+      await Organisation.update({ status: 'deactivated' }, { where: { id: orgs.a } });
+      try {
+        expect(await ask()).toEqual({ status: 403, code: 'organisation_deactivated' });
+      } finally {
+        await Organisation.update({ status: 'active' }, { where: { id: orgs.a } });
+      }
+      expect((await tokenFor('priya', made.priyaBrowser.id)).status).toBe(200);
+    });
+  });
+});

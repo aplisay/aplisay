@@ -5,7 +5,7 @@ This page describes the part of the API that lets desk phones register to the pl
 ## What is here today
 
 - **The directory.** People, teams and services, and their extensions. Every organisation has one.
-- **Phones.** Desk phones and outside numbers such as mobiles, and the people each one rings for.
+- **Phones.** Desk phones, browser phones and outside numbers such as mobiles, and the people each one rings for.
 - **Lines.** The keys of a desk phone, worked out by the platform. Each line has its own SIP account.
 - **Number routing.** A number can ring an extension in place of an agent.
 - **Internal routes for call control.** A separate service decides what each call does by asking this API. For a call that belongs to an agent, the answer names the agent.
@@ -212,6 +212,8 @@ After an upgrade from a version that stored line passwords, `tools/agent-admin.j
 | `PBX_EMERGENCY_STAND_IN` | Digits that get the plan for 999. See [The emergency stand-in](#the-emergency-stand-in). Unset means off |
 | `SIPEDGE_LOCKOUT_TOKEN` | The token the SIP edge sends as `x-sipedge-token`. See [Line alarms](#line-alarms). Unset means the route is closed |
 | `PBX_LOCKOUT_KEEP_DAYS` | Days an alarm row is kept. Default 90 |
+| `APPEDGE_PUBLIC_URL` | The https address browser phones connect to. See [Browser phones](#browser-phones). Unset means no browser phone token is given |
+| `BROWSER_PHONE_TOKEN_SECRET` | The key browser phone tokens are signed with, at least 32 bytes. Unset means no browser phone token is given or accepted |
 
 ## Line alarms
 
@@ -250,6 +252,30 @@ If the send fails it is tried again after a minute, then 2, 4 and 8 minutes, up 
 **Keeping the rows.** Rows are kept `PBX_LOCKOUT_KEEP_DAYS` days. `POST /api/agent-db/phone-alarms` (internal, `x-shared-token`) does one slice: it turns `wrong_device` fetches of the last two days into rows and alarms, raises the alarm of any row whose alarm was never decided (the server stopped, or the decision failed, after the row was kept), tries failed alarms again, and deletes rows past their time, at most `limit` (200) of each. A row the once-a-day rule or the limit of five left out is decided, and never raised later. It answers `done: false` while there is more: call it again. Run it every few minutes. Erasing a call does not touch these rows: they name lines, not calls.
 
 **Deploying it.** Schema 85 (`tools/agent-admin.js upgrade-db`), which also adds a partial index on `device_fetch_logs` for the sweep, then a restart. Until then the route answers 503 and the edge keeps its rows. Then set `SIPEDGE_LOCKOUT_TOKEN` here and the same token, with `SIPEDGE_LOCKOUT_URL` pointing at the route, in sipedge's settings.
+
+## Browser phones
+
+From `PBX_RELEASE=2b`. A browser phone (`kind: "browser"`) is a web page that rings and makes calls as one person. Its lines are worked out as a desk phone's are, from the people it rings for, and they have no SIP account. The page holds a socket to a separate service, appedge. appedge checks the page's token with this server and passes the calls on to call control.
+
+**The token.** The web app's server asks `POST /phones/{phoneId}/browser-token` with the signed-in user's own credentials. It needs `phone:read`.
+
+```json
+{
+  "token": "bp1.eyJwaG9uZSI6Ij...",
+  "expires": 1797532161997,
+  "device": "0b9a3c51-4c1e-4f0e-9d7a-3b8f6a1d2e4c",
+  "server": "https://phone.example.net",
+  "person": { "id": "6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c", "name": "Priya Nair" },
+  "organisation": { "name": "Example Ltd" }
+}
+```
+
+- Only the phone's person gets a token: the first person the phone rings for, when that entry is linked to the caller's login. The token rings and makes calls as that person, so an admin does not get one for another person's phone (403 `not_your_phone`).
+- The token lasts an hour. `expires` is in ms since 1970. Ask again for a new one.
+- `device` is the phone id. A browser phone is one device.
+- `server` is `APPEDGE_PUBLIC_URL`, the https address the page connects to.
+- Refusals: 404 for a phone that is not in the caller's organisation or was removed, 409 `not_a_browser_phone`, 409 `phone_kind_not_available` before `2b`, 403 `phone_system_disabled`, 403 `organisation_deactivated`, and 503 `browser_phones_not_configured` when `APPEDGE_PUBLIC_URL` or `BROWSER_PHONE_TOKEN_SECRET` is not set, or the secret is shorter than 32 bytes.
+- The form is `bp1.<claims>.<mac>`. The claims are base64url JSON: the phone, the organisation, the person, the user, the expiry and a random nonce. Anyone who holds the token can read them. The mac is base64url HMAC-SHA256 over `bp1.<claims>`, with `BROWSER_PHONE_TOKEN_SECRET`. A new secret ends every token in use. This server never logs a token: treat it as a password.
 
 ## Internal routes for call control
 
