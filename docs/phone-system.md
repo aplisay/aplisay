@@ -91,6 +91,8 @@ Three settings say where a call goes in place of ringing. Each is a destination:
 
 `params.openingHours` is `{ "timezone": "Europe/London", "windows": [{ "days": [1, 2, 3, 4, 5], "from": "09:00", "to": "17:30" }] }`. Day 1 is Monday. The times are wall-clock times in the zone, so a window keeps its hours when the clocks change. A window whose `to` is not after its `from` runs past midnight and belongs to the day it starts on. Not set means always open. Outside the hours with no `outOfHours`, the call rings as usual.
 
+`openingHours.closed` lists dates, such as bank holidays, as `"2026-12-25"`, up to 100 of them. On a closed date, in the schedule's zone, the extension is out of hours all day, and a window that starts on that date does not open. There is no built-in calendar: the dates are the ones you list.
+
 An extension cannot name itself as a destination, and an extension that another names cannot be deleted (`extension_is_destination`). A call that is sent on more than 5 times is refused with `too_many_hops`. A leg to an outside number, for a `forward` or a destination, passes the outbound authorisation when it is placed, as a mobile's leg does: the organisation's limits apply to it.
 
 A write is refused when it changes where calls go and:

@@ -21,6 +21,7 @@ import {
   PhoneRegistration,
 } from './setup/database-test-wrapper.js';
 import { reservedExtensions } from '../lib/pbx/reserved-extensions.js';
+import { localDate, dayBefore } from '../lib/pbx/schedule.js';
 
 // The admin tool on the test database, with an empty env file so the settings come from this process.
 const adminTool = (...args) => new Promise((resolve, reject) => {
@@ -967,6 +968,33 @@ describe('phone system directory API', () => {
         expect([refused.status, refused.body.field]).toEqual([400, 'params.stepSeconds']);
       } finally {
         await ok(patch('ownerA', `/directory/extensions/${sales}`, { type: 'ring_all', params: { ringSeconds: null } }));
+        if (saved === undefined) delete process.env.PBX_RELEASE;
+        else process.env.PBX_RELEASE = saved;
+      }
+    });
+
+    test('on a closed date a call to the extension goes where it goes out of hours', async () => {
+      const saved = process.env.PBX_RELEASE;
+      process.env.PBX_RELEASE = '1c';
+      const sales = made.sales.extension.id;
+      // Yesterday, today and tomorrow, so the test holds across midnight.
+      const today = localDate(new Date(), 'Europe/London');
+      const tomorrow = localDate(new Date(Date.now() + 86_400_000), 'Europe/London');
+      const closed = [tomorrow, today, dayBefore(today)];
+      try {
+        const { extension } = await ok(patch('ownerA', `/directory/extensions/${sales}`, { params: {
+          openingHours: { timezone: 'Europe/London', windows: [{ days: [1, 2, 3, 4, 5, 6, 7], from: '00:00', to: '00:00' }], closed },
+          outOfHours: { kind: 'external', number: '+447700900999' },
+        } }));
+        expect(extension.params.openingHours.closed).toEqual([...closed].sort());
+        const plan = await resolve({ kind: 'extension', organisationId: orgs.a, extensionId: sales, callerId: '+447700900123' });
+        expect(plan).toMatchObject({ action: 'forward', hours: { open: false }, forward: { number: '+447700900999' } });
+        const refused = await patch('ownerA', `/directory/extensions/${sales}`, { params: {
+          openingHours: { timezone: 'Europe/London', windows: [{ days: [1], from: '09:00', to: '17:00' }], closed: ['2026-13-01'] },
+        } });
+        expect([refused.status, refused.body.code, refused.body.field]).toEqual([400, 'invalid_params', 'params.openingHours']);
+      } finally {
+        await ok(patch('ownerA', `/directory/extensions/${sales}`, { params: { openingHours: null, outOfHours: null } }));
         if (saved === undefined) delete process.env.PBX_RELEASE;
         else process.env.PBX_RELEASE = saved;
       }
