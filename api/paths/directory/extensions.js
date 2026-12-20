@@ -30,7 +30,10 @@ export default function (logger) {
   create.apiDoc = {
     summary: 'Give an entry an extension.',
     description: 'A type other than `connection` needs the phone system. An extension on a person is their own extension, '
-      + 'and they become its owner.',
+      + 'and they become its owner. A type this deployment has not released is refused with 409 `extension_type_not_available` '
+      + '(`GET /me` lists the released ones). A `forward` needs `forwardTo` (`forward_to_required`), a full number '
+      + '(`invalid_phone`), and has no members (`member_not_allowed_on_type`). A destination in `params` that names the '
+      + 'extension itself, or an extension that is not a live one of this organisation, is refused with `invalid_destination`.',
     operationId: 'createDirectoryExtension',
     tags: [DIRECTORY_TAG],
     parameters: [dryRunQuery, organisationIdQuery],

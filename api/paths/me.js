@@ -1,6 +1,7 @@
 import { can, roles, actorCanGrant, effectivePermissions, statementsFor } from '../../lib/auth/permissions.js';
 import { isSuperAdmin } from '../../lib/admin-gate.js';
 import { principalBrand } from '../../lib/brands.js';
+import { releaseSummary } from '../../lib/pbx/release.js';
 
 /**
  * GET /api/me — the caller's own identity + resolved RBAC view.
@@ -36,6 +37,7 @@ export default function (logger) {
         : null,
       // The brand a service key acts for. Null for a person's session or key.
       brand: principalBrand(u),
+      phoneSystemRelease: releaseSummary(),
       role: u.role ?? null,
       status: u.status ?? null,
       // Prefer the memoised map; fall back to a live computation so principals
