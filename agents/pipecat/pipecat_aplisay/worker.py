@@ -702,6 +702,51 @@ async def dispatch(request: Request, authorization: Optional[str] = Header(defau
     raise HTTPException(status_code=400, detail=f"unknown dispatch kind {kind!r}")
 
 
+@app.post("/callctl/v1/events")
+async def callctl_events(request: Request, authorization: Optional[str] = Header(default=None)) -> JSONResponse:
+    """Events from call control for a session of a call it keeps: how a
+    transfer the agent asked for went. A session this worker no longer has
+    gets 200 too, so call control does not send the event again."""
+    require_dispatch_token(authorization)
+    payload = await request.json()
+    session_id = payload.get("sessionId") if isinstance(payload, dict) else None
+    events = payload.get("events") if isinstance(payload, dict) else None
+    if not isinstance(session_id, str) or not isinstance(events, list):
+        raise HTTPException(status_code=400, detail="sessionId and events are required")
+    session = _kept_session(request.app, session_id)
+    for event in events:
+        if isinstance(event, dict):
+            _apply_callctl_event(session, session_id, event)
+    return JSONResponse({"taken": len(events)})
+
+
+def _kept_session(app: FastAPI, session_id: str) -> Optional[CallSession]:
+    for session in list(app.state.live_calls.values()):
+        kept = getattr(getattr(session, "gateway_session", None), "kept", None)
+        if kept is not None and kept.session_id == session_id:
+            return session
+    return None
+
+
+def _apply_callctl_event(session: Optional[CallSession], session_id: str, event: dict) -> None:
+    kind, reason = event.get("type"), event.get("reason")
+    log = logger.bind(session_id=session_id, event=kind, reason=reason, event_id=event.get("id"))
+    if session is None:
+        log.info("call control event for a session this worker does not have")
+        return
+    kept = session.gateway_session.kept
+    if event.get("id") in kept.events_seen:
+        return
+    kept.events_seen.add(event.get("id"))
+    if kind == "transfer.ringing":
+        session.transfer_state = TransferState("dialling", "Dialling transfer target...")
+    elif kind == "transfer.answered":
+        session.transfer_state = TransferState("talking", "Transfer connected")
+    elif kind == "transfer.failed":
+        session.transfer_state = TransferState("failed", f"Transfer failed: {reason or 'no reason given'}")
+    log.info("call control event")
+
+
 @app.post("/drain")
 async def drain(request: Request) -> dict:
     """Refuse calls from call control from now on. For the pod's preStop

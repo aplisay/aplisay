@@ -332,3 +332,78 @@ def test_an_agent_row_whose_parent_is_not_written_yet_is_written_on_its_own(monk
     asyncio.run(setup_inbound_call(_Gateway(), ctx, instance=INSTANCE, agent=INSTANCE["Agent"]))
     assert [("parentId" in t) for t in tries] == [True, False]
     assert tries[1]["metadata"]["aplisay"]["callControlId"] == "cc-1"
+
+
+# ---- transfers on a kept call ---------------------------------------------
+
+
+class _KeptGateway:
+    """A kept session that notes the transfers it is asked for."""
+
+    transport = None
+    keeps_call = True
+
+    def __init__(self) -> None:
+        self.kept = KeptCall(call_id="cc-1", session_id="vb-7")
+        self.requests: list = []
+
+    async def transfer(self, req) -> None:
+        self.requests.append(req)
+
+    async def shutdown(self) -> None:  # pragma: no cover
+        return None
+
+
+def _kept_call_session():
+    from pipecat_aplisay.call_session import CallSession
+
+    call = api_client.CallRecord(
+        id="call-1", userId="u", organisationId="org-1", instanceId="inst-1", agentId="agent-1", persisted=False,
+    )
+    return CallSession(
+        session_id="vb-7", agent={**INSTANCE["Agent"], "options": {}}, instance={"streamLog": False},
+        sip_gateway=None, gateway_session=_KeptGateway(), call=call,  # type: ignore[arg-type]
+    )
+
+
+def test_a_kept_calls_transfer_asks_nothing_first_and_waits_for_call_control(monkeypatch):
+    async def must_not_be_asked(**_kwargs):  # pragma: no cover
+        raise AssertionError("a kept call's transfer is judged by call control")
+
+    monkeypatch.setattr(api_client, "authorise_outbound_destination", must_not_be_asked)
+    session = _kept_call_session()
+    result = asyncio.run(session._on_transfer({"number": "ext:200"}))
+    assert result["status"] == "OK"
+    (request,) = session.gateway_session.requests
+    assert request.destination == "ext:200"
+    # Not "talking": only call control knows whether the target answered.
+    assert session.transfer_state.state == "dialling"
+
+
+def test_call_control_events_move_the_transfer_state(monkeypatch):
+    rig = _Rig(monkeypatch)
+    session = _kept_call_session()
+    worker.app.state.live_calls[session.call.id] = session
+
+    def send(events, session_id="vb-7"):
+        async def run():
+            transport = httpx.ASGITransport(app=worker.app, client=("127.0.0.1", 5555))
+            async with httpx.AsyncClient(transport=transport, base_url="http://worker") as http:
+                return await http.post("/callctl/v1/events", json={"sessionId": session_id, "events": events}, headers=AUTH)
+
+        return asyncio.run(run())
+
+    assert send([{"id": "e1", "type": "transfer.ringing"}]).status_code == 200
+    assert session.transfer_state.state == "dialling"
+    send([{"id": "e2", "type": "transfer.failed", "reason": "no_answer"}])
+    assert session.transfer_state.state == "failed"
+    assert "no_answer" in session.transfer_state.description
+    send([{"id": "e3", "type": "transfer.answered"}])
+    assert session.transfer_state.state == "talking"
+    # A repeat of an event already taken changes nothing.
+    send([{"id": "e2", "type": "transfer.failed", "reason": "no_answer"}])
+    assert session.transfer_state.state == "talking"
+    # A session this worker does not have: taken, so it is not sent again.
+    assert send([{"id": "e4", "type": "transfer.failed"}], session_id="vb-gone").status_code == 200
+    assert send([{"id": "e5"}], session_id=None).status_code in (400, 422)
+    del rig

@@ -49,6 +49,8 @@ class KeptCall:
     seq: int = 0
     # A session's actions go one at a time, each seq one more than the last.
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    # The ids of the events call control has sent, so a repeat is dropped.
+    events_seen: set = field(default_factory=set)
 
 
 def callctl_configured() -> bool:

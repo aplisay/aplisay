@@ -2519,23 +2519,27 @@ class CallSession:
         # the call's own egress whatever callerId says, so callerId does not
         # change how the leg is judged.
         caller_id_arg = str(args.get("callerId") or "")
+        # Call control judges where a kept call's transfer goes, and says how
+        # it went in events: this worker asks nothing first.
+        kept_call = getattr(self.gateway_session, "keeps_call", False)
         egress_is_registration = (
             bool(self.registration_endpoint_id)
             or self.registration_originated
             or (self.is_webrtc_origin and bool(_UUID_RE.match(caller_id_arg)))
         )
-        decision = await authorise_destination(
-            number=str(args.get("number") or ""),
-            agent=self.agent,
-            caller_id=(None if egress_is_registration else caller_id_arg or None),
-            aplisay_id=self.aplisay_id,
-            registration_endpoint_id=self.registration_endpoint_id,
-            registration_originated=egress_is_registration,
-        )
-        if not decision.allowed:
-            return self._transfer_failed(decision.failure_message)
-        # Every path below dials the number the check returned.
-        args = {**args, "number": decision.dial}
+        if not kept_call:
+            decision = await authorise_destination(
+                number=str(args.get("number") or ""),
+                agent=self.agent,
+                caller_id=(None if egress_is_registration else caller_id_arg or None),
+                aplisay_id=self.aplisay_id,
+                registration_endpoint_id=self.registration_endpoint_id,
+                registration_originated=egress_is_registration,
+            )
+            if not decision.allowed:
+                return self._transfer_failed(decision.failure_message)
+            # Every path below dials the number the check returned.
+            args = {**args, "number": decision.dial}
 
         op = args.get("operation", "blind")
         # Legacy callers may pass "consult" or "bridged"; normalize for
@@ -2613,7 +2617,7 @@ class CallSession:
             # The authorisation decision resolved the egress trunk for THIS
             # destination, so its contract is the authoritative one; the
             # session's own value is the fallback for callers that skip it.
-            srtp=decision.srtp if decision.srtp is not None else self.srtp,
+            srtp=decision.srtp if not kept_call and decision.srtp is not None else self.srtp,
         )
 
         if op == "consultative":
@@ -2643,7 +2647,7 @@ class CallSession:
             # consultation is in flight — accept/reject tools on the
             # consult bot will progress the state to talking / rejected
             # / none. For blind, success means we're done.
-            if op != "consultative":
+            if op != "consultative" and not kept_call:
                 self.transfer_state = TransferState("talking", "Transfer connected")
                 # Human-to-agent transfers / bridged-segment transcription:
                 # the bridge is up — arm the post-bridge watch and retire
