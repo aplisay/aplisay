@@ -1667,9 +1667,22 @@ class CallSession:
             on_subagent=self._on_subagent,
             on_send_dtmf=self._on_send_dtmf,
             on_transfer_summary=self._on_transfer_summary,
+            on_extension_status=self._on_extension_status,
             extra_builtins=extra_builtins,
             max_result_bytes=max_result_bytes,
         )
+
+    async def _on_extension_status(self, args: dict) -> dict:
+        """Builtin ``extension_status``: asks the API server, which takes the
+        organisation from this call."""
+        extension = str(args.get("extension") or "").strip()
+        if not extension:
+            return {"status": "not_found"}
+        try:
+            return await api_client.extension_status(call_id=self.call.id, extension=extension)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"extension_status failed: {e}")
+            return {"status": "unknown", "reason": "not_reachable"}
 
     async def _on_transfer_summary(self, args: dict) -> dict:
         """Builtin ``transfer_summary``: collect the result of the

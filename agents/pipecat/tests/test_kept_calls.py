@@ -487,3 +487,23 @@ def test_a_hand_back_prepare_brings_the_agent_the_key_names(monkeypatch):
     assert rig.post(_prepare(purpose="handback", previousSessionId="vb-1", key="#9", prepareId="pr-x")).json() == {
         "accepted": False, "reason": "handback_unknown"}
     assert rig.post(_prepare(purpose="handback", previousSessionId="vb-9", key="*1", prepareId="pr-y")).status_code == 404
+
+
+def test_the_extension_status_builtin_asks_for_its_own_calls_organisation(monkeypatch):
+    asked = []
+
+    async def extension_status(*, call_id, extension):
+        asked.append((call_id, extension))
+        return {"status": "busy", "kind": "personal", "number": "100", "name": "Rob"}
+
+    monkeypatch.setattr(api_client, "extension_status", extension_status)
+    session = _kept_call_session()
+    result = asyncio.run(session._on_extension_status({"extension": " 100 "}))
+    assert result["status"] == "busy" and asked == [("call-1", "100")]
+    assert asyncio.run(session._on_extension_status({"extension": ""})) == {"status": "not_found"}
+
+    async def down(**_kwargs):
+        raise RuntimeError("no API")
+
+    monkeypatch.setattr(api_client, "extension_status", down)
+    assert asyncio.run(session._on_extension_status({"extension": "100"})) == {"status": "unknown", "reason": "not_reachable"}
