@@ -328,8 +328,22 @@ appedge asks this server about a device under `/api/agent-db/pbx/app`, with `x-a
 | `POST /agent-db/pbx/app/devices/{id}/push/drop` | The body is `{ "token" }`, a push token that Apple or Google said is dead. It is dropped only if it is still the device's token, so a late report about an old token never drops a new one. 204 |
 | `GET /agent-db/pbx/app/phones/{id}/devices` | The devices to push a ring to: `{ "devices": [{ ...DeviceInfo, "push", "pushKey" }] }`. `pushKey` is 32 bytes as base64. `push` is left out until the device gives one. A removed device is left out, and a phone that may not be used has none. On the ring path |
 | `GET /agent-db/pbx/app/devices/{id}/recent` | The person's own calls, newest first, 50 a page: `{ "calls": [{ "id", "direction", "line", "other": { "name", "number" }, "at", "seconds", "missed" }], "more" }`. `before` is the `at` of the last call of the page before, in ms. "Own" is the rule of [who sees calls](#who-sees-calls), for the device's person, whatever their role. `missed` is a call in that ended with nobody answering. `seconds` is 0 for a call not answered |
+| `POST /agent-db/pbx/app/changes` | The change feed, below. The body is `{ "after", "waitMs" }` |
 
 Every route that names a device answers 404 `no_device` for an id that is no device, and 403 `removed` for a device that was removed; whose phone was removed, is no longer of its kind, or rings first for another person than the one it was paired for; whose person is gone, has no login, or whose login is not active; whose organisation lost the phone system or is deactivated; and on a server before `2b` for a browser phone, or `2c` for an app phone. `check-device` also answers 403 `removed` when a browser phone now rings for another person than the one its token was made for. appedge asks for the profile each time a client connects.
+
+### The change feed
+
+appedge holds a request open to `POST /agent-db/pbx/app/changes` for what it must act on at once. Each change is one of:
+
+| Change | Written when |
+|---|---|
+| `{ "kind": "device_removed", "device" }` | A handset is removed, or stops for good after a directory write. Also a browser phone, by its phone id, when it is removed or rings first for someone else |
+| `{ "kind": "person_removed", "person" }` | The person's entry loses its login; their login is no longer active or moves to another organisation; their organisation loses the phone system or is deactivated. Only people a browser or app phone rings for first, but for a login that stops |
+| `{ "kind": "lines", "person" }` | After any directory write that changes something: for each person a browser or app phone rings for first. appedge then asks for their profile again |
+| `{ "kind": "status", "person", "status" }` | The person sets their status. `status` is the one in force |
+
+It is read by cursor, not claimed: every copy of appedge sees every change. `after: ""` answers at once with the cursor for now and no changes. With a cursor, the answer is the changes after it as soon as there are any, at most 500 and in the order they were written, or an empty list after `waitMs` (at most 30000). Use `next` as the following `after`. A cursor lasts a day; one that is older, or not ours, gets 400 `bad_cursor`, and appedge starts again from now. Changes are kept two days. A change made while appedge was down is still caught: every client says hello again, which asks for its profile. The feed needs the database upgrade of schema 89; before it, it answers 503 `app_changes_not_ready`, and nothing is written.
 
 **Testing appedge against this server.** appedge's contract test runs against a real API server on a test database. `tools/app-test-fixture.mjs new-code` makes a pairing code for a person with an app phone, the first time making an organisation, the person and the phone; `remove-device <id>` removes a handset. It refuses a database whose name does not hold `test`.
 

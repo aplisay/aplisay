@@ -1,6 +1,7 @@
 import { User, Organisation } from '../../../lib/database.js';
 import { requirePermission, can, actorCanGrant, validateRbacFields } from '../../../lib/auth/permissions.js';
 import { targetInScope } from '../../../lib/auth/admin-scope.js';
+import { loginStopped } from '../../../lib/pbx/app-changes.js';
 
 /**
  * /api/users/{userId} (item) — RBAC-gated (`user:*`), org-scoped.
@@ -31,6 +32,9 @@ const EDITABLE = ['status', 'role', 'agentLimit', 'name', 'permissions', 'allowe
 const VALID_ROLES = ['owner', 'member', 'textOnly', 'audioOnly', 'support', 'orgAdmin', 'superAdmin'];
 
 export default function (logger) {
+  // The phone clients of the user's person must stop at once: tell appedge. Not waited for.
+  const loginGone = (user) => loginStopped(user)
+    .catch((err) => logger.warn({ err: err?.message, userId: user.id }, 'change feed not written for a login that stopped'));
   const get = async (req, res) => {
     if (!requirePermission(res, 'user', 'read')) return;
     const u = await User.findByPk(req.params.userId, { include: [{ model: Organisation, attributes: ['id', 'name'], required: false }] });
@@ -131,9 +135,11 @@ export default function (logger) {
     const rbacErr = validateRbacFields(req.body);
     if (rbacErr) return res.status(400).send({ message: rbacErr });
 
+    const was = { id: u.id, status: u.status, organisationId: u.organisationId };
     for (const k of EDITABLE) if (k in req.body) u[k] = req.body[k]; // e.g. { status: 'active' } == ACCEPT
     try {
       await u.save();
+      if ((was.status === 'active' && u.status !== 'active') || was.organisationId !== u.organisationId) loginGone(was);
       // Accepting a (self-signup) user also activates their PROVISIONAL org so the
       // org-status gate doesn't immediately re-block the freshly-accepted user.
       // It is an ORGANISATION mutation, so it is gated as one: the actor must hold
@@ -210,8 +216,10 @@ export default function (logger) {
       return res.status(404).send({ message: `User ${req.params.userId} not found` });
     }
     // Soft-delete: deactivate rather than destroy (FK'd data elsewhere).
+    const was = { id: u.id, status: u.status, organisationId: u.organisationId };
     u.status = 'deactivated';
     await u.save();
+    if (was.status === 'active') loginGone(was);
     return res.status(200).send();
   };
   del.apiDoc = {
