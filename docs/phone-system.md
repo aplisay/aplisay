@@ -306,7 +306,7 @@ The app sends the code to appedge, which swaps it here (`POST /agent-db/pbx/app/
 
 **The handsets of a phone.** `GET /phones/{phoneId}/devices` lists them: `{ "devices": [{ "id", "name", "platform", "pairedAt", "lastCheckedAt", "canRing" }] }`. It needs `phone:read`. `canRing` is true once the handset has given a push token. `DELETE /phones/{phoneId}/devices/{deviceId}` removes one: it stops ringing at once and can only come back by pairing again. The phone's own person may remove a handset with `phone:read`; anyone else needs `phone:update`.
 
-A handset also stops for good when its phone is removed, or when the phone rings first for someone other than the person it was paired for. A handset stops while its person has no active login, or the organisation loses the phone system or is deactivated, and works again when that changes.
+A handset also stops for good when its phone is removed, when the phone rings first for someone other than the person it was paired for, or when that person's entry is linked to another login than the one that paired it. A handset stops while its person has no active login, or the organisation loses the phone system or is deactivated, and works again when that changes.
 
 ## A person's status
 

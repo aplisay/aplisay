@@ -457,6 +457,19 @@ describe('app phones', () => {
       expect(rows.map((row) => row.removedWhy)).toEqual(['phone_changed', 'phone_changed']);
     });
 
+    test('stop for good when their person is linked to another login', async () => {
+      const first = await login('kim', orgs.a, 'member');
+      const kim = await person('ownerA', 'Kim Lee', '241', first);
+      const phone = await appPhone('ownerA', 'Kim mobile', [kim.entry.id]);
+      const { paired } = await pairNew('kim', phone.id);
+      const other = await login('kim2', orgs.a, 'member');
+      await ok(call('patch')('ownerA', `/directory/entries/${kim.entry.id}`, { loginUserId: other }));
+      expect(await refused(checkDevice(paired.deviceToken))).toEqual({ status: 403, code: 'removed' });
+      await ok(call('patch')('ownerA', `/directory/entries/${kim.entry.id}`, { loginUserId: first }));
+      expect(await refused(checkDevice(paired.deviceToken))).toEqual({ status: 403, code: 'removed' });
+      expect((await db.AppDevice.findOne({ where: { phoneId: phone.id } })).removedWhy).toBe('phone_changed');
+    });
+
     test('stop while the person has no active login or the organisation cannot use its phones, and work again after', async () => {
       const { paired } = await pairNew();
       const cases = [
