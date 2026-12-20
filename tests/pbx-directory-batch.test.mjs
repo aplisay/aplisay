@@ -415,6 +415,16 @@ describe('the directory API completed', () => {
       expect(Object.keys(sales.match).sort()).toEqual(['about', 'department', 'direct', 'extension', 'hours', 'id', 'kind', 'message_to', 'mobile', 'name', 'notes_for_agent', 'role']);
       const lookup = await ok(get('ownerOn', '/directory/lookup?query=sales&kind=team'));
       expect(lookup.matches[0]).not.toHaveProperty('availability');
+      // From release 2 a match says whether its people are free.
+      const saved = process.env.PBX_RELEASE;
+      process.env.PBX_RELEASE = '2';
+      try {
+        const later = await ok(get('ownerOn', '/directory/lookup?query=sales&kind=team'));
+        expect(later.matches[0].availability).toEqual({ members: { free: 0, busy: 0, unreachable: 1 } });
+      } finally {
+        if (saved === undefined) delete process.env.PBX_RELEASE;
+        else process.env.PBX_RELEASE = saved;
+      }
     });
   });
 

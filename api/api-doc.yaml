@@ -3898,8 +3898,9 @@ components:
             `connection`: on the organisation's own phone system. `ring_all`: every phone of every
             member rings at once. `hunt`: the members are rung one after another, in their order,
             each for `params.stepSeconds`; all of one member's phones ring together. `forward`:
-            no phone rings and the call goes to the outside number `forwardTo`. `queue` and
-            `agent` are released later. `GET /me` lists the types this deployment accepts in
+            no phone rings and the call goes to the outside number `forwardTo`. `agent`: the
+            call goes to the Pipecat agent `instanceId`, an agent of the same organisation.
+            `queue` is released later. `GET /me` lists the types this deployment accepts in
             `phoneSystemRelease.extensionTypes`.
         entryId: { type: string, nullable: true }
         name: { type: string }
@@ -3927,7 +3928,7 @@ components:
         type: { type: string, enum: [connection, ring_all, hunt, queue, agent, forward] }
         entryId: { type: string, format: uuid, nullable: true }
         connectionId: { type: string, nullable: true, description: "Type `connection`. Null means the connection the call is on." }
-        instanceId: { type: string, nullable: true }
+        instanceId: { type: string, nullable: true, description: "Type `agent`: the agent instance calls go to, of the same organisation and on the Pipecat runtime. Required for that type." }
         forwardTo: { type: string, nullable: true, description: "Type `forward`: the outside number calls go to. A full number, stored in E.164." }
         params:
           type: object
@@ -3998,7 +3999,7 @@ components:
         kind: { type: string, enum: [extension, external, agent] }
         extensionId: { type: string, format: uuid, description: "Kind `extension`." }
         number: { type: string, description: "Kind `external`: a number in E.164." }
-        instanceId: { type: string, format: uuid, description: "Kind `agent`, in a later release." }
+        instanceId: { type: string, format: uuid, description: "Kind `agent`: an agent instance of the same organisation, on the Pipecat runtime. Accepted when `GET /me` lists `agent` in `phoneSystemRelease.destinationKinds`." }
     DirectoryExtensionMember:
       type: object
       properties:

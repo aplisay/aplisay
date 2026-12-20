@@ -162,6 +162,33 @@ describe('the resolve route names the agent of a call', () => {
       expect((await Organisation.findByPk(orgs.plain)).capabilities).toEqual([]);
     });
 
+    test('from release 2 call control keeps the call of a phone system organisation, never one from a registration', async () => {
+      const saved = process.env.PBX_RELEASE;
+      process.env.PBX_RELEASE = '2';
+      try {
+        const kept = await newInstance(orgs.pbx, 'pipecat');
+        await kept.update({ recording: { enabled: true, key: 'the-agent-key' } });
+        await PhoneNumber.create({ number: ddi(8), handler: 'pipecat', organisationId: orgs.pbx, aplisayId: TRUNK_A, instanceId: kept.id });
+        const plan = await resolve({ kind: 'number', calledNumber: ddi(8), trunkId: TRUNK_A, callerId: '+447700900123' });
+        expect(plan).toMatchObject({ action: 'agent', organisationId: orgs.pbx, agent: { ...agentOf(kept), keep: true, recording: true, recordingKeyed: true } });
+        expect(JSON.stringify(plan)).not.toContain('the-agent-key');
+
+        // No phone system: handed over as before.
+        expect((await resolve({ kind: 'number', calledNumber: ddi(1), trunkId: TRUNK_A })).agent).toMatchObject({ keep: false, recording: false });
+        // A customer's own phone system: never kept.
+        const reg = await newRegistration(orgs.pbx, { instanceId: kept.id });
+        const fromReg = await resolve({ kind: 'registration', registrationId: reg.id, calledNumber: '8092', callerId: '+447700900123' });
+        expect(fromReg).toMatchObject({ action: 'agent', agent: { instanceId: kept.id, keep: false } });
+
+        // Before release 2: not kept.
+        delete process.env.PBX_RELEASE;
+        expect((await resolve({ kind: 'number', calledNumber: ddi(8), trunkId: TRUNK_A })).agent.keep).toBe(false);
+      } finally {
+        if (saved === undefined) delete process.env.PBX_RELEASE;
+        else process.env.PBX_RELEASE = saved;
+      }
+    });
+
     test('a number routed to an extension keeps the plan of the extension', async () => {
       const plan = await resolve({ kind: 'number', calledNumber: ddi(5), trunkId: TRUNK_A, callerId: '+447700900123' });
       expect(plan).toMatchObject({ action: 'ring', organisationId: orgs.pbx, target: { extensionId: extension.id, number: '200' } });

@@ -1,4 +1,30 @@
 import { lookupDirectory, kindOf } from '../../../lib/directory/agent-views.js';
+import { loadIndex } from '../../../lib/pbx/directory-views.js';
+import { extensionStatus } from '../../../lib/pbx/extension-status.js';
+import { liveBusy } from '../../../lib/pbx/live-busy.js';
+import { hasCapability } from '../../../lib/capabilities.js';
+import { busyStatusReleased } from '../../../lib/pbx/release.js';
+
+// How long the matches wait for their availability, which is then left out.
+const AVAILABILITY_BUDGET_MS = 500;
+
+/** Each match with an extension of the phone system gains whether its people are free. */
+async function withAvailability(organisationId, matches) {
+  if (!busyStatusReleased()) return matches;
+  const index = await loadIndex(organisationId);
+  if (!index || !hasCapability(index.organisation, 'phoneSystem') || index.organisation.busyStatusVisible === false) return matches;
+  const busy = await liveBusy(organisationId);
+  return matches.map((match) => {
+    const extension = index.extensionByEntry.get(match.id);
+    if (!extension || extension.type === 'connection') return match;
+    const status = extensionStatus(index, extension.id, busy);
+    if (!status || status.status === 'unknown') return match;
+    const availability = status.kind === 'personal'
+      ? { status: status.status }
+      : { members: { free: status.members.free, busy: status.members.busy, unreachable: status.members.unreachable } };
+    return { ...match, availability };
+  });
+}
 import { directoryContext, attempt, sendNotFound } from '../../../lib/pbx/route-helpers.js';
 import { DIRECTORY_TAG, organisationIdQuery, errorResponses, ref } from '../../../lib/pbx/api-docs.js';
 
@@ -12,12 +38,19 @@ export default function (logger) {
       limit: req.query.limit,
     });
     if (!answer) return sendNotFound(res);
-    res.send(answer);
+    let timer;
+    const late = new Promise((resolve) => { timer = setTimeout(() => resolve(null), AVAILABILITY_BUDGET_MS); });
+    const matches = await Promise.race([withAvailability(ctx.organisation.id, answer.matches).catch(() => null), late]);
+    clearTimeout(timer);
+    res.send(matches ? { ...answer, matches } : answer);
   });
   get.apiDoc = {
     summary: 'Search the directory as an agent sees it.',
     description: 'The answer of the agent tool `directory_lookup`. A person\'s numbers and every email address are left out. '
-      + 'A team or service shows its numbers only when it says to. With no query, the first entries by name.',
+      + 'A team or service shows its numbers only when it says to. With no query, the first entries by name. '
+      + 'With the phone system on, a match whose entry has an extension of the phone system gains `availability`: '
+      + '`{ status }` for a person (`free`, `busy`, `do_not_disturb`, `unreachable`) or `{ members: { free, busy, unreachable } }` for a team or service. '
+      + 'It is left out when the organisation hides busy status, or when it is not worked out in time.',
     operationId: 'lookupDirectory',
     tags: [DIRECTORY_TAG],
     parameters: [
