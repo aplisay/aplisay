@@ -1,7 +1,7 @@
 /**
  * Do-not-ring rules on a phone, through the real routes and the test
  * database: the writes, their checks, the release gate, and their effect on
- * the ring plan.
+ * the ring plan. Also where a person's transfer from a phone goes.
  */
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -277,6 +277,42 @@ describe('do-not-ring rules on a phone', () => {
     expect(ringing(await resolve(ddi(1)))).toEqual(['Rob desk', 'Rob home']);
     await ok(patch('ownerA', `${rulesPath(made.robDesk)}/${rule.id}`, { enabled: true }));
     expect(ringing(await resolve(ddi(1)))).toEqual(['Rob home']);
+  });
+
+  describe("a person's transfer", () => {
+    const usernameOf = async (phone, number) => {
+      const line = phone.lines.find((l) => l.number === number);
+      return (await PhoneRegistration.findByPk((await db.Line.findByPk(line.id)).endpointId)).username;
+    };
+    const asked = async (body) => ok(post('ownerA', '/agent-db/pbx/resolve', { callId: randomUUID(), request: { kind: 'transfer', ...body } }));
+
+    test('from a desk phone line to a colleague rings the colleague, not the phone that transfers', async () => {
+      const plan = await asked({ fromEndpoint: await usernameOf(made.robDesk, '200'), target: '200', callerId: '+447700900123', calledNumber: `+${ddi(2)}` });
+      expect(plan).toMatchObject({ action: 'ring', organisationId: orgs.a, caller: { number: '+447700900123', internal: false } });
+      expect(ringing(plan)).toEqual(['Priya desk']);
+      expect(plan.transfer.by).toMatchObject({ phoneId: made.robDesk.id, extensionNumber: '200' });
+    });
+
+    test('to an outside number is an outside plan from that line', async () => {
+      const plan = await asked({ fromEndpoint: await usernameOf(made.robDesk, '130'), target: '07700900456', callerId: '+447700900123' });
+      expect(plan).toMatchObject({ action: 'outside', outside: { number: '+447700900456', presentNumber: '+447700900123' } });
+    });
+
+    test.each([['999', 'target_not_allowed'], ['line:100201', 'invalid_target'], ['ext:07700', 'extension_not_found']])('%s is refused with %s', async (target, reason) => {
+      const plan = await asked({ fromEndpoint: await usernameOf(made.robDesk, '130'), target, callerId: '+447700900123' });
+      expect(plan).toMatchObject({ action: 'refuse', reason });
+    });
+
+    test('a line that is not known is refused, and so is every transfer before release 3', async () => {
+      expect(await asked({ fromEndpoint: 'nobody', target: '131' })).toMatchObject({ action: 'refuse', reason: 'line_not_found' });
+      process.env.PBX_RELEASE = '2b';
+      try {
+        const plan = await asked({ fromEndpoint: await usernameOf(made.robDesk, '130'), target: '131' });
+        expect(plan).toMatchObject({ action: 'refuse', reason: 'feature_not_available', organisationId: orgs.a });
+      } finally {
+        process.env.PBX_RELEASE = '3';
+      }
+    });
   });
 
   test('a rule changes no key on the phone', async () => {

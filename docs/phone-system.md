@@ -382,7 +382,7 @@ These are under `/api/agent-db/pbx`. They take `x-callctl-token` only. The worke
 
 | Route | Use |
 |---|---|
-| `POST /agent-db/pbx/resolve` | What should this call do? The body is `{ callId, request }`. `request.kind` is `number` (a call in on a trunk: `calledNumber`, `trunkId`, `callerId`), `registration` (a call in from a registration: `registrationId`, `calledNumber`, `callerId`), `dialled` (digits from a line: `fromEndpoint`, or `fromLine` and `fromPhone` for a browser phone, and `digits`), `extension` or `line` (follow-ups about a call in progress), or `agentTarget` (where a transfer goes for an agent on a call that call control keeps: `organisationId`, `instanceId`, `target`, `callerId`, `calledNumber`, `hop`) |
+| `POST /agent-db/pbx/resolve` | What should this call do? The body is `{ callId, request }`. `request.kind` is `number` (a call in on a trunk: `calledNumber`, `trunkId`, `callerId`), `registration` (a call in from a registration: `registrationId`, `calledNumber`, `callerId`), `dialled` (digits from a line: `fromEndpoint`, or `fromLine` and `fromPhone` for a browser phone, and `digits`), `extension` or `line` (follow-ups about a call in progress), `agentTarget` (where a transfer goes for an agent on a call that call control keeps: `organisationId`, `instanceId`, `target`, `callerId`, `calledNumber`, `hop`), or `transfer` (where a person sends the call they are on, from their phone: see [a person's transfer](#a-persons-transfer)) |
 | `POST /agent-db/pbx/outbound-authorisation` | May this leg to an outside number be placed? The same policy the agent workers use. The caller must fail closed |
 | `POST /agent-db/pbx/calls` | Record a call, or an answered leg of one (`parentId`). The caller chooses the id, so a write sent twice is one row |
 | `POST /agent-db/pbx/calls/{callId}/events` | Things that happened on a call and are not rows of their own, such as a phone that rang and was not answered. An outside leg that was not answered or not dialled gives back its place in the organisation's calls in progress ([outbound call authorisation](outbound-call-authorisation.md#the-organisations-outbound-policy)) |
@@ -492,6 +492,20 @@ The four refusals below carry no `organisationId`. Call control records a refuse
 | `registration_not_routed` | No agent listens on the registration, or on the number called on it |
 
 A phone system call is one `calls` row with no agent, model name `telephony:pbx-call` and platform `pbx`. Every call and answered leg writes usage when it ends: a leg out to an outside number is charged, and the rest is written at nothing. Each extension but a `connection` has a monthly charge. See [billing](billing-calls-from-usage.md#the-phone-system).
+
+### A person's transfer
+
+`request.kind = "transfer"` asks where a person sends the call they are on: a desk phone's transfer, or a browser phone's. The request names the line the call is on, as `dialled` does (`fromEndpoint`, or `fromLine` and `fromPhone`), and gives `target`, the digits the person gave or `ext:<number>`, with `callerId`, the number of the party being transferred, `calledNumber` when the call came in on one of the organisation's numbers, and `hop`. The organisation is the line's.
+
+| Target | Plan |
+|---|---|
+| A live extension of the organisation | The plan for a call to that extension, with the transferred party as the caller. The phone that transfers does not ring (`caller_phone` in `skipped`). Do-not-ring rules apply as for any call |
+| An agent extension | The agent plan |
+| An outside number | `action: "outside"`, as for digits dialled on that line: `outside.number`, `outside.presentNumber` the transferred party's number (the line's own when there is none), and `outside.fallbackPresentNumber` the line's own number. Call control must still ask `outbound-authorisation` from that line |
+
+Every plan for a transfer carries `transfer.by`: the line, the phone, the line's extension and its label, so the call record can say who sent the call on.
+
+Refusals: `feature_not_available` before `PBX_RELEASE=3`; `line_not_found`; `target_not_allowed` for 999, 112, the emergency stand-in and short codes; `invalid_target` for a form it does not take, `line:` among them; `extension_not_found` for `ext:` digits that are no extension; and the refusals of a call dialled on the line (`invalid_number`, `no_caller_id`, `phone_system_disabled`).
 
 ### A call to a number the platform holds
 
