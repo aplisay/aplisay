@@ -220,7 +220,7 @@ describe('app phones', () => {
       expect(res.status).toBe(200);
       expect(res.headers['cache-control']).toBe('no-store');
       const { code, expires, ...rest } = res.body;
-      expect(code).toMatch(/^[A-Za-z0-9_-]{16}$/);
+      expect(code).toMatch(/^\d{6}$/);
       expect(expires).toBeGreaterThanOrEqual(before + 119000);
       expect(expires).toBeLessThanOrEqual(Date.now() + 120000);
       expect(rest).toEqual({
@@ -250,6 +250,28 @@ describe('app phones', () => {
         otherOrganisation: { status: 404, code: 'not_found' },
         notAnId: { status: 400, code: undefined },
       });
+    });
+
+    test('is never the digits of a live code, and may be those of one that was used or ran out', async () => {
+      const { pairingCodeFor, hashOf } = await import('../lib/pbx/app-devices.js');
+      const ctx = { organisation: { id: orgs.a, capabilities: ['phoneSystem'] } };
+      const draws = (...codes) => () => codes.shift();
+      const make = (...codes) => pairingCodeFor(ctx, users.priya, made.priyaApp.id, { draw: draws(...codes) });
+      const ours = ['104729', '130363', '070071'];
+      try {
+        expect((await make(ours[0])).code).toBe(ours[0]);
+        expect((await make(ours[0], ours[1])).code).toBe(ours[1]);
+        await ok(pair(ours[1]));
+        expect((await make(ours[1])).code).toBe(ours[1]);
+        await db.AppPairingCode.update({ expiresAt: new Date(Date.now() - 1000) }, { where: { codeHash: hashOf(ours[0]) } });
+        expect((await make(ours[0])).code).toBe(ours[0]);
+        expect((await ok(pair(ours[0]))).device.phone).toBe(made.priyaApp.id);
+        expect((await make(ours[2])).code).toBe(ours[2]);
+        await expect(pairingCodeFor(ctx, users.priya, made.priyaApp.id, { draw: () => ours[2] }))
+          .rejects.toMatchObject({ status: 503, code: 'no_pairing_code' });
+      } finally {
+        await db.AppPairingCode.update({ expiresAt: new Date(Date.now() - 1000) }, { where: { codeHash: ours.map(hashOf) } });
+      }
     });
 
     test('needs the release and the address of appedge', async () => {
@@ -295,10 +317,12 @@ describe('app phones', () => {
       await db.AppPairingCode.update({ expiresAt: new Date(Date.now() - 1000) }, { where: { usedAt: null, phoneId: made.priyaApp.id } });
       expect({
         unknown: await refused(pair('not-a-code')),
+        long: await refused(pair('1234567')),
         empty: await refused(pair('')),
         expired: await refused(pair(old.code)),
       }).toEqual({
         unknown: { status: 404, code: 'bad_code' },
+        long: { status: 404, code: 'bad_code' },
         empty: { status: 404, code: 'bad_code' },
         expired: { status: 404, code: 'bad_code' },
       });

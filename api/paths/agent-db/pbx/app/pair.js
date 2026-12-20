@@ -33,7 +33,7 @@ export default function (logger) {
       type: 'object',
       required: ['code', 'platform'],
       properties: {
-        code: { type: 'string', maxLength: 64 },
+        code: { type: 'string', maxLength: 64, description: 'Six digits.' },
         name: { type: 'string', maxLength: 200, description: 'The name the person gave the handset. Cut to 60 characters.' },
         platform: { type: 'string', description: '`ios` or `android`.' },
         address: { type: 'string', maxLength: 200, description: "The handset's network address, for the record." },
