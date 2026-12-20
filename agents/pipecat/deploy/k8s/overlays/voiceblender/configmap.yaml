@@ -48,6 +48,10 @@ data:
   # range on the same host) or 32768-60999 (the kernel's own ports).
   RTP_PORT_MIN: "22000"
   RTP_PORT_MAX: "23999"
+  # The engine's own STUN server for its WebRTC legs, in place of its
+  # default. A browser phone that needs a relay gets its own credentials
+  # from the service it signs in through; the engine needs none.
+  ICE_SERVERS: "stun:stun.cloudflare.com:3478"
   # Every Deepgram request the engine makes goes to Deepgram's EU endpoint,
   # with mip_opt_out=true. start.sh starts the engine with these two values
   # only. ../../README.md, "voiceblender".
