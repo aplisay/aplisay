@@ -1,6 +1,6 @@
 /**
  * Browser phones through the real routes and the test database: the token
- * the web app's server asks for.
+ * the web app's server asks for, and what appedge asks about a device.
  */
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -11,7 +11,7 @@ import yaml from 'js-yaml';
 import {
   setupRealDatabase, teardownRealDatabase, Organisation, User, PhoneNumber, PhoneRegistration,
 } from './setup/database-test-wrapper.js';
-import { checkBrowserToken } from '../lib/pbx/browser-phone-token.js';
+import { checkBrowserToken, signBrowserToken } from '../lib/pbx/browser-phone-token.js';
 
 const log = { info() {}, warn() {}, error() {}, debug() {}, child() { return this; } };
 const REALM = 'sip.phones.test.example';
@@ -44,6 +44,7 @@ describe('browser phones', () => {
   const post = call('post');
   const put = call('put');
   const del = call('delete');
+  const patch = call('patch');
   const ok = async (pending, status = 200) => {
     const res = await pending;
     if (res.status !== status) throw new Error(`expected ${status}, got ${res.status}: ${JSON.stringify(res.body)}`);
@@ -104,6 +105,8 @@ describe('browser phones', () => {
     users.ownerB = { id: `owner-b-${stamp}`, organisationId: orgs.b, role: 'owner' };
     users.operator = { id: `operator-${stamp}`, organisationId: null, role: 'superAdmin' };
     users.system = { id: 'system', isSystem: true };
+    // The routes for appedge read no principal: the auth middleware lets only appedge in.
+    users.appedge = { id: 'appedge', isAppEdge: true };
     await login('priya', orgs.a, 'member');
     await login('rob', orgs.a, 'member');
     await login('adminA', orgs.a, 'orgAdmin');
@@ -266,6 +269,153 @@ describe('browser phones', () => {
         await Organisation.update({ status: 'active' }, { where: { id: orgs.a } });
       }
       expect((await tokenFor('priya', made.priyaBrowser.id)).status).toBe(200);
+    });
+  });
+
+  describe('appedge', () => {
+    const token = async (phoneId = made.priyaBrowser.id, user = 'priya') => (await ok(tokenFor(user, phoneId))).token;
+    const check = (value) => post('appedge', '/agent-db/pbx/app/check-device', { token: value });
+    const profile = (id) => get('appedge', `/agent-db/pbx/app/devices/${id}/profile`);
+    /** Make a change, check that both routes now refuse the device, then undo it. */
+    async function removedWhile(what, change, undo, phoneId = made.priyaBrowser.id) {
+      const held = await token(phoneId);
+      expect({ what, before: (await check(held)).status }).toEqual({ what, before: 200 });
+      await change();
+      try {
+        expect({ what, check: await refused(check(held)), profile: await refused(profile(phoneId)) })
+          .toEqual({ what, check: { status: 403, code: 'removed' }, profile: { status: 403, code: 'removed' } });
+      } finally {
+        await undo();
+      }
+      expect({ what, after: (await check(held)).status }).toEqual({ what, after: 200 });
+    }
+
+    describe('POST /agent-db/pbx/app/check-device', () => {
+      test('names the device a token is for', async () => {
+        expect(await ok(check(await token()))).toEqual({
+          device: made.priyaBrowser.id,
+          phone: made.priyaBrowser.id,
+          person: made.priya.entry.id,
+          organisation: orgs.a,
+          kind: 'browser',
+          platform: 'browser',
+        });
+        await Organisation.update({ brand: 'browser-test' }, { where: { id: orgs.a } });
+        try {
+          expect((await ok(check(await token()))).brand).toBe('browser-test');
+        } finally {
+          await Organisation.update({ brand: null }, { where: { id: orgs.a } });
+        }
+      });
+
+      test('answers 401 for a token that is not ours or has run out', async () => {
+        const good = await token();
+        const [version, body, mac] = good.split('.');
+        const claims = { phoneId: made.priyaBrowser.id, organisationId: orgs.a, entryId: made.priya.entry.id, userId: users.priya.id };
+        const old = signBrowserToken(claims, { now: Date.now() - 3601 * 1000 }).token;
+        const otherSecret = signBrowserToken(claims, { env: { BROWSER_PHONE_TOKEN_SECRET: 'z'.repeat(40) } }).token;
+        const cases = {
+          malformed: await refused(check('nonsense')),
+          empty: await refused(check('')),
+          'bad mac': await refused(check(`${version}.${body}.${mac.split('').reverse().join('')}`)),
+          'another secret': await refused(check(otherSecret)),
+          'run out': await refused(check(old)),
+        };
+        expect(cases).toEqual({
+          malformed: { status: 401, code: 'unknown_token' },
+          empty: { status: 401, code: 'unknown_token' },
+          'bad mac': { status: 401, code: 'unknown_token' },
+          'another secret': { status: 401, code: 'unknown_token' },
+          'run out': { status: 401, code: 'expired' },
+        });
+        expect(await withEnv({ BROWSER_PHONE_TOKEN_SECRET: undefined }, () => refused(check(good))))
+          .toEqual({ status: 503, code: 'browser_phones_not_configured' });
+      });
+
+      test('answers 403 removed for a token of a phone that is gone or is not a browser phone', async () => {
+        const spare = await browserPhone('ownerA', 'Spare browser 2', [made.priya.entry.id]);
+        const held = await token(spare.id);
+        await ok(del('ownerA', `/phones/${spare.id}`));
+        expect(await refused(check(held))).toEqual({ status: 403, code: 'removed' });
+        expect(await refused(profile(spare.id))).toEqual({ status: 403, code: 'removed' });
+
+        const q = (sql) => db.Phone.sequelize.query(sql, { replacements: { id: made.priyaBrowser.id } });
+        await removedWhile('the phone is no longer a browser phone',
+          () => q("UPDATE phones SET kind = 'deskphone' WHERE id = :id"),
+          () => q("UPDATE phones SET kind = 'browser' WHERE id = :id"));
+        // A token names the organisation it was made for.
+        const elsewhere = signBrowserToken({ phoneId: made.priyaBrowser.id, organisationId: orgs.b, entryId: made.priya.entry.id, userId: users.priya.id }).token;
+        expect(await refused(check(elsewhere))).toEqual({ status: 403, code: 'removed' });
+      });
+
+      test("answers 403 removed when the phone's person is gone or has no login", async () => {
+        const entry = made.priya.entry.id;
+        await removedWhile('the person is removed',
+          () => db.DirectoryEntry.update({ deletedAt: new Date() }, { where: { id: entry } }),
+          () => db.DirectoryEntry.update({ deletedAt: null }, { where: { id: entry } }));
+        await removedWhile('the person has no login',
+          () => ok(patch('ownerA', `/directory/entries/${entry}`, { loginUserId: null })),
+          () => ok(patch('ownerA', `/directory/entries/${entry}`, { loginUserId: users.priya.id })));
+        await removedWhile('the login is suspended',
+          () => User.update({ status: 'suspended' }, { where: { id: users.priya.id } }),
+          () => User.update({ status: 'active' }, { where: { id: users.priya.id } }));
+
+        // A token is for the person it was made for. The phone's profile is now Rob's.
+        const held = await token();
+        await ok(put('ownerA', `/phones/${made.priyaBrowser.id}/people`, { entryIds: [made.rob.entry.id] }));
+        try {
+          expect(await refused(check(held))).toEqual({ status: 403, code: 'removed' });
+          expect((await ok(profile(made.priyaBrowser.id))).person).toEqual({ id: made.rob.entry.id, name: 'Rob Parkinson' });
+        } finally {
+          await ok(put('ownerA', `/phones/${made.priyaBrowser.id}/people`, { entryIds: [made.priya.entry.id] }));
+        }
+        expect((await check(held)).status).toBe(200);
+      });
+
+      test('answers 403 removed when the organisation lost the phone system or is stopped, or before release 2b', async () => {
+        await removedWhile('the phone system is taken away',
+          () => Organisation.update({ capabilities: [] }, { where: { id: orgs.a } }),
+          () => Organisation.update({ capabilities: ['phoneSystem'] }, { where: { id: orgs.a } }));
+        await removedWhile('the organisation is deactivated',
+          () => Organisation.update({ status: 'deactivated' }, { where: { id: orgs.a } }),
+          () => Organisation.update({ status: 'active' }, { where: { id: orgs.a } }));
+        let saved;
+        await removedWhile('the release is 2',
+          () => { saved = process.env.PBX_RELEASE; process.env.PBX_RELEASE = '2'; },
+          () => { process.env.PBX_RELEASE = saved; });
+      });
+    });
+
+    describe('GET /agent-db/pbx/app/devices/{id}/profile', () => {
+      test("gives the person and the phone's lines in key order, with the number each shows", async () => {
+        const answer = await ok(profile(made.priyaBrowser.id));
+        const phone = await ok(get('ownerA', `/phones/${made.priyaBrowser.id}`));
+        expect(answer).toEqual({
+          person: { id: made.priya.entry.id, name: 'Priya Nair' },
+          lines: [
+            { id: phone.lines[0].id, label: phone.lines[0].label, extension: '231', number: `+${ddi(1)}` },
+            { id: phone.lines[1].id, label: phone.lines[1].label, extension: '250' },
+          ],
+          status: { set: 'available' },
+          emergency: { numbers: ['999', '112'] },
+        });
+        expect(phone.lines.map((line) => line.number)).toEqual(['231', '250']);
+        await withEnv({ PBX_EMERGENCY_STAND_IN: '55501' }, async () => {
+          expect((await ok(profile(made.priyaBrowser.id))).emergency).toEqual({ numbers: ['999', '112'], test: '55501' });
+        });
+      });
+
+      test('answers 404 for an id that is no device, and 403 removed for a phone that is not a browser phone', async () => {
+        expect({
+          unknown: await refused(profile(randomUUID())),
+          'not an id': await refused(profile('not-an-id')),
+          desk: await refused(profile(made.priyaDesk.id)),
+        }).toEqual({
+          unknown: { status: 404, code: 'no_device' },
+          'not an id': { status: 404, code: 'no_device' },
+          desk: { status: 403, code: 'removed' },
+        });
+      });
     });
   });
 });

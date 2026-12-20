@@ -278,6 +278,15 @@ From `PBX_RELEASE=2b`. A browser phone (`kind: "browser"`) is a web page that ri
 - Refusals: 404 for a phone that is not in the caller's organisation or was removed, 409 `not_a_browser_phone`, 409 `phone_kind_not_available` before `2b`, 403 `phone_system_disabled`, 403 `organisation_deactivated`, and 503 `browser_phones_not_configured` when `APPEDGE_PUBLIC_URL` or `BROWSER_PHONE_TOKEN_SECRET` is not set, or the secret is shorter than 32 bytes.
 - The form is `bp1.<claims>.<mac>`. The claims are base64url JSON: the phone, the organisation, the person, the user, the expiry and a random nonce. Anyone who holds the token can read them. The mac is base64url HMAC-SHA256 over `bp1.<claims>`, with `BROWSER_PHONE_TOKEN_SECRET`. A new secret ends every token in use. This server never logs a token: treat it as a password.
 
+**What appedge asks.** appedge asks this server about a device under `/api/agent-db/pbx/app`, with `x-appedge-token` (`APPEDGE_SHARED_TOKEN`). That token opens nothing else. A refusal is a status with `{ "error", "code" }`.
+
+| Route | Use |
+|---|---|
+| `POST /agent-db/pbx/app/check-device` | The body is `{ "token": "bp1..." }`. The answer names the device: `{ "device", "phone", "person", "organisation", "brand", "kind": "browser", "platform": "browser" }`. `device` and `phone` are the phone id, `person` the directory entry id of the phone's person, and `brand` the organisation's brand, left out when it has none. 401 `unknown_token` for a token that is not ours, `expired` for one that has run out |
+| `GET /agent-db/pbx/app/devices/{id}/profile` | What the page is told when it connects: `{ "person": { "id", "name" }, "lines": [{ "id", "label", "number", "extension" }], "status": { "set": "available" }, "emergency": { "numbers": ["999", "112"], "test" } }`. The lines are in key order, as on any phone: the person's own extension, then shared ones, then the overflow line. `number` is the number the line shows on a call out, and `extension` the line's extension. Each is left out when there is none. `test` is `PBX_EMERGENCY_STAND_IN`, left out when it is not set. 404 `no_device` for an id that is no phone |
+
+Both answer 403 `removed` for a phone that was removed or is not a browser phone; whose person is gone, has no login, or whose login is not active; whose organisation lost the phone system or is deactivated; and on a server before `2b`. `check-device` also answers 403 `removed` when the phone now rings for another person than the one the token was made for. appedge asks for the profile each time a page connects.
+
 ## Internal routes for call control
 
 These are under `/api/agent-db/pbx`. They take `x-callctl-token` only. The workers' `x-shared-token` does not open them, and the call control token opens nothing else. With `CALLCTL_SHARED_TOKEN` unset they are closed.
