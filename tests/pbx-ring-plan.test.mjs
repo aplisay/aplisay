@@ -1124,7 +1124,9 @@ describe('extension params', () => {
     const checked = ok('ring_all', { openingHours: { ...hours, closed: ['2026-12-28', '2026-12-25', '2026-12-28'] } }, '1c');
     expect(checked.params.openingHours.closed).toEqual(['2026-12-25', '2026-12-28']);
     expect(ok('ring_all', { openingHours: { ...hours, closed: [] } }, '1c').ok).toBe(true);
-    for (const closed of ['2026-12-25', ['2026-02-30'], ['2026-13-01'], ['25/12/2026'], [20261225], Array(MAX_CLOSED_DATES + 1).fill('2026-12-25')]) {
+    expect(ok('ring_all', { openingHours: { ...hours, closed: null } }, '1c').params.openingHours).toEqual(hours);
+    expect(ok('ring_all', { openingHours: { ...hours, closed: [] } }, '1c').params.openingHours).toEqual(hours);
+    for (const closed of ['2026-12-25', ['2026-02-30'], ['2026-13-01'], ['25/12/2026'], [20261225], ['1999-12-31'], ['2101-01-01'], Array(MAX_CLOSED_DATES + 1).fill('2026-12-25')]) {
       refusedAs(ok('ring_all', { openingHours: { ...hours, closed } }, '1c'), 'invalid_params', 'params.openingHours');
     }
   });

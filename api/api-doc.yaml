@@ -3956,7 +3956,7 @@ components:
         order:
           type: string
           enum: [fixed, round_robin, longest_idle]
-          description: "Type `hunt` only. `fixed`: always in the members' order. `round_robin`: start after the member who last answered a call to this extension. `longest_idle`: start with the member whose last call ended longest ago; a member on a call goes last. Both are read from the call records of the last 14 days. Default `fixed`."
+          description: "Type `hunt` only. `fixed`: always in the members' order. `round_robin`: start after the member who last answered a call to this extension. `longest_idle`: start with the member whose last call ended longest ago; a member on a call goes last. Both are read from the call records of the last 14 days, at most the organisation's 500 newest. Default `fixed`."
         openingHours:
           type: object
           nullable: true
@@ -3978,7 +3978,8 @@ components:
               type: array
               maxItems: 100
               items: { type: string, format: date }
-              description: "Dates, as YYYY-MM-DD in `timezone`, on which the extension is out of hours all day, such as bank holidays. A window that starts on one does not open. Stored in date order, each date once."
+              nullable: true
+              description: "Dates, as YYYY-MM-DD in `timezone` from 2000 to 2100, on which the extension is out of hours all day, such as bank holidays. A window that starts on one does not open, and one from the day before ends at midnight. Null or empty: none. Stored in date order, each date once. For always open but on these dates, use one window of every day from 00:00 to 00:00."
         before: { $ref: '#/components/schemas/CallDestination' }
         noAnswer: { $ref: '#/components/schemas/CallDestination' }
         outOfHours: { $ref: '#/components/schemas/CallDestination' }
