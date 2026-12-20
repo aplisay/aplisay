@@ -18,7 +18,7 @@ Not here yet: the service that carries the calls, phone provisioning, queues, ag
 | Switch | Where | What it does |
 |---|---|---|
 | The `phoneSystem` capability | `PUT /organisations/{id}/capabilities` with `{ "capabilities": ["phoneSystem"] }`. Needs `organisation:setCapabilities`: a platform operator for any organisation, or a brand's service key for the organisations of its brand. A new organisation starts with its brand's defaults (see below) | Switches the phone system on for one organisation. Without it every phone system request answers 403 with code `phone_system_disabled` |
-| `PBX_RELEASE` | An environment variable of the API server | Which extension types and phone kinds the deployment accepts. Unset means `1`: types `connection` and `ring_all`, phones `deskphone` and `external`. `1c` adds types `hunt` and `forward`, opening hours, and where a call goes (see [Hunt groups, forwards and opening hours](#hunt-groups-forwards-and-opening-hours)). `2` adds type `agent`, agents as destinations and whether people are free. `2b` adds phones of kind `browser` (see [Browser phones](#browser-phones)). `2c` adds phones of kind `app` (see [App phones](#app-phones)). `GET /me` gives what is accepted, in `phoneSystemRelease` |
+| `PBX_RELEASE` | An environment variable of the API server | Which extension types and phone kinds the deployment accepts. Unset means `1`: types `connection` and `ring_all`, phones `deskphone` and `external`. `1c` adds types `hunt` and `forward`, opening hours, and where a call goes (see [Hunt groups, forwards and opening hours](#hunt-groups-forwards-and-opening-hours)). `2` adds type `agent`, agents as destinations and whether people are free. `2b` adds phones of kind `browser` (see [Browser phones](#browser-phones)). `2c` adds phones of kind `app` (see [App phones](#app-phones)). `3` adds do-not-ring rules on phones (see [Do-not-ring rules](#do-not-ring-rules)). `GET /me` gives what is accepted, in `phoneSystemRelease` |
 
 A second capability, `phoneRedirect`, lets an organisation's desk phones be bound in the vendor's redirect service (see [phone-provisioning.md](phone-provisioning.md)). Only a platform operator gives or takes it.
 
@@ -111,6 +111,35 @@ A write is refused when it changes where calls go and:
 | 400 `agent_required` | An extension of type `agent` names no agent |
 
 These checks apply only to the setting the write changes, so one held from before does not block another edit (an agent extension whose instance has since been deleted still takes other edits), and a loop already stored through other settings does not refuse a write that adds none. In a batch, each op is checked against the ops before it. The loop check counts every destination setting, whatever the hours: two extensions whose `outOfHours` name each other are refused even if their hours never overlap. With `PBX_HELD_NUMBERS_STAY_INSIDE` set, a number the platform holds for another organisation is not refused with `forward_not_allowed`: a call to it stays inside the platform.
+
+## Do-not-ring rules
+
+A rule stops one phone ringing for some or all of its extensions, always or at set days and hours. The phone still makes calls, and its keys do not change. A phone of any kind can have rules: a desk phone, a browser phone, or an outside number such as a home phone.
+
+| Route | What it does |
+|---|---|
+| `GET /phones/{phoneId}/rules` | The phone's rules, oldest first |
+| `POST /phones/{phoneId}/rules` | Adds a rule. Answers 201 with `{ rule }` |
+| `PATCH /phones/{phoneId}/rules/{ruleId}` | Changes the fields sent |
+| `DELETE /phones/{phoneId}/rules/{ruleId}` | Removes the rule. Answers `{ deleted }` with its id |
+
+The writes need `PBX_RELEASE=3` or later, and answer 409 `feature_not_available` before it. A phone takes at most 20 rules (409 `too_many_rules`).
+
+A rule has:
+
+- `appliesTo`: `all`; `owned`, the own extensions of the people the phone rings for; `shared`, every other extension it rings for; or `extensions`, the ones listed in `extensionIds`, which must be extensions of the organisation. A call on the overflow line counts as owned or shared by the extension it is for.
+- `schedule`: `{ "always": true }`, the default, or days and hours in a time zone, in the same form as opening hours: `{ "timezone": "Europe/London", "windows": [{ "days": [1, 2, 3, 4, 5], "from": "18:00", "to": "08:00" }] }`. Day 1 is Monday. A window whose `to` is not after its `from` runs past midnight and belongs to the day it starts on. `closed` dates are refused, since they would make the phone ring on those dates.
+- `enabled`: true or false. A rule switched off is kept and does nothing.
+
+A refusal is 400 `invalid_rule`, with `field` naming the field at fault.
+
+Each call works the rules out when it starts. A phone a rule stops is left out of the ring plan, with `do_not_ring` as the reason in its `skipped` list, and the call record says so. Whether people are free counts a person whose phones all have a rule in force as `do_not_disturb`.
+
+```shell
+# Rob's home phone does not ring for shared extensions on weekday evenings
+curl -X POST "$API/phones/$HOME_PHONE/rules" -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+  -d '{ "appliesTo": "shared", "schedule": { "timezone": "Europe/London", "windows": [{ "days": [1,2,3,4,5], "from": "18:00", "to": "08:00" }] } }'
+```
 
 ## Changing several things at once
 

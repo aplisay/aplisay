@@ -4097,6 +4097,52 @@ components:
           type: array
           items: { type: string, format: uuid }
           description: On create. The people the phone rings for, in order.
+    PhoneRule:
+      type: object
+      description: >-
+        A do-not-ring rule on one phone. While it is in force, the phone does not ring for the
+        extensions it applies to. It still makes calls, and its keys do not change.
+      properties:
+        id: { type: string, format: uuid }
+        phoneId: { type: string, format: uuid }
+        appliesTo:
+          type: string
+          enum: [all, owned, shared, extensions]
+          description: >-
+            `owned`: the own extensions of the people the phone rings for. `shared`: every other
+            extension it rings for. `extensions`: the ones in `extensionIds`.
+        extensionIds: { type: array, items: { type: string, format: uuid }, description: "Empty unless `appliesTo` is `extensions`." }
+        schedule: { $ref: '#/components/schemas/PhoneRuleSchedule' }
+        enabled: { type: boolean }
+        action: { type: string, enum: [do_not_ring] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    PhoneRuleInput:
+      type: object
+      description: The server checks each field and refuses a bad one with 400 `invalid_rule`, naming it in `field`.
+      properties:
+        appliesTo: { type: string, description: "`all`, `owned`, `shared` or `extensions`. Needed on create." }
+        extensionIds: { type: array, items: { type: string }, description: "With `extensions` only: up to 50 extension ids of the organisation." }
+        schedule: { type: object, description: "As `PhoneRuleSchedule`. Defaults to `{ \"always\": true }`." }
+        enabled: { type: boolean, description: "Defaults to true." }
+    PhoneRuleSchedule:
+      type: object
+      description: >-
+        When the rule is in force: `{ "always": true }`, the default, or days and hours in a time zone,
+        `{ "timezone": "Europe/London", "windows": [{ "days": [1, 2, 3, 4, 5], "from": "18:00", "to": "08:00" }] }`.
+        Day 1 is Monday. A window whose `to` is not after its `from` runs past midnight, and its days
+        name the day it starts on. `closed` dates are refused: they would make the phone ring on those dates.
+      properties:
+        always: { type: boolean }
+        timezone: { type: string }
+        windows:
+          type: array
+          items:
+            type: object
+            properties:
+              days: { type: array, items: { type: integer, minimum: 1, maximum: 7 } }
+              from: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' }
+              to: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' }
     DirectoryBatch:
       type: object
       required: [ops]
