@@ -206,6 +206,12 @@ async def authorise_outbound_destination(
     )
 
 
+async def extension_status(*, call_id: str, extension: str) -> dict:
+    """Whether the people of a phone system extension are free, for the
+    ``extension_status`` builtin. The organisation is the call's."""
+    return await _request("POST", "/api/agent-db/extension-status", body={"callId": call_id, "extension": extension})
+
+
 async def get_phone_number(number: str) -> Optional[dict]:
     """Look up a provisioned PhoneNumber (DDI/trunk number) by E.164 number.
 

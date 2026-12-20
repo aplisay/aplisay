@@ -102,6 +102,7 @@ from .sip_gateway import (
     normalise_display_name,
 )
 from .sip_gateway.voiceblender_gateway import INBOUND_DISPATCH, LISTEN_SIDES
+from .sip_gateway.kept_session import KeptCall, callctl_configured
 from .webrtc_client_watch import close_when_client_gone
 from .webrtc_peers import forward_to_owner
 from pipecat.serializers.protobuf import ProtobufFrameSerializer
@@ -695,8 +696,63 @@ async def dispatch(request: Request, authorization: Optional[str] = Header(defau
         return await _handle_outbound_dispatch(request.app, payload)
     if kind == "inbound":
         return await _handle_inbound_dispatch(request.app, payload, received_at)
+    if kind == "prepare":
+        return await _handle_prepare_dispatch(request.app, payload)
 
     raise HTTPException(status_code=400, detail=f"unknown dispatch kind {kind!r}")
+
+
+@app.post("/callctl/v1/events")
+async def callctl_events(request: Request, authorization: Optional[str] = Header(default=None)) -> JSONResponse:
+    """Events from call control for a session of a call it keeps: how a
+    transfer the agent asked for went. A session this worker no longer has
+    gets 200 too, so call control does not send the event again."""
+    require_dispatch_token(authorization)
+    payload = await request.json()
+    session_id = payload.get("sessionId") if isinstance(payload, dict) else None
+    events = payload.get("events") if isinstance(payload, dict) else None
+    if not isinstance(session_id, str) or not isinstance(events, list):
+        raise HTTPException(status_code=400, detail="sessionId and events are required")
+    session = _kept_session(request.app, session_id)
+    for event in events:
+        if isinstance(event, dict):
+            _apply_callctl_event(session, session_id, event)
+    return JSONResponse({"taken": len(events)})
+
+
+def _kept_session(app: FastAPI, session_id: str) -> Optional[CallSession]:
+    for session in list(app.state.live_calls.values()):
+        kept = getattr(getattr(session, "gateway_session", None), "kept", None)
+        if kept is not None and kept.session_id == session_id:
+            return session
+    return None
+
+
+def _apply_callctl_event(session: Optional[CallSession], session_id: str, event: dict) -> None:
+    kind, reason = event.get("type"), event.get("reason")
+    log = logger.bind(session_id=session_id, event=kind, reason=reason, event_id=event.get("id"))
+    if session is None:
+        log.info("call control event for a session this worker does not have")
+        return
+    kept = session.gateway_session.kept
+    if event.get("id") in kept.events_seen:
+        return
+    kept.events_seen.add(event.get("id"))
+    if kind == "transfer.ringing":
+        session.transfer_state = TransferState("dialling", "Dialling transfer target...")
+    elif kind == "transfer.answered":
+        session.transfer_state = TransferState("talking", "Transfer connected")
+    elif kind == "transfer.failed":
+        session.transfer_state = TransferState("failed", f"Transfer failed: {reason or 'no reason given'}")
+    elif kind == "consult.ringing":
+        session.transfer_state = TransferState("dialling", "Dialling transfer target...")
+    elif kind == "consult.failed":
+        session.transfer_state = TransferState("failed", f"Consult failed: {reason or 'no reason given'}")
+    elif kind == "consult.cancelled" and reason == "hung_up":
+        session.transfer_state = TransferState("failed", "The person hung up before the transfer")
+    elif kind == "consult.completed":
+        session.transfer_state = TransferState("talking", "Transfer connected")
+    log.info("call control event")
 
 
 @app.post("/drain")
@@ -751,6 +807,102 @@ async def _handle_inbound_dispatch(app: FastAPI, payload: dict, received_at: flo
     return JSONResponse(
         body, status_code=status, background=BackgroundTask(then) if then else None
     )
+
+
+# How long a prepare may take to look the agent up: call control waits about 2 s.
+_PREPARE_LOOKUP_SECS = 1.5
+
+
+async def _handle_prepare_dispatch(app: FastAPI, payload: dict) -> JSONResponse:
+    """Call control asks this worker to make a session ready for a call that
+    it keeps while the agent talks on it.
+
+    No engine call is made: call control answers the caller and attaches the
+    socket itself, and the session's actions go back to it as requests. So
+    any answer but 200 is a refusal, and so is a lost reply. A repeated
+    ``prepareId`` gets the first answer.
+    """
+    required = [payload.get(key) for key in ("prepareId", "callId", "legId", "instanceId")]
+    if not all(isinstance(value, str) and value for value in required):
+        raise HTTPException(status_code=400, detail="prepareId, callId, legId and instanceId are required")
+    gateway = app.state.sip_gateway
+    if not isinstance(gateway, VoiceblenderSipGateway) or gateway.inbound_mode != INBOUND_DISPATCH:
+        status, body = _refused(409, "inbound_dispatch_not_enabled")[:2]
+    elif not callctl_configured():
+        status, body = _refused(503, "callctl_not_configured")[:2]
+    else:
+        status, body, _ = await gateway.handoff_once(
+            "prepare:" + payload["prepareId"], lambda: _decide_prepare(app, gateway, payload)
+        )
+    logger.bind(
+        prepare_id=payload["prepareId"], call_id=payload["callId"], purpose=payload.get("purpose"),
+        status=status, accepted=body.get("accepted"), reason=body.get("reason"),
+    ).info("prepare answered")
+    return JSONResponse(body, status_code=status)
+
+
+async def _decide_prepare(app: FastAPI, gateway: VoiceblenderSipGateway, payload: dict):
+    """Work out the answer to one prepare. Nothing is sent to the engine."""
+    if app.state.draining:
+        return _refused(503, "stopping")
+    if len(app.state.live_calls) >= HEALTHZ_MAX_SESSIONS:
+        return _refused(503, "full")
+    try:
+        async with asyncio.timeout(_PREPARE_LOOKUP_SECS):
+            instance = await api_client.get_instance_by_id(payload["instanceId"])
+    except TimeoutError:
+        return _refused(503, "not_ready_in_time")
+    except api_client.ApiRequestError as e:
+        return _refused(404, "instance_not_found") if e.status == 404 else _refused(503, "instance_lookup_failed")
+    except Exception:  # noqa: BLE001
+        return _refused(503, "instance_lookup_failed")
+    agent = (instance or {}).get("Agent")
+    if not agent:
+        return _refused(404, "agent_not_found")
+    organisation_id = payload.get("organisationId")
+    if organisation_id and agent.get("organisationId") not in (None, organisation_id):
+        return _refused(404, "instance_not_in_organisation")
+    if payload.get("purpose") == "handback":
+        return await _decide_handback(gateway, payload, instance)
+    event = payload.get("ringing") if isinstance(payload.get("ringing"), dict) else {}
+    session_id, socket_url, action_key = gateway.prepare_kept(
+        leg_id=payload["legId"],
+        event=event,
+        instance=instance,
+        agent=agent,
+        # A kept call is never from a customer's own phone system, and its
+        # transfers are call control's: no origin rules apply.
+        origin=_InboundOrigin(),
+        call_control_id=payload["callId"],
+    )
+    return 200, {"accepted": True, "sessionId": session_id, "socketUrl": socket_url, "actionKey": action_key}, None
+
+
+async def _decide_handback(gateway: VoiceblenderSipGateway, payload: dict, instance: dict):
+    """A person on a kept call pressed a hand-back key. The agent the key
+    brings is in what this worker kept when the earlier session transferred;
+    a worker that has restarted since has nothing, and refuses."""
+    from .bridged_transfer import prepare_takeover
+
+    bta = gateway.kept_handbacks.get(payload.get("previousSessionId") or "")
+    target = (bta.targets or {}).get(payload.get("key") or "") if bta is not None else None
+    if target is None:
+        return _refused(404, "handback_unknown")
+    session_id = f"vb-{uuid.uuid4()}"
+    kept = KeptCall(call_id=payload["callId"], session_id=session_id)
+    try:
+        async with asyncio.timeout(_PREPARE_LOOKUP_SECS):
+            takeover = await prepare_takeover(bta, target, platform=PLATFORM, session_id=session_id)
+    except TimeoutError:
+        return _refused(503, "not_ready_in_time")
+    except Exception as e:  # noqa: BLE001
+        logger.bind(key=payload.get("key")).warning(f"kept call hand-back not prepared: {e}")
+        return _refused(503, "handback_failed")
+    takeover.extra["leg_id"] = payload["legId"]
+    takeover.extra["kept"] = kept
+    gateway.register_takeover_session(session_id, takeover)
+    socket_url = f"{gateway.worker_ws_base}/voiceblender/agent/{session_id}"
+    return 200, {"accepted": True, "sessionId": session_id, "socketUrl": socket_url, "actionKey": kept.action_key}, None
 
 
 async def _decide_inbound_dispatch(
@@ -1821,7 +1973,11 @@ async def _voiceblender_agent(websocket: WebSocket, session_id: str) -> None:
             session_id=session_id,
             called_id=aplisay_meta.get("calledId"),
             caller_id=aplisay_meta.get("callerId"),
-            raw={"transport": transport, "leg_id": takeover.extra.get("leg_id")},
+            raw={
+                "transport": transport, "leg_id": takeover.extra.get("leg_id"),
+                # A hand-back on a call that call control keeps.
+                **({"kept": takeover.extra["kept"]} if takeover.extra.get("kept") else {}),
+            },
         )
         try:
             session = await setup_takeover_call(sip_gateway, ctx, payload=takeover)

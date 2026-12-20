@@ -307,6 +307,24 @@ The rules the worker keeps:
 6. **A repeat of one `handoffId` gets the same reply and has no second
    effect.** Replies are remembered for about two minutes.
 
+### Calls that call control keeps
+
+For a call whose plan says `keep`, call control does not hand the leg over. It keeps the caller's leg and the call's room for the whole call, and asks the worker only for a session:
+
+1. `POST /dispatch` with `kind: "prepare"`: `prepareId`, `purpose`, `callId`, `organisationId`, `instanceId`, `agentId`, `legId`, `ringing` (the leg's `leg.ringing` event), `callStartedAt`, `attachWithinMs`. The worker loads the instance, checks its agent and organisation, and sends the engine nothing.
+2. The answer is `200 {accepted, sessionId, socketUrl, actionKey}`. Any other answer is a refusal, and so is a lost reply: nothing has happened on the engine. A repeated `prepareId` gets the first answer. Refusals: `409 inbound_dispatch_not_enabled`, `503 callctl_not_configured` (`PIPECAT_CALLCTL_URL` or `PIPECAT_CALLCTL_TOKEN` unset), `503 stopping`, `503 full`, `404 instance_not_found`, `404 agent_not_found`, `404 instance_not_in_organisation`, `503 instance_lookup_failed`, `503 not_ready_in_time`.
+3. Call control answers the caller and attaches `socketUrl` to the leg. The engine opens `/voiceblender/agent/{sessionId}` as for a hand-over, and the session runs as an inbound call, with two differences: it records nothing (call control records the room), and its call actions are requests to call control.
+
+The actions go to `POST /agent/v1/actions` on `PIPECAT_CALLCTL_URL`, with `Authorization: Bearer <PIPECAT_CALLCTL_TOKEN>` and the session's `sessionId`, `actionKey`, the call's `callId` and a `seq` that is one more than the session's last. They are sent one at a time. A 503 (`not_leading` from a copy of call control that does not lead, or `unavailable`) is followed by the next address of the name, and then the whole is tried again, with the same `seq`, for up to 10 s. Any other refusal is raised to the caller of the action. Hang-up, `send_dtmf` and transfers are actions. The end of the session asks call control to hang up, which it refuses for a call that is already over.
+
+**Transfers on such a call.** The transfer builtin sends its target to call control as it is (`ext:<number>`, `line:<number>` or digits) and asks no outbound authorisation itself: call control asks llm-agent where the target is, rings it, and judges an outside number with the agent's own `outboundCallFilter`. The transfer state stays `dialling` until call control says how it went, by `POST /callctl/v1/events` on the worker (the dispatch token, `{sessionId, events: [{id, type, at, transferId?, reason?}]}`): `transfer.ringing`, `transfer.answered` (state `talking`; the agent is then taken off the call), `transfer.failed` (state `failed`, with the reason; the agent goes on), `detached`. A repeated event id is dropped, and an event for a session the worker no longer has is answered 200, so it is not sent again.
+
+**Consult on such a call.** The worker makes the consult agent's session ready itself, as for any consult, and sends its socket URL with the target in a `consult` action. Call control rings the target, plays its own hold sound to the caller (the worker plays no transfer tone then), and attaches the consult socket to the leg that answers. The consult agent's accept completes the consult (`complete`), and its refusal, or the end of its session before then, cancels it (`cancel`). The events are `consult.ringing`, `consult.answered`, `consult.completed`, `consult.cancelled` and `consult.failed`.
+
+**Hand-back on such a call.** With `options.bridgedTransferToAgent` set, a transfer or consult sends call control the keys and the time between their presses (`dtmfTimeout`), and the worker keeps what the agent a key brings back is told. When the person presses a key, call control sends `prepare` with `purpose: "handback"`, `previousSessionId` and `key`; the worker prepares that agent as a hand-back does on any call, and the new session is a kept one. A worker that has restarted since the transfer kept nothing, and refuses with `404 handback_unknown`: the person stays on the call.
+
+The caller's key presses still come from the engine's event stream, as for a hand-over.
+
 ### Stopping
 
 `POST /drain`, from the worker's own host only, makes the worker refuse

@@ -832,7 +832,11 @@ class CallSession:
                     is_ending=lambda: self._wants_hangup,
                 )
 
-        recording_opts = _resolve_recording_options(agent, self.instance)
+        # Call control records a call it keeps: this worker records nothing of it.
+        if getattr(self.gateway_session, "keeps_call", False):
+            recording_opts = _RecordingOptions(enabled=False, key=None)
+        else:
+            recording_opts = _resolve_recording_options(agent, self.instance)
         task, audio_buffer, llm_context, llm_service = await build_voice_session(
             transport=self.gateway_session.transport,
             model_name=model_name,
@@ -1663,9 +1667,22 @@ class CallSession:
             on_subagent=self._on_subagent,
             on_send_dtmf=self._on_send_dtmf,
             on_transfer_summary=self._on_transfer_summary,
+            on_extension_status=self._on_extension_status,
             extra_builtins=extra_builtins,
             max_result_bytes=max_result_bytes,
         )
+
+    async def _on_extension_status(self, args: dict) -> dict:
+        """Builtin ``extension_status``: asks the API server, which takes the
+        organisation from this call."""
+        extension = str(args.get("extension") or "").strip()
+        if not extension:
+            return {"status": "not_found"}
+        try:
+            return await api_client.extension_status(call_id=self.call.id, extension=extension)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"extension_status failed: {e}")
+            return {"status": "unknown", "reason": "not_reachable"}
 
     async def _on_transfer_summary(self, args: dict) -> dict:
         """Builtin ``transfer_summary``: collect the result of the
@@ -2515,23 +2532,27 @@ class CallSession:
         # the call's own egress whatever callerId says, so callerId does not
         # change how the leg is judged.
         caller_id_arg = str(args.get("callerId") or "")
+        # Call control judges where a kept call's transfer goes, and says how
+        # it went in events: this worker asks nothing first.
+        kept_call = getattr(self.gateway_session, "keeps_call", False)
         egress_is_registration = (
             bool(self.registration_endpoint_id)
             or self.registration_originated
             or (self.is_webrtc_origin and bool(_UUID_RE.match(caller_id_arg)))
         )
-        decision = await authorise_destination(
-            number=str(args.get("number") or ""),
-            agent=self.agent,
-            caller_id=(None if egress_is_registration else caller_id_arg or None),
-            aplisay_id=self.aplisay_id,
-            registration_endpoint_id=self.registration_endpoint_id,
-            registration_originated=egress_is_registration,
-        )
-        if not decision.allowed:
-            return self._transfer_failed(decision.failure_message)
-        # Every path below dials the number the check returned.
-        args = {**args, "number": decision.dial}
+        if not kept_call:
+            decision = await authorise_destination(
+                number=str(args.get("number") or ""),
+                agent=self.agent,
+                caller_id=(None if egress_is_registration else caller_id_arg or None),
+                aplisay_id=self.aplisay_id,
+                registration_endpoint_id=self.registration_endpoint_id,
+                registration_originated=egress_is_registration,
+            )
+            if not decision.allowed:
+                return self._transfer_failed(decision.failure_message)
+            # Every path below dials the number the check returned.
+            args = {**args, "number": decision.dial}
 
         op = args.get("operation", "blind")
         # Legacy callers may pass "consult" or "bridged"; normalize for
@@ -2609,7 +2630,7 @@ class CallSession:
             # The authorisation decision resolved the egress trunk for THIS
             # destination, so its contract is the authoritative one; the
             # session's own value is the fallback for callers that skip it.
-            srtp=decision.srtp if decision.srtp is not None else self.srtp,
+            srtp=decision.srtp if not kept_call and decision.srtp is not None else self.srtp,
         )
 
         if op == "consultative":
@@ -2633,13 +2654,25 @@ class CallSession:
             # Confidence tone toward the caller while the transfer is placed
             # (blind: until refer/bridge completes; consult: silence-gap fill
             # for the whole consultation). Derives stop from transfer_state.
-            self._tone_arm("consult" if op == "consultative" else "blind")
+            # On a kept call's consult, call control plays its hold sound instead.
+            if not (kept_call and op == "consultative"):
+                self._tone_arm("consult" if op == "consultative" else "blind")
+            if kept_call and self._bta_targets:
+                # Call control watches the person's keys; this worker keeps
+                # what the agent a key brings back is told.
+                from .bridged_transfer import bta_context_from_session
+
+                bta = bta_context_from_session(self, self._bta_targets, destination=str(args.get("number") or ""))
+                self.gateway_session.handback = {"keys": list(self._bta_targets), "gapMs": int(bta.dtmf_timeout_s * 1000)}
+                kept_handbacks = getattr(self.sip_gateway, "kept_handbacks", None)
+                if isinstance(kept_handbacks, dict):
+                    kept_handbacks[self.gateway_session.session_id] = bta
             await self.gateway_session.transfer(req)
             # For consultative, the gateway returns immediately while
             # consultation is in flight — accept/reject tools on the
             # consult bot will progress the state to talking / rejected
             # / none. For blind, success means we're done.
-            if op != "consultative":
+            if op != "consultative" and not kept_call:
                 self.transfer_state = TransferState("talking", "Transfer connected")
                 # Human-to-agent transfers / bridged-segment transcription:
                 # the bridge is up — arm the post-bridge watch and retire
@@ -3675,52 +3708,68 @@ async def setup_inbound_call(
 ) -> CallSession:
     session_params = GatewaySessionParams(session_id=inbound.session_id)
     gw_session = await sip_gateway.setup_inbound(inbound, session_params)
-    call = await api_client.create_call(
-        {
-            "userId": agent["userId"],
-            "organisationId": agent["organisationId"],
-            "instanceId": instance["id"],
-            "agentId": agent["id"],
-            "platform": PLATFORM,
-            "platformCallId": inbound.session_id,
-            "calledId": inbound.called_id,
-            "callerId": inbound.caller_id,
-            "modelName": agent["modelName"],
-            "options": agent.get("options") or {},
-            "metadata": {
-                **(instance.get("metadata") or {}),
-                "aplisay": {
-                    "callerId": inbound.caller_id,
-                    "calledId": inbound.called_id,
-                    "callId": inbound.call_id,
-                    **(
-                        {"callControlId": inbound.call_control_id}
-                        if inbound.call_control_id
-                        else {}
-                    ),
-                    "model": agent["modelName"],
-                    # Inbound SIP INVITE X- headers, keyed lowercased. Only the
-                    # sipbridge / voiceblender gateways populate inbound.sip_headers
-                    # (Daily / FreeSWITCH leave it None); the key is omitted when
-                    # there are no X- headers, so it is present iff >= 1 was
-                    # received — matching the LiveKit runtime. Referenced in
-                    # prompts/tools via metadata paths like
-                    # `aplisay.sipHeaders.x-my-header`.
-                    **({"sipHeaders": inbound.sip_headers} if inbound.sip_headers else {}),
-                    # The caller's display-name from the INVITE's From header
-                    # (sipbridge / voiceblender ingress only; see
-                    # InboundCallContext.caller_id_name). Omitted when the From
-                    # carried none, matching the LiveKit runtime, so
-                    # `aplisay.callerIdName` reads as "not present" rather than "".
-                    **(
-                        {"callerIdName": inbound.caller_id_name}
-                        if inbound.caller_id_name
-                        else {}
-                    ),
-                },
-            },
-        }
+    # The agent's part of a call that call control keeps is a child of call
+    # control's own call row, which holds the whole call.
+    kept_parent = (
+        {"parentId": inbound.call_control_id}
+        if getattr(gw_session, "keeps_call", False) and inbound.call_control_id
+        else {}
     )
+    payload = {
+        "userId": agent["userId"],
+        "organisationId": agent["organisationId"],
+        "instanceId": instance["id"],
+        "agentId": agent["id"],
+        "platform": PLATFORM,
+        "platformCallId": inbound.session_id,
+        "calledId": inbound.called_id,
+        "callerId": inbound.caller_id,
+        "modelName": agent["modelName"],
+        "options": agent.get("options") or {},
+        "metadata": {
+            **(instance.get("metadata") or {}),
+            "aplisay": {
+                "callerId": inbound.caller_id,
+                "calledId": inbound.called_id,
+                "callId": inbound.call_id,
+                **(
+                    {"callControlId": inbound.call_control_id}
+                    if inbound.call_control_id
+                    else {}
+                ),
+                "model": agent["modelName"],
+                # Inbound SIP INVITE X- headers, keyed lowercased. Only the
+                # sipbridge / voiceblender gateways populate inbound.sip_headers
+                # (Daily / FreeSWITCH leave it None); the key is omitted when
+                # there are no X- headers, so it is present iff >= 1 was
+                # received — matching the LiveKit runtime. Referenced in
+                # prompts/tools via metadata paths like
+                # `aplisay.sipHeaders.x-my-header`.
+                **({"sipHeaders": inbound.sip_headers} if inbound.sip_headers else {}),
+                # The caller's display-name from the INVITE's From header
+                # (sipbridge / voiceblender ingress only; see
+                # InboundCallContext.caller_id_name). Omitted when the From
+                # carried none, matching the LiveKit runtime, so
+                # `aplisay.callerIdName` reads as "not present" rather than "".
+                **(
+                    {"callerIdName": inbound.caller_id_name}
+                    if inbound.caller_id_name
+                    else {}
+                ),
+            },
+        },
+    }
+    try:
+        call = await api_client.create_call({**kept_parent, **payload})
+    except api_client.ApiRequestError as e:
+        if not kept_parent:
+            raise
+        # Call control writes its row in the background, so it may not be
+        # there yet. The link is kept in metadata.aplisay.callControlId.
+        logger.bind(call_control_id=inbound.call_control_id, status=e.status).warning(
+            "agent call row not written under call control's row: written on its own"
+        )
+        call = await api_client.create_call(payload)
     # Play busy announcements without starting a Call or reserving a slot; otherwise keep the busy response.
     # See docs/agent-failover.md.
     fixed_message_only = False

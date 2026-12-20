@@ -105,6 +105,7 @@ def build_agent_tools(
     on_subagent: Optional[Callable[[dict, dict], Awaitable[Any]]] = None,
     on_send_dtmf: Optional[Callable[[dict], Awaitable[Any]]] = None,
     on_transfer_summary: Optional[Callable[[dict], Awaitable[Any]]] = None,
+    on_extension_status: Optional[Callable[[dict], Awaitable[Any]]] = None,
     extra_builtins: Optional[dict[str, Callable[[dict, dict, dict], Awaitable[Any]]]] = None,
     max_result_bytes: int = MAX_RESULT_BYTES,
 ) -> list[dict]:
@@ -156,6 +157,8 @@ def build_agent_tools(
         builtins["send_dtmf"] = _builtin_factory_send_dtmf(on_send_dtmf)
     if on_transfer_summary is not None:
         builtins["transfer_summary"] = _builtin_factory_transfer_summary(on_transfer_summary)
+    if on_extension_status is not None:
+        builtins["extension_status"] = _builtin_factory_extension_status(on_extension_status)
     if extra_builtins:
         builtins.update(extra_builtins)
 
@@ -285,5 +288,15 @@ def _builtin_factory_subagent(on_subagent: Callable[[dict, dict], Awaitable[Any]
 def _builtin_factory_send_dtmf(on_send_dtmf: Callable[[dict], Awaitable[Any]]):
     async def _impl(args: dict, _metadata: dict, _options: dict) -> Any:
         return await on_send_dtmf(args)
+
+    return _impl
+
+
+def _builtin_factory_extension_status(on_extension_status: Callable[[dict], Awaitable[Any]]):
+    """Builtin ``extension_status``: whether the people of a phone system
+    extension are free. Read only, so the extension may be the model's own."""
+
+    async def _impl(args: dict, _metadata: dict, _options: dict) -> Any:
+        return await on_extension_status(args)
 
     return _impl

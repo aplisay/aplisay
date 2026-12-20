@@ -93,6 +93,7 @@ from .base import (
     normalise_display_name,
 )
 from .engine_trunk import HeldTrunk, HeldTrunkSpec
+from .kept_session import CallctlActions, KeptCall, KeptConsult, KeptConsultGatewaySession, KeptGatewaySession
 
 
 # ---------------------------------------------------------------------------
@@ -115,6 +116,8 @@ class PendingAttach:
     agent: dict
     inbound_ctx: InboundCallContext
     created_at: float
+    # Set for a call that call control keeps (kept_session.py).
+    kept: Optional[KeptCall] = None
 
 
 # Routing roles for the recording of a bridged part: each listener leg hears one party.
@@ -704,6 +707,10 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
         self.worker_ws_base = os.environ.get(
             "VOICEBLENDER_WORKER_WS_BASE", "ws://pipecat-worker:8082"
         ).rstrip("/")
+        self.callctl_actions = CallctlActions()
+        # The hand-back context of each kept session that transferred, by its
+        # session id: what a hand-back's new agent is told (bridged_transfer.py).
+        self.kept_handbacks: dict[str, Any] = {}
         # Optional shared secret for VSI subscription (sent as Bearer).
         self.vsi_token = (
             os.environ.get("VOICEBLENDER_VSI_TOKEN") or self.api_key or None
@@ -1078,6 +1085,20 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
             raise RuntimeError(
                 "VoiceblenderSipGateway.setup_inbound requires raw.transport and raw.leg_id "
                 "(set by the /voiceblender/agent/{session_id} WebSocket handler)"
+            )
+        kept = ctx.raw.get("kept")
+        if isinstance(kept, KeptCall):
+            # Call control keeps this call: every action is a request to it.
+            self._session_to_leg[params.session_id] = leg_id
+            self._leg_to_session[leg_id] = params.session_id
+            return KeptGatewaySession(
+                transport=transport, session_id=params.session_id, leg_id=leg_id,
+                kept=kept, actions=self.callctl_actions, gateway=self,
+            )
+        consult = ctx.raw.get("kept_consult")
+        if isinstance(consult, KeptConsult):
+            return KeptConsultGatewaySession(
+                transport=transport, session_id=params.session_id, leg_id=leg_id or "", consult=consult,
             )
         session = _VbGatewaySession(
             transport=transport,
@@ -1687,6 +1708,7 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
         agent: dict,
         origin: Any,
         call_control_id: Optional[str] = None,
+        kept: Optional[KeptCall] = None,
     ) -> None:
         """Register the pending attach of a call in, built from its
         ``leg.ringing`` event."""
@@ -1727,9 +1749,10 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
                 force_refer_transfer=origin.force_refer_transfer,
                 force_bridged_transfer=origin.force_bridged_transfer,
                 registration_username=origin.registration_username,
-                raw={"leg_id": leg_id, "vsi_event": event},
+                raw={"leg_id": leg_id, "vsi_event": event, **({"kept": kept} if kept else {})},
             ),
             created_at=asyncio.get_running_loop().time(),
+            kept=kept,
         )
 
     async def _answer_and_attach(self, leg_id: str, session_id: str) -> None:
@@ -1823,6 +1846,58 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
         )
         self._handed_legs[leg_id] = session_id
         return session_id
+
+    def prepare_kept(
+        self,
+        *,
+        leg_id: str,
+        event: dict,
+        instance: dict,
+        agent: dict,
+        origin: Any,
+        call_control_id: str,
+    ) -> tuple[str, str, str]:
+        """Make a session ready for a call that call control keeps. Nothing
+        is sent to the engine: call control attaches the socket itself.
+        Returns the session id, its socket URL and its action key."""
+        session_id = f"vb-{uuid.uuid4()}"
+        kept = KeptCall(call_id=call_control_id, session_id=session_id)
+        self._stash_inbound(
+            session_id=session_id, leg_id=leg_id, event=event, instance=instance, agent=agent,
+            origin=origin, call_control_id=call_control_id, kept=kept,
+        )
+        return session_id, f"{self.worker_ws_base}/voiceblender/agent/{session_id}", kept.action_key
+
+    def prepare_kept_consult(self, parent: KeptGatewaySession, req: TransferRequest, consult: KeptConsult) -> tuple[str, str]:
+        """Make a consult session ready for the agent of a kept call. Call
+        control rings the person and attaches the socket to the leg that
+        answers. Returns the consult session id and its socket URL."""
+        consult_session_id = f"vb-consult-{uuid.uuid4()}"
+        self.register_consult_session(
+            consult_session_id=consult_session_id,
+            parent_session_id=parent.session_id,
+            transfer_prompt_template=req.transfer_prompt_template or "",
+            parent_transcript=req.parent_transcript or "",
+        )
+        self.pending_attaches[consult_session_id] = PendingAttach(
+            session_id=consult_session_id,
+            leg_id="",
+            instance={},
+            agent={},
+            inbound_ctx=InboundCallContext(
+                session_id=consult_session_id,
+                called_id=req.destination,
+                caller_id=req.caller_id_override,
+                aplisay_id=None,
+                raw={"leg_id": "", "consult_of": parent.session_id, "kept_consult": consult},
+            ),
+            created_at=asyncio.get_running_loop().time(),
+        )
+        return consult_session_id, f"{self.worker_ws_base}/voiceblender/agent/{consult_session_id}"
+
+    def forget_kept_consult(self, consult_session_id: str) -> None:
+        self.pending_attaches.pop(consult_session_id, None)
+        self.clear_consult_session(consult_session_id)
 
     async def take_leg(self, leg_id: str, session_id: str, *, answer_by: float) -> None:
         """Answer an accepted leg and attach our agent.
