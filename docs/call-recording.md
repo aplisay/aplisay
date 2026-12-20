@@ -85,6 +85,8 @@ If you specify `options.recording.key` at the agent/instance level:
 
 **Implication:** Only your client (who knows the key) can decrypt the recording.
 
+**Exception: a phone system call.** When call control keeps a call while the agent talks on it, the phone system records the whole call, and the file is encrypted under a key the server holds. Your key is not used, so the server can decrypt and play that recording. See [the recording of a call](phone-system.md#the-recording-of-a-call).
+
 ### 2. Server‑generated key
 
 If you omit `options.recording.key`:

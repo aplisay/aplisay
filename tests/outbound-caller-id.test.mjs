@@ -392,6 +392,33 @@ describe('a call out shows only a number the organisation holds', () => {
         .toMatchObject({ status: 200, allowed: true, code: 'ok', trunkId: OWN });
     });
 
+    test("an agent's transfer to an outside number goes out on the trunk of the number the call came in on, inside the agent's own filter", async () => {
+      const { resolveRequest } = await import('../lib/pbx/resolve.js');
+      const agentWith = async (options) => {
+        const userId = randomUUID();
+        await User.create({
+          id: userId, organisationId: orgs.phones, name: 'Agent owner', email: `caller-id-agent-${userId}@test.example.com`, emailVerified: true,
+          phone: '+10000000000', phoneVerified: true, picture: 'https://example.com/p.png', role: 'owner',
+        });
+        const agent = await Agent.create({
+          name: 'Caller ID test agent', description: 't', modelName: 'livekit:ultravox/ultravox-v0.7', prompt: 'You are a test agent.',
+          options, functions: {}, keys: [], userId, organisationId: orgs.phones,
+        });
+        return Instance.create({ agentId: agent.id, type: 'pipecat', key: 'k', userId, organisationId: orgs.phones });
+      };
+      const transfer = async (instance) => resolveRequest({
+        kind: 'agentTarget', organisationId: orgs.phones, instanceId: instance.id, target: DESTINATION,
+        callerId: '+447700900123', calledNumber: HELD,
+      });
+      const open = await transfer(await agentWith({}));
+      expect(open).toMatchObject({
+        action: 'outside', organisationId: orgs.phones,
+        outside: { number: DESTINATION, presentNumber: '+447700900123', fallbackPresentNumber: HELD, trunkId: OWN },
+      });
+      const narrow = await transfer(await agentWith({ outboundCallFilter: '^\\+4479' }));
+      expect(narrow).toMatchObject({ action: 'refuse', reason: 'agent_filter', authorisation: { allowed: false, code: 'agent_filter' } });
+    });
+
     test('a line that would show a number its organisation does not hold is refused', async () => {
       for (const presentNumber of [`+${OURS}`, `+${POOL}`, `+${NOBODYS}`]) {
         expect({ presentNumber, answer: await ask({ calledId: DESTINATION, fromEndpoint: username, presentNumber }) })
