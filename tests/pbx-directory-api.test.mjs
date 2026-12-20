@@ -1068,6 +1068,69 @@ describe('phone system directory API', () => {
       }
     });
 
+    test('an agent as an extension or a destination must be a Pipecat agent of the organisation', async () => {
+      const saved = process.env.PBX_RELEASE;
+      process.env.PBX_RELEASE = '2';
+      const agentOf = async (organisationId, type) => {
+        const userId = randomUUID();
+        await User.create({
+          id: userId, organisationId, name: 'Agent owner', email: `agent-target-${userId}@test.example.com`, emailVerified: true,
+          phone: '+10000000000', phoneVerified: true, picture: 'https://example.com/p.png', role: 'owner',
+        });
+        const agent = await Agent.create({
+          name: 'Agent target test agent', description: 't', modelName: 'livekit:ultravox/ultravox-v0.7', prompt: 'You are a test agent.',
+          options: {}, functions: {}, keys: [], userId, organisationId,
+        });
+        return Instance.create({ agentId: agent.id, type, key: 'k', userId, organisationId });
+      };
+      const ours = await agentOf(orgs.a, 'pipecat');
+      const livekit = await agentOf(orgs.a, 'livekit');
+      const theirs = await agentOf(orgs.b, 'pipecat');
+      const created = [];
+      const extension = async (body) => {
+        const res = await post('ownerA', '/directory/extensions', body);
+        if (res.body.extension?.id) created.push(res.body.extension.id);
+        return res;
+      };
+      const edit = (id, body) => patch('ownerA', `/directory/extensions/${id}`, body);
+      const refusal = (res) => ({ status: res.status, code: res.body.code, field: res.body.field });
+      try {
+        const desk = (await ok(extension({ number: '230', type: 'agent', instanceId: ours.id }), 201)).extension;
+        expect(desk.instanceId).toBe(ours.id);
+        const plan = await resolve({ kind: 'extension', organisationId: orgs.a, extensionId: desk.id, callerId: '+447700900123' });
+        expect(plan).toMatchObject({ action: 'agent', agent: { instanceId: ours.id, runtime: 'pipecat' } });
+
+        expect(refusal(await extension({ number: '231', type: 'agent' }))).toEqual({ status: 400, code: 'agent_required', field: 'instanceId' });
+        expect(refusal(await extension({ number: '231', type: 'agent', instanceId: theirs.id }))).toEqual({ status: 400, code: 'agent_not_found', field: 'instanceId' });
+        expect(refusal(await extension({ number: '231', type: 'agent', instanceId: randomUUID() }))).toEqual({ status: 400, code: 'agent_not_found', field: 'instanceId' });
+        const wrong = await extension({ number: '231', type: 'agent', instanceId: livekit.id });
+        expect(refusal(wrong)).toEqual({ status: 400, code: 'runtime_not_supported', field: 'instanceId' });
+        expect(wrong.body.detail).toEqual({ runtime: 'livekit' });
+        expect(refusal(await edit(desk.id, { instanceId: livekit.id }))).toMatchObject({ code: 'runtime_not_supported' });
+
+        // As a destination, on any of the three settings.
+        const { entry } = await ok(post('ownerA', '/directory/entries', { kind: 'service', name: 'Agent target reception' }), 201);
+        const reception = (await ok(extension({ number: '232', type: 'ring_all', entryId: entry.id, params: { noAnswer: { kind: 'agent', instanceId: ours.id } } }), 201)).extension;
+        expect(reception.params.noAnswer).toEqual({ kind: 'agent', instanceId: ours.id });
+        expect(refusal(await edit(reception.id, { params: { before: { kind: 'agent', instanceId: theirs.id } } })))
+          .toEqual({ status: 400, code: 'agent_not_found', field: 'params.before' });
+        expect(refusal(await edit(reception.id, { params: { outOfHours: { kind: 'agent', instanceId: livekit.id } } })))
+          .toEqual({ status: 400, code: 'runtime_not_supported', field: 'params.outOfHours' });
+
+        // An agent deleted since does not block other edits, but cannot be named again.
+        await db.Extension.update({ instanceId: null }, { where: { id: desk.id }, validate: false });
+        await db.Extension.update({ params: { noAnswer: { kind: 'agent', instanceId: randomUUID() } } }, { where: { id: reception.id }, validate: false });
+        await ok(edit(desk.id, { number: '233' }));
+        await ok(edit(reception.id, { number: '234' }));
+        expect(refusal(await edit(desk.id, { instanceId: theirs.id }))).toMatchObject({ code: 'agent_not_found' });
+      } finally {
+        for (const id of created) await edit(id, { params: { before: null, noAnswer: null, outOfHours: null } });
+        for (const id of created.reverse()) await del('ownerA', `/directory/extensions/${id}`);
+        if (saved === undefined) delete process.env.PBX_RELEASE;
+        else process.env.PBX_RELEASE = saved;
+      }
+    });
+
     test('in a batch, an extension made by an earlier op of it counts in the loop check', async () => {
       const saved = process.env.PBX_RELEASE;
       process.env.PBX_RELEASE = '1c';

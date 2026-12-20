@@ -81,7 +81,7 @@ From `PBX_RELEASE=1c`.
 
 Both orders are worked out when the call comes in, from the phone system's own call records of the last 14 days (at most the 500 newest rows of the organisation, so in a busy organisation a group whose last answered call is older than those rows starts at its first member). Round robin counts a member who took a call to this extension; a mobile that answered and got no key press did not. Longest idle takes the end of each member's last call, in or out, on any of their phones. A member on a call now goes last, a member with no call in that time goes first, and members level with each other keep their order. If the records cannot be read, the members ring in their order.
 
-Three settings say where a call goes in place of ringing. Each is a destination: another extension of the organisation (`{ "kind": "extension", "extensionId": "…" }`) or an outside number (`{ "kind": "external", "number": "+44…" }`). An agent as a destination is a later release, and is refused with `destination_not_available`.
+Three settings say where a call goes in place of ringing. Each is a destination: another extension of the organisation (`{ "kind": "extension", "extensionId": "…" }`) or an outside number (`{ "kind": "external", "number": "+44…" }`). From `PBX_RELEASE=2` it can also be an agent (`{ "kind": "agent", "instanceId": "…" }`); before that an agent is refused with `destination_not_available`.
 
 | Setting | When |
 |---|---|
@@ -106,8 +106,11 @@ A write is refused when it changes where calls go and:
 | 409 `destination_loop` | The extensions it names, and the ones they name in turn, come back to this one. `detail.extensions` lists the numbers on the way round |
 | 400 `destination_is_ours` | `forwardTo`, or an outside destination, is one of the organisation's own numbers. Name the extension that number rings instead: a call sent out to it would come back in as a new call |
 | 409 `forward_not_allowed` | The outbound rules could never let a leg to that number out: its destination class is closed by the organisation's outbound policy or the brand, or no trunk the organisation's numbers use takes it. `detail.destinationClass` names the class. Limits, hours and the balance are left to the call |
+| 400 `agent_not_found` | An agent destination, or the `instanceId` of an extension of type `agent`, is not an agent instance of this organisation, or its agent has been deleted |
+| 400 `runtime_not_supported` | That agent runs on a runtime other than `pipecat`. `detail.runtime` names it. Only a Pipecat agent can take phone system calls |
+| 400 `agent_required` | An extension of type `agent` names no agent |
 
-These checks apply only to the setting the write changes, so one held from before does not block another edit, and a loop already stored through other settings does not refuse a write that adds none. In a batch, each op is checked against the ops before it. The loop check counts every destination setting, whatever the hours: two extensions whose `outOfHours` name each other are refused even if their hours never overlap. With `PBX_HELD_NUMBERS_STAY_INSIDE` set, a number the platform holds for another organisation is not refused with `forward_not_allowed`: a call to it stays inside the platform.
+These checks apply only to the setting the write changes, so one held from before does not block another edit (an agent extension whose instance has since been deleted still takes other edits), and a loop already stored through other settings does not refuse a write that adds none. In a batch, each op is checked against the ops before it. The loop check counts every destination setting, whatever the hours: two extensions whose `outOfHours` name each other are refused even if their hours never overlap. With `PBX_HELD_NUMBERS_STAY_INSIDE` set, a number the platform holds for another organisation is not refused with `forward_not_allowed`: a call to it stays inside the platform.
 
 ## Changing several things at once
 
@@ -264,7 +267,7 @@ These are under `/api/agent-db/pbx`. They take `x-callctl-token` only. The worke
 | `outside` | A call from a line to an outside number. `outside.presentNumber` is the number to show |
 | `emergency` | A 999 or 112 call. Always answered, whatever the organisation's switches and whatever the state of the number's [emergency address record](emergency-records.md). `emergency.presentNumber` is the number to show and `emergency.addressState` is the state of its record |
 | `connection` | Send the digits to the organisation's own phone system |
-| `agent` | Hand the call to an agent. `agent` names it: `instanceId`, `agentId` and `runtime`. Today only for a call that goes straight to an agent (see below). An agent as an extension, or as a destination of one, is a later release |
+| `agent` | Hand the call to an agent. `agent` names it: `instanceId`, `agentId` and `runtime`. For a call that goes straight to an agent (see below), and from `PBX_RELEASE=2` for an extension of type `agent` and for an agent named in `outOfHours` or `before`. An agent named in `noAnswer` comes in the `noAnswer` block, as `{ "kind": "agent", "instanceId", "agentId", "runtime" }` |
 | `forward` | One outside leg to `forward.number`. As for an outside leg of a ring step, `forward.presentNumber` is the number to show (the caller's for a call in from outside, else the extension's) and `forward.fallbackPresentNumber` is the extension's own: call control asks the outbound authorisation about that one, and shows it if the carrier refuses the caller's. Given for an extension of type `forward`, and for an outside number named in `outOfHours` or `before` |
 | `refuse` | The call cannot be routed. `reason` says why, for example `number_not_routed`, `phone_system_disabled`, `charge_unpaid` (a monthly charge unpaid for 30 days; emergency calls still go out), or `organisation_deactivated` (see below) |
 
