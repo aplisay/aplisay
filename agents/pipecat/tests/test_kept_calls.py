@@ -271,3 +271,64 @@ def test_the_kept_session_sends_its_actions(monkeypatch):
     assert actions == [("hangup", None), ("dtmf", None), ("consult", "ext:200"), ("transfer", "ext:200")]
     # The refused hangup did not use its seq.
     assert [body["seq"] for _, _, _, body in cc.seen] == [1, 1, 2, 3]
+
+
+def test_the_agent_row_of_a_kept_call_is_a_child_of_call_controls_row(monkeypatch):
+    from pipecat_aplisay.call_session import setup_inbound_call
+
+    captured: dict = {}
+
+    async def create_call(payload):
+        captured.clear()
+        captured.update(payload)
+        return types.SimpleNamespace(id="call-1", metadata=payload.get("metadata"))
+
+    async def start_call(call):
+        return None
+
+    class _Gateway:
+        name = "voiceblender"
+
+        def __init__(self, keeps):
+            self.keeps = keeps
+
+        async def setup_inbound(self, inbound, params):
+            return types.SimpleNamespace(transport=None, session_id="s", keeps_call=self.keeps)
+
+    monkeypatch.setattr(api_client, "create_call", create_call)
+    monkeypatch.setattr(api_client, "start_call", start_call)
+    ctx = InboundCallContext(session_id="s", called_id="t", caller_id="f", call_control_id="cc-1")
+    asyncio.run(setup_inbound_call(_Gateway(True), ctx, instance=INSTANCE, agent=INSTANCE["Agent"]))
+    assert captured["parentId"] == "cc-1"
+    assert captured["metadata"]["aplisay"]["callControlId"] == "cc-1"
+    # A call handed over is the agent's own: no parent.
+    asyncio.run(setup_inbound_call(_Gateway(False), ctx, instance=INSTANCE, agent=INSTANCE["Agent"]))
+    assert "parentId" not in captured
+
+
+def test_an_agent_row_whose_parent_is_not_written_yet_is_written_on_its_own(monkeypatch):
+    from pipecat_aplisay.call_session import setup_inbound_call
+
+    tries: list = []
+
+    async def create_call(payload):
+        tries.append(dict(payload))
+        if "parentId" in payload:
+            raise api_client.ApiRequestError(500, {}, "the parent row is not there")
+        return types.SimpleNamespace(id="call-1", metadata=payload.get("metadata"))
+
+    async def start_call(call):
+        return None
+
+    class _Gateway:
+        name = "voiceblender"
+
+        async def setup_inbound(self, inbound, params):
+            return types.SimpleNamespace(transport=None, session_id="s", keeps_call=True)
+
+    monkeypatch.setattr(api_client, "create_call", create_call)
+    monkeypatch.setattr(api_client, "start_call", start_call)
+    ctx = InboundCallContext(session_id="s", called_id="t", caller_id="f", call_control_id="cc-1")
+    asyncio.run(setup_inbound_call(_Gateway(), ctx, instance=INSTANCE, agent=INSTANCE["Agent"]))
+    assert [("parentId" in t) for t in tries] == [True, False]
+    assert tries[1]["metadata"]["aplisay"]["callControlId"] == "cc-1"

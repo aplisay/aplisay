@@ -3679,52 +3679,68 @@ async def setup_inbound_call(
 ) -> CallSession:
     session_params = GatewaySessionParams(session_id=inbound.session_id)
     gw_session = await sip_gateway.setup_inbound(inbound, session_params)
-    call = await api_client.create_call(
-        {
-            "userId": agent["userId"],
-            "organisationId": agent["organisationId"],
-            "instanceId": instance["id"],
-            "agentId": agent["id"],
-            "platform": PLATFORM,
-            "platformCallId": inbound.session_id,
-            "calledId": inbound.called_id,
-            "callerId": inbound.caller_id,
-            "modelName": agent["modelName"],
-            "options": agent.get("options") or {},
-            "metadata": {
-                **(instance.get("metadata") or {}),
-                "aplisay": {
-                    "callerId": inbound.caller_id,
-                    "calledId": inbound.called_id,
-                    "callId": inbound.call_id,
-                    **(
-                        {"callControlId": inbound.call_control_id}
-                        if inbound.call_control_id
-                        else {}
-                    ),
-                    "model": agent["modelName"],
-                    # Inbound SIP INVITE X- headers, keyed lowercased. Only the
-                    # sipbridge / voiceblender gateways populate inbound.sip_headers
-                    # (Daily / FreeSWITCH leave it None); the key is omitted when
-                    # there are no X- headers, so it is present iff >= 1 was
-                    # received — matching the LiveKit runtime. Referenced in
-                    # prompts/tools via metadata paths like
-                    # `aplisay.sipHeaders.x-my-header`.
-                    **({"sipHeaders": inbound.sip_headers} if inbound.sip_headers else {}),
-                    # The caller's display-name from the INVITE's From header
-                    # (sipbridge / voiceblender ingress only; see
-                    # InboundCallContext.caller_id_name). Omitted when the From
-                    # carried none, matching the LiveKit runtime, so
-                    # `aplisay.callerIdName` reads as "not present" rather than "".
-                    **(
-                        {"callerIdName": inbound.caller_id_name}
-                        if inbound.caller_id_name
-                        else {}
-                    ),
-                },
-            },
-        }
+    # The agent's part of a call that call control keeps is a child of call
+    # control's own call row, which holds the whole call.
+    kept_parent = (
+        {"parentId": inbound.call_control_id}
+        if getattr(gw_session, "keeps_call", False) and inbound.call_control_id
+        else {}
     )
+    payload = {
+        "userId": agent["userId"],
+        "organisationId": agent["organisationId"],
+        "instanceId": instance["id"],
+        "agentId": agent["id"],
+        "platform": PLATFORM,
+        "platformCallId": inbound.session_id,
+        "calledId": inbound.called_id,
+        "callerId": inbound.caller_id,
+        "modelName": agent["modelName"],
+        "options": agent.get("options") or {},
+        "metadata": {
+            **(instance.get("metadata") or {}),
+            "aplisay": {
+                "callerId": inbound.caller_id,
+                "calledId": inbound.called_id,
+                "callId": inbound.call_id,
+                **(
+                    {"callControlId": inbound.call_control_id}
+                    if inbound.call_control_id
+                    else {}
+                ),
+                "model": agent["modelName"],
+                # Inbound SIP INVITE X- headers, keyed lowercased. Only the
+                # sipbridge / voiceblender gateways populate inbound.sip_headers
+                # (Daily / FreeSWITCH leave it None); the key is omitted when
+                # there are no X- headers, so it is present iff >= 1 was
+                # received — matching the LiveKit runtime. Referenced in
+                # prompts/tools via metadata paths like
+                # `aplisay.sipHeaders.x-my-header`.
+                **({"sipHeaders": inbound.sip_headers} if inbound.sip_headers else {}),
+                # The caller's display-name from the INVITE's From header
+                # (sipbridge / voiceblender ingress only; see
+                # InboundCallContext.caller_id_name). Omitted when the From
+                # carried none, matching the LiveKit runtime, so
+                # `aplisay.callerIdName` reads as "not present" rather than "".
+                **(
+                    {"callerIdName": inbound.caller_id_name}
+                    if inbound.caller_id_name
+                    else {}
+                ),
+            },
+        },
+    }
+    try:
+        call = await api_client.create_call({**kept_parent, **payload})
+    except api_client.ApiRequestError as e:
+        if not kept_parent:
+            raise
+        # Call control writes its row in the background, so it may not be
+        # there yet. The link is kept in metadata.aplisay.callControlId.
+        logger.bind(call_control_id=inbound.call_control_id, status=e.status).warning(
+            "agent call row not written under call control's row: written on its own"
+        )
+        call = await api_client.create_call(payload)
     # Play busy announcements without starting a Call or reserving a slot; otherwise keep the busy response.
     # See docs/agent-failover.md.
     fixed_message_only = False
