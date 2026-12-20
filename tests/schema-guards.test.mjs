@@ -14,12 +14,18 @@ function upgradedRows() {
 }
 
 describe('guarded schema steps', () => {
-  test('registrar HA1, the phone system, brands, phone provisioning, the outbound policy, call redaction, the extension charge, phone resync, emergency records, transcript speakers, edit versions, phone line alarms, trunk owners and app phones, in version order', () => {
+  test('registrar HA1, the phone system, brands, phone provisioning, the outbound policy, call redaction, the extension charge, phone resync, emergency records, transcript speakers, edit versions, phone line alarms, trunk owners, app phones and person status, in version order', () => {
     expect(Object.entries(GUARDED_STEPS).map(([name, step]) => [name, step.version]))
-      .toEqual([['registrarHA1', 72], ['phoneSystem', 73], ['brands', 74], ['phoneProvisioning', 76], ['outboundPolicy', 77], ['callRedaction', 78], ['extensionCharge', 79], ['phoneResync', 80], ['emergencyRecords', 81], ['transcriptSpeaker', 82], ['editVersions', 84], ['pbxLockouts', 85], ['trunkOwner', 86], ['appDevices', 87]]);
+      .toEqual([['registrarHA1', 72], ['phoneSystem', 73], ['brands', 74], ['phoneProvisioning', 76], ['outboundPolicy', 77], ['callRedaction', 78], ['extensionCharge', 79], ['phoneResync', 80], ['emergencyRecords', 81], ['transcriptSpeaker', 82], ['editVersions', 84], ['pbxLockouts', 85], ['trunkOwner', 86], ['appDevices', 87], ['personStatus', 88]]);
   });
 
-  test('a schema 86 database lacks only the app phones step', () => {
+  test('a schema 87 database lacks only the person status step', () => {
+    const rows = upgradedRows().filter((row) => row.table_name !== 'person_statuses');
+    for (const step of Object.keys(GUARDED_STEPS).filter((name) => name !== 'personStatus')) expect(missingParts(step, rows)).toEqual([]);
+    expect(missingParts('personStatus', rows)).toEqual(['person_statuses']);
+  });
+
+  test('a schema 86 database lacks the app phones step', () => {
     const rows = upgradedRows().filter((row) => !['app_devices', 'app_pairing_codes'].includes(row.table_name));
     for (const step of Object.keys(GUARDED_STEPS).filter((name) => name !== 'appDevices')) expect(missingParts(step, rows)).toEqual([]);
     expect(missingParts('appDevices', rows)).toEqual(['app_devices', 'app_pairing_codes']);

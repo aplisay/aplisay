@@ -12,7 +12,7 @@ export default function (logger) {
     if (!busyStatusReleased()) {
       return res.status(409).send({ error: 'Busy status is not available yet.', code: 'feature_not_available' });
     }
-    const [index, busy] = await Promise.all([loadIndex(ctx.organisation.id), liveBusy(ctx.organisation.id)]);
+    const [index, busy] = await Promise.all([loadIndex(ctx.organisation.id, { statuses: true }), liveBusy(ctx.organisation.id)]);
     const result = index && extensionStatus(index, req.params.extensionId, busy);
     if (!result) return sendNotFound(res, 'Extension not found');
     res.send(result);

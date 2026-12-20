@@ -11,7 +11,7 @@ const AVAILABILITY_BUDGET_MS = 500;
 /** Each match with an extension of the phone system gains whether its people are free. */
 async function withAvailability(organisationId, matches) {
   if (!busyStatusReleased()) return matches;
-  const index = await loadIndex(organisationId);
+  const index = await loadIndex(organisationId, { statuses: true });
   if (!index || !hasCapability(index.organisation, 'phoneSystem') || index.organisation.busyStatusVisible === false) return matches;
   const busy = await liveBusy(organisationId);
   return matches.map((match) => {

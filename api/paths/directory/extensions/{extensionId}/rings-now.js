@@ -11,7 +11,7 @@ export default function (logger) {
     if (Number.isNaN(at.valueOf())) {
       return res.status(400).send({ error: 'at must be a date and time.', code: 'invalid_request', field: 'at' });
     }
-    const index = await loadIndex(ctx.organisation.id);
+    const index = await loadIndex(ctx.organisation.id, { statuses: true });
     const result = index && ringsNow(index, req.params.extensionId, { at });
     if (!result) return sendNotFound(res, 'Extension not found');
     res.send(result);

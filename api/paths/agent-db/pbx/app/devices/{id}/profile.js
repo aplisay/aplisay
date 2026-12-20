@@ -43,7 +43,11 @@ export default function (logger) {
                     },
                   },
                 },
-                status: { type: 'object', properties: { set: { type: 'string', enum: ['available'] } } },
+                status: {
+                  type: 'object',
+                  description: 'The status the person set: `available`, `away` or `dnd`, with `until` when it ends.',
+                  properties: { set: { type: 'string' }, until: { type: 'integer', description: 'In ms since 1970.' } },
+                },
                 emergency: {
                   type: 'object',
                   properties: {
