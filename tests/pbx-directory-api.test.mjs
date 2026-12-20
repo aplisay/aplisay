@@ -950,6 +950,27 @@ describe('phone system directory API', () => {
         else process.env.PBX_RELEASE = saved;
       }
     });
+
+    test('a hunt group changed to another type loses the settings only a hunt group takes', async () => {
+      const saved = process.env.PBX_RELEASE;
+      process.env.PBX_RELEASE = '1c';
+      const sales = made.sales.extension.id;
+      try {
+        await ok(patch('ownerA', `/directory/extensions/${sales}`, { type: 'hunt', params: { stepSeconds: 25, order: 'longest_idle', ringSeconds: 40 } }));
+        const { extension } = await ok(patch('ownerA', `/directory/extensions/${sales}`, { type: 'ring_all' }));
+        expect(extension.params).toMatchObject({ ringSeconds: 40 });
+        expect(Object.keys(extension.params)).not.toEqual(expect.arrayContaining(['stepSeconds']));
+        expect(Object.keys(extension.params)).not.toEqual(expect.arrayContaining(['order']));
+        // Asked for by name with the new type, they are still refused.
+        await ok(patch('ownerA', `/directory/extensions/${sales}`, { type: 'hunt', params: { stepSeconds: 25 } }));
+        const refused = await patch('ownerA', `/directory/extensions/${sales}`, { type: 'ring_all', params: { stepSeconds: 30 } });
+        expect([refused.status, refused.body.field]).toEqual([400, 'params.stepSeconds']);
+      } finally {
+        await ok(patch('ownerA', `/directory/extensions/${sales}`, { type: 'ring_all', params: { ringSeconds: null } }));
+        if (saved === undefined) delete process.env.PBX_RELEASE;
+        else process.env.PBX_RELEASE = saved;
+      }
+    });
   });
 
   describe('call records', () => {
