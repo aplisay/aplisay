@@ -41,11 +41,11 @@ export default function (logger) {
                 required: ['kind'],
                 properties: {
                   kind: { type: 'string', enum: ['number', 'registration', 'dialled', 'extension', 'line'] },
-                  calledNumber: { type: 'string', description: 'kinds number and registration: the number that was called.' },
+                  calledNumber: { type: 'string', description: 'kinds number and registration: the number that was called. kind extension: the number the call came in on, when it came from outside. An outside leg of the plan falls back to it when the extension has no number of its own.' },
                   trunkId: { type: 'string', description: 'kind number: the trunk the call came in on. Several candidates may be separated by ";".' },
                   registrationId: { type: 'string', description: 'kind registration: the id of the registration the call came from.' },
                   callerId: { type: 'string', nullable: true },
-                  fromEndpoint: { type: 'string', description: 'kind dialled: the SIP username of the line that dialled.' },
+                  fromEndpoint: { type: 'string', description: 'kind dialled: the SIP username of the line that dialled. kind extension: the line the call was dialled on, for a call sent on from an extension it rang. The caller is then that line, as in the first plan, so an outside leg shows the extension\'s number. A line of another organisation is ignored.' },
                   digits: { type: 'string', description: 'kind dialled: the digits dialled.' },
                   organisationId: { type: 'string', description: 'kinds extension and line.' },
                   extensionId: { type: 'string', description: 'kind extension.' },

@@ -242,7 +242,7 @@ These are under `/api/agent-db/pbx`. They take `x-callctl-token` only. The worke
 
 | `action` | Meaning |
 |---|---|
-| `ring` | Ring the legs of `ring.steps`, in order. A leg names a line of a phone (`lineId`, `lineNumber`, `key`, the SIP `endpoint`, and what to `display`) or an outside number. When the last step ends unanswered, do what `noAnswer` says: `{ "kind": "release" }`; `{ "kind": "extension", "extensionId", "number" }`, then ask again with `request.kind: "extension"` and `hop` one more; or `{ "kind": "external", "number", "presentNumber" }`, one outside leg as for `forward` |
+| `ring` | Ring the legs of `ring.steps`, in order. A leg names a line of a phone (`lineId`, `lineNumber`, `key`, the SIP `endpoint`, and what to `display`) or an outside number. When the last step ends unanswered, do what `noAnswer` says: `{ "kind": "release" }`; `{ "kind": "extension", "extensionId", "number" }`, then ask again with `request.kind: "extension"` and `hop` one more; or `{ "kind": "external", "number", "presentNumber", "fallbackPresentNumber", "outside": true }`, one outside leg as for `forward` |
 | `outside` | A call from a line to an outside number. `outside.presentNumber` is the number to show |
 | `emergency` | A 999 or 112 call. Always answered, whatever the organisation's switches and whatever the state of the number's [emergency address record](emergency-records.md). `emergency.presentNumber` is the number to show and `emergency.addressState` is the state of its record |
 | `connection` | Send the digits to the organisation's own phone system |
@@ -253,6 +253,8 @@ These are under `/api/agent-db/pbx`. They take `x-callctl-token` only. The worke
 The plan applies what the directory knows: members, phones, lines, do-not-ring rules, and that an outside number rings only for its own person's own extension. It does not know whether a phone is busy or connected. Call control filters the legs by that.
 
 An outside leg of a ring step, such as a person's mobile, has two numbers. `presentNumber` is the number to show: the caller's for a call in from outside, unless the phone is set to show the extension's. `fallbackPresentNumber` is the extension's own number: call control asks the outbound authorisation about that one, and shows it if the carrier refuses the caller's. An extension with no number to show has no number of its own. For a call that came in on a number (`kind: "number"`), the plan then gives the number the call came in on, in both places where it would give the extension's. For any other call to such an extension, `fallbackPresentNumber` is null.
+
+A request with `kind: "extension"` asks again for a call that call control already holds, after an extension's `noAnswer` named another extension. It names the organisation and the extension, with `callerId`, `hop`, and two fields that keep the caller as the first plan had it: `calledNumber`, the number a call from outside came in on, and `fromEndpoint`, the line a call from a phone was dialled on. With `fromEndpoint`, the plan's `caller` and `from` are those of that line, its phone does not ring, and an outside leg shows the extension's number. A line of another organisation is ignored.
 
 Every plan for digits dialled on a line has a `from` block: the line, its phone, the extension it calls as, and `from.presentNumber`, the number that line shows on a call out. It is there for an internal call too, so call control can keep it for an emergency call it has to place with no plan. It is null when the line has no number to show.
 

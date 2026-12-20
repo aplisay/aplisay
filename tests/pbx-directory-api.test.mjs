@@ -545,6 +545,21 @@ describe('phone system directory API', () => {
       expect(plan.ring.steps[0].seconds).toBe(45);
     });
 
+    test('a follow-on request from a line keeps that line as the caller, and ignores a line of another organisation', async () => {
+      const robLine = (await ok(get('ownerA', `/phones/${made.robDesk.id}`))).lines[0];
+      const username = await usernameOf(robLine);
+      const plan = await resolve({ kind: 'extension', organisationId: orgs.a, extensionId: made.sales.extension.id, callerId: '130', fromEndpoint: username, hop: 1 });
+      expect(plan.caller).toMatchObject({ number: '130', internal: true });
+      expect(plan.from).toMatchObject({ phoneId: made.robDesk.id, lineId: robLine.id });
+      expect(plan.ring.steps[0].legs.some((leg) => leg.phoneId === made.robDesk.id)).toBe(false);
+
+      const other = await person('ownerB', 'Bea Other', '150');
+      const across = await resolve({ kind: 'extension', organisationId: orgs.b, extensionId: other.extension.id, callerId: '+447700900123', fromEndpoint: username });
+      expect(across.caller).toMatchObject({ number: '+447700900123', internal: false });
+      expect(across.from).toBeUndefined();
+      await ok(del('ownerB', `/directory/entries/${other.entry.id}`));
+    });
+
     test('a rename changes the label and is recorded, with no line changed', async () => {
       const lines = await db.Line.count();
       const renamed = await ok(patch('ownerA', `/directory/entries/${made.sales.entry.id}`, { name: 'Sales team' }));

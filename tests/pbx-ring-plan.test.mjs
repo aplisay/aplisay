@@ -1246,3 +1246,41 @@ describe('before the schema 82 upgrade', () => {
     expect(plan(s, toExtension('x-200')).recording).toEqual({ record: true });
   });
 });
+
+describe('a call sent on to another extension', () => {
+  const mobile = { kind: 'external', number: '+447700900999' };
+
+  test('an outside no-answer destination names the extension\'s own number for the authorisation', () => {
+    const s = baseSnapshot();
+    ext(s, 'x-200').params = { noAnswer: mobile };
+    expect(plan(s, toExtension('x-200')).noAnswer).toEqual({
+      kind: 'external', number: '+447700900999', presentNumber: CALLER, fallbackPresentNumber: '+442079460810', outside: true,
+    });
+  });
+
+  test('from a line, the follow-on plan keeps the internal caller, leaves out the calling phone, and shows the extension\'s number', () => {
+    const s = baseSnapshot();
+    ext(s, 'x-200').params = { noAnswer: mobile };
+    const result = plan(s, toExtension('x-200', { callerId: '101', fromLineId: 'ln-p-priya-desk-1', hop: 1 }));
+    expect(result.caller).toMatchObject({ number: '101', internal: true });
+    expect(result.from).toMatchObject({ lineId: 'ln-p-priya-desk-1', phoneId: 'p-priya-desk', extensionNumber: '101' });
+    expect(result.skipped).toContainEqual({ entryId: 'e-priya', phoneId: 'p-priya-desk', reason: 'caller_phone' });
+    expect(legFor(result, 'p-priya-desk')).toBeUndefined();
+    expect(result.noAnswer).toMatchObject({ presentNumber: '+442079460810', fallbackPresentNumber: '+442079460810' });
+  });
+
+  test('a line the snapshot does not have counts as an outside caller', () => {
+    const s = baseSnapshot();
+    const result = plan(s, toExtension('x-200', { fromLineId: 'ln-gone' }));
+    expect(result.caller).toMatchObject({ number: CALLER, internal: false });
+    expect(result.from).toBeUndefined();
+  });
+
+  test('an extension with nothing to show falls back to the number the call came in on', () => {
+    const s = baseSnapshot();
+    delete s.organisation.mainNumber;
+    ext(s, 'x-210').params = { noAnswer: mobile };
+    const result = plan(s, toExtension('x-210', { calledNumber: '+442079460810', hop: 1 }));
+    expect(result.noAnswer).toMatchObject({ presentNumber: CALLER, fallbackPresentNumber: '+442079460810' });
+  });
+});
