@@ -374,6 +374,16 @@ describe('app phones', () => {
     test('answers 404 for an id that is no device', async () => {
       expect(await refused(profile(randomUUID()))).toEqual({ status: 404, code: 'no_device' });
     });
+
+    test('gives the same emergency numbers and stand-in as the list of lines for call control', async () => {
+      const { device } = await pairNew();
+      await withEnv({ PBX_EMERGENCY_STAND_IN: '55501' }, async () => {
+        const { emergency } = await ok(profile(device.device));
+        expect(emergency).toEqual({ numbers: ['999', '112'], test: '55501' });
+        expect((await ok(get('system', '/agent-db/pbx/lines?limit=1'))).emergency).toEqual(emergency);
+        expect((await ok(profile(made.priyaBrowser.id))).emergency).toEqual(emergency);
+      });
+    });
   });
 
   describe('push tokens', () => {

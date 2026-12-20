@@ -415,7 +415,8 @@ The lines stay registered and the phones still fetch their settings, so an emerg
 - **999 and 112 do not change.** The setting adds one string. It switches nothing on.
 - **The form.** 3 to 8 digits that do not start with 0 or 1, and do not begin with 999 or 911. 0 starts a national number, and every UK short code but 999 starts with 1. The server does not start with any other value, and logs a warning at start when it is set.
 - **Extensions.** While it is set, no extension can be created on the stand-in's digits or moved to them. An extension that already has them keeps them, but a call dialled from a line to those digits gets the emergency plan.
-- **Both services.** Call control decides first which call is an emergency call. If call control has the stand-in and this server does not, the plan is an ordinary one, or a refusal, and the call still goes with the number the line showed on its last call. If this server has it and call control does not, call control refuses the plan with 500, as it refuses any emergency plan while emergency calls are off. Set the same digits on both.
+- **One place for the numbers.** This server gives the emergency numbers and the stand-in, as `emergency: { "numbers": ["999", "112"], "test" }`, in the profile of every phone client (`GET /agent-db/pbx/app/devices/{id}/profile`) and with every page of the list of lines for call control (`GET /agent-db/pbx/lines`). appedge tells each client what the profile says, in place of its own settings. `test` is left out when the setting is not set or not good. So the stand-in is set here, and a test call from a desk phone, a browser phone or an app tests the same digits.
+- **Call control.** Call control decides first which call is an emergency call, and still has a setting of its own with the digits, and the test number the call goes to. If call control has the stand-in and this server does not, the plan is an ordinary one, or a refusal, and the call still goes with the number the line showed on its last call. If this server has it and call control does not, call control refuses the plan with 500, as it refuses any emergency plan while emergency calls are off. Set the same digits on both, until call control takes them from the list of lines.
 - **The record.** Call control marks the call `standIn: true` (see [What a call read shows](#what-a-call-read-shows)).
 
 Leave it unset. Set it for a route test only, and remove it straight after: while it is set, anyone on a desk phone who dials those digits calls the test number, and call control applies no outbound policy and no limits to the call.
@@ -500,7 +501,8 @@ Each side has its own call record, in its own organisation. Call control records
       "caller": { "number": "201", "display": "Priya N. 201", "internal": true }
     }
   ],
-  "next": "o1-MGQ4ZjQxNzEtNTRjMy00NWI0LThkNWUtODdlODRiOThjMzI0"
+  "next": "o1-MGQ4ZjQxNzEtNTRjMy00NWI0LThkNWUtODdlODRiOThjMzI0",
+  "emergency": { "numbers": ["999", "112"] }
 }
 ```
 
@@ -510,6 +512,8 @@ Each side has its own call record, in its own organisation. Call control records
 - An outside number, such as a mobile, has no line here.
 - An organisation's lines are listed whatever its switches: also with the phone system off, a charge unpaid, or the organisation deactivated. An emergency plan is still given for those lines.
 - The state of a number's emergency address record is not here. The plan for the call gives it.
+
+`emergency` is the emergency numbers and the stand-in, the same on every page and in every phone client's profile (see [the emergency stand-in](#the-emergency-stand-in)).
 
 Paging is by organisation. `limit` is how many organisations a page holds, not how many lines: from 1 to 100, and 25 when absent. A page holds every line of each of its organisations, in organisation order and then line order. `next` is the `after` of the following page, and null on the last page. Treat it as opaque.
 

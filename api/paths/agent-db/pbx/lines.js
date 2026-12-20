@@ -1,5 +1,6 @@
 import { listLines, DEFAULT_PAGE, MAX_PAGE } from '../../../../lib/pbx/line-list.js';
 import { sendPbxError } from '../../../../lib/pbx/errors.js';
+import { emergencyNumbers } from '../../../../lib/pbx/emergency-stand-in.js';
 
 /**
  * GET /api/agent-db/pbx/lines: every line of a desk phone, browser phone or app phone,
@@ -15,10 +16,13 @@ export default function (logger) {
       // As it was sent: the query parser rounds a fraction down before this runs.
       const sent = new URL(req.originalUrl, 'http://localhost').searchParams;
       const limit = sent.get('limit');
-      res.send(await listLines({
-        after: sent.get('after') ?? '',
-        limit: limit === null || limit === '' ? DEFAULT_PAGE : (/^\d+$/.test(limit) ? Number(limit) : NaN),
-      }));
+      res.send({
+        ...await listLines({
+          after: sent.get('after') ?? '',
+          limit: limit === null || limit === '' ? DEFAULT_PAGE : (/^\d+$/.test(limit) ? Number(limit) : NaN),
+        }),
+        emergency: emergencyNumbers(),
+      });
     } catch (err) {
       sendPbxError(res, err, logger, 'error listing phone system lines');
     }
@@ -42,7 +46,7 @@ export default function (logger) {
           'application/json': {
             schema: {
               type: 'object',
-              required: ['lines', 'next'],
+              required: ['lines', 'next', 'emergency'],
               properties: {
                 lines: {
                   type: 'array',
@@ -78,6 +82,14 @@ export default function (logger) {
                   },
                 },
                 next: { ...nullable('string'), description: 'The `after` of the next page. Null on the last page.' },
+                emergency: {
+                  type: 'object',
+                  description: 'The emergency numbers and the stand-in, as every phone client is told them.',
+                  properties: {
+                    numbers: { type: 'array', items: { type: 'string' }, description: '999 and 112.' },
+                    test: { type: 'string', description: 'The emergency stand-in (`PBX_EMERGENCY_STAND_IN`). Left out when it is not set.' },
+                  },
+                },
               },
             },
           },
