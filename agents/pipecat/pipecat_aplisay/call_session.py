@@ -2641,7 +2641,19 @@ class CallSession:
             # Confidence tone toward the caller while the transfer is placed
             # (blind: until refer/bridge completes; consult: silence-gap fill
             # for the whole consultation). Derives stop from transfer_state.
-            self._tone_arm("consult" if op == "consultative" else "blind")
+            # On a kept call's consult, call control plays its hold sound instead.
+            if not (kept_call and op == "consultative"):
+                self._tone_arm("consult" if op == "consultative" else "blind")
+            if kept_call and self._bta_targets:
+                # Call control watches the person's keys; this worker keeps
+                # what the agent a key brings back is told.
+                from .bridged_transfer import bta_context_from_session
+
+                bta = bta_context_from_session(self, self._bta_targets, destination=str(args.get("number") or ""))
+                self.gateway_session.handback = {"keys": list(self._bta_targets), "gapMs": int(bta.dtmf_timeout_s * 1000)}
+                kept_handbacks = getattr(self.sip_gateway, "kept_handbacks", None)
+                if isinstance(kept_handbacks, dict):
+                    kept_handbacks[self.gateway_session.session_id] = bta
             await self.gateway_session.transfer(req)
             # For consultative, the gateway returns immediately while
             # consultation is in flight — accept/reject tools on the

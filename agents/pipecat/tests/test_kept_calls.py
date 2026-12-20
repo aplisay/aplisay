@@ -263,14 +263,16 @@ def test_the_kept_session_sends_its_actions(monkeypatch):
         # A call that is already over: the hangup is not an error.
         await session.shutdown()
         await session.send_dtmf("9")
-        await session.transfer(TransferRequest(destination="ext:200", operation="consultative"))
         await session.transfer(TransferRequest(destination="ext:200", operation="blind"))
+        # A consult needs the gateway, to make its session on.
+        with pytest.raises(RuntimeError):
+            await session.transfer(TransferRequest(destination="ext:200", operation="consultative"))
 
     asyncio.run(run())
     actions = [(body["action"], body.get("target")) for _, _, _, body in cc.seen]
-    assert actions == [("hangup", None), ("dtmf", None), ("consult", "ext:200"), ("transfer", "ext:200")]
+    assert actions == [("hangup", None), ("dtmf", None), ("transfer", "ext:200")]
     # The refused hangup did not use its seq.
-    assert [body["seq"] for _, _, _, body in cc.seen] == [1, 1, 2, 3]
+    assert [body["seq"] for _, _, _, body in cc.seen] == [1, 1, 2]
 
 
 def test_the_agent_row_of_a_kept_call_is_a_child_of_call_controls_row(monkeypatch):
@@ -407,3 +409,81 @@ def test_call_control_events_move_the_transfer_state(monkeypatch):
     assert send([{"id": "e4", "type": "transfer.failed"}], session_id="vb-gone").status_code == 200
     assert send([{"id": "e5"}], session_id=None).status_code in (400, 422)
     del rig
+
+
+
+# ---- consult and hand-back on a kept call --------------------------------
+
+
+def test_a_kept_consult_makes_its_session_and_completes_or_cancels_through_call_control(monkeypatch):
+    cc = _Callctl(monkeypatch, [(None, 202, {"accepted": True, "consultId": "co-1"})])
+    gateway = VoiceblenderSipGateway()
+    kept = KeptCall(call_id="cc-1", session_id="vb-1")
+    session = KeptGatewaySession(
+        transport=object(), session_id="vb-1", leg_id="leg-1", kept=kept, actions=cc.actions, gateway=gateway,
+        handback={"keys": ["*1"], "gapMs": 1500},
+    )
+
+    async def run():
+        await session.transfer(TransferRequest(destination="ext:200", operation="consultative", transfer_prompt_template="t"))
+        consult_body = cc.seen[0][3]
+        assert consult_body["action"] == "consult" and consult_body["target"] == "ext:200"
+        assert consult_body["handback"] == {"keys": ["*1"], "gapMs": 1500}
+        socket_session = consult_body["socketUrl"].rsplit("/", 1)[1]
+        assert consult_body["socketUrl"] == f"{gateway.worker_ws_base}/voiceblender/agent/{socket_session}"
+        pending = gateway.pending_attaches[socket_session]
+        consult = pending.inbound_ctx.raw["kept_consult"]
+        assert consult.consult_id == "co-1" and gateway.consult_payload(socket_session) is not None
+
+        # The consult agent's session, as the socket's set-up builds it.
+        ctx = InboundCallContext(session_id=socket_session, called_id="ext:200", caller_id=None,
+                                 raw={"transport": object(), "leg_id": "", "kept_consult": consult})
+        consult_gw = await gateway.setup_inbound(ctx, GatewaySessionParams(session_id=socket_session))
+        assert isinstance(consult_gw, kept_session.KeptConsultGatewaySession)
+
+        # Accepted: complete. The consult session's end then sends nothing.
+        await session.bridge_with(consult_gw)
+        await consult_gw.shutdown()
+        # A second consult, refused by its agent: cancel.
+        cc.answers.append((None, 202, {"accepted": True, "consultId": "co-2"}))
+        await session.transfer(TransferRequest(destination="ext:201", operation="consultative"))
+        second = session.consult
+        refused_gw = kept_session.KeptConsultGatewaySession(transport=object(), session_id="c2", leg_id="", consult=second)
+        await refused_gw.shutdown()
+
+    asyncio.run(run())
+    actions = [(body["action"], body.get("consultId")) for _, _, _, body in cc.seen]
+    assert actions == [("consult", None), ("complete", "co-1"), ("consult", None), ("cancel", "co-2")]
+
+
+def test_a_hand_back_prepare_brings_the_agent_the_key_names(monkeypatch):
+    from pipecat_aplisay import bridged_transfer
+    from pipecat_aplisay.bridged_transfer import BtaContext, BtaTarget
+
+    rig = _Rig(monkeypatch)
+    target = BtaTarget(key="*1", agent_id="agent-2", include_history=True, summary_agent_id=None)
+    bta = BtaContext(
+        targets={"*1": target}, agent=INSTANCE["Agent"], instance=INSTANCE, parent_call_id="call-1",
+        organisation_id="org-1", user_id="u", instance_id="inst-1", caller_id="+441234", called_id="+445678", transcript="",
+    )
+    rig.gateway.kept_handbacks["vb-1"] = bta
+    asked = []
+
+    async def prepare_takeover(ctx, tgt, *, platform, session_id):
+        asked.append((ctx, tgt, session_id))
+        return bridged_transfer.TakeoverPayload(agent={}, instance={}, call=types.SimpleNamespace(id="call-2", metadata={}), extra={})
+
+    monkeypatch.setattr(bridged_transfer, "prepare_takeover", prepare_takeover)
+    response = rig.post(_prepare(purpose="handback", previousSessionId="vb-1", key="*1", prepareId="pr-h"))
+    body = response.json()
+    assert response.status_code == 200 and body["accepted"] is True
+    (ctx, tgt, session_id), = asked
+    assert ctx is bta and tgt is target and session_id == body["sessionId"]
+    takeover = rig.gateway.takeover_payload(session_id)
+    assert takeover.extra["leg_id"] == "leg-1"
+    assert takeover.extra["kept"].action_key == body["actionKey"] and takeover.extra["kept"].call_id == "cc-1"
+
+    # A key this worker kept nothing for, or a session it never had.
+    assert rig.post(_prepare(purpose="handback", previousSessionId="vb-1", key="#9", prepareId="pr-x")).json() == {
+        "accepted": False, "reason": "handback_unknown"}
+    assert rig.post(_prepare(purpose="handback", previousSessionId="vb-9", key="*1", prepareId="pr-y")).status_code == 404

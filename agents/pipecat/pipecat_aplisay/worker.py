@@ -102,7 +102,7 @@ from .sip_gateway import (
     normalise_display_name,
 )
 from .sip_gateway.voiceblender_gateway import INBOUND_DISPATCH, LISTEN_SIDES
-from .sip_gateway.kept_session import callctl_configured
+from .sip_gateway.kept_session import KeptCall, callctl_configured
 from .webrtc_client_watch import close_when_client_gone
 from .webrtc_peers import forward_to_owner
 from pipecat.serializers.protobuf import ProtobufFrameSerializer
@@ -744,6 +744,14 @@ def _apply_callctl_event(session: Optional[CallSession], session_id: str, event:
         session.transfer_state = TransferState("talking", "Transfer connected")
     elif kind == "transfer.failed":
         session.transfer_state = TransferState("failed", f"Transfer failed: {reason or 'no reason given'}")
+    elif kind == "consult.ringing":
+        session.transfer_state = TransferState("dialling", "Dialling transfer target...")
+    elif kind == "consult.failed":
+        session.transfer_state = TransferState("failed", f"Consult failed: {reason or 'no reason given'}")
+    elif kind == "consult.cancelled" and reason == "hung_up":
+        session.transfer_state = TransferState("failed", "The person hung up before the transfer")
+    elif kind == "consult.completed":
+        session.transfer_state = TransferState("talking", "Transfer connected")
     log.info("call control event")
 
 
@@ -854,6 +862,8 @@ async def _decide_prepare(app: FastAPI, gateway: VoiceblenderSipGateway, payload
     organisation_id = payload.get("organisationId")
     if organisation_id and agent.get("organisationId") not in (None, organisation_id):
         return _refused(404, "instance_not_in_organisation")
+    if payload.get("purpose") == "handback":
+        return await _decide_handback(gateway, payload, instance)
     event = payload.get("ringing") if isinstance(payload.get("ringing"), dict) else {}
     session_id, socket_url, action_key = gateway.prepare_kept(
         leg_id=payload["legId"],
@@ -866,6 +876,33 @@ async def _decide_prepare(app: FastAPI, gateway: VoiceblenderSipGateway, payload
         call_control_id=payload["callId"],
     )
     return 200, {"accepted": True, "sessionId": session_id, "socketUrl": socket_url, "actionKey": action_key}, None
+
+
+async def _decide_handback(gateway: VoiceblenderSipGateway, payload: dict, instance: dict):
+    """A person on a kept call pressed a hand-back key. The agent the key
+    brings is in what this worker kept when the earlier session transferred;
+    a worker that has restarted since has nothing, and refuses."""
+    from .bridged_transfer import prepare_takeover
+
+    bta = gateway.kept_handbacks.get(payload.get("previousSessionId") or "")
+    target = (bta.targets or {}).get(payload.get("key") or "") if bta is not None else None
+    if target is None:
+        return _refused(404, "handback_unknown")
+    session_id = f"vb-{uuid.uuid4()}"
+    kept = KeptCall(call_id=payload["callId"], session_id=session_id)
+    try:
+        async with asyncio.timeout(_PREPARE_LOOKUP_SECS):
+            takeover = await prepare_takeover(bta, target, platform=PLATFORM, session_id=session_id)
+    except TimeoutError:
+        return _refused(503, "not_ready_in_time")
+    except Exception as e:  # noqa: BLE001
+        logger.bind(key=payload.get("key")).warning(f"kept call hand-back not prepared: {e}")
+        return _refused(503, "handback_failed")
+    takeover.extra["leg_id"] = payload["legId"]
+    takeover.extra["kept"] = kept
+    gateway.register_takeover_session(session_id, takeover)
+    socket_url = f"{gateway.worker_ws_base}/voiceblender/agent/{session_id}"
+    return 200, {"accepted": True, "sessionId": session_id, "socketUrl": socket_url, "actionKey": kept.action_key}, None
 
 
 async def _decide_inbound_dispatch(
@@ -1936,7 +1973,11 @@ async def _voiceblender_agent(websocket: WebSocket, session_id: str) -> None:
             session_id=session_id,
             called_id=aplisay_meta.get("calledId"),
             caller_id=aplisay_meta.get("callerId"),
-            raw={"transport": transport, "leg_id": takeover.extra.get("leg_id")},
+            raw={
+                "transport": transport, "leg_id": takeover.extra.get("leg_id"),
+                # A hand-back on a call that call control keeps.
+                **({"kept": takeover.extra["kept"]} if takeover.extra.get("kept") else {}),
+            },
         )
         try:
             session = await setup_takeover_call(sip_gateway, ctx, payload=takeover)

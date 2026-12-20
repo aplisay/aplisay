@@ -144,6 +144,16 @@ def _json(resp: Any) -> dict:
 
 
 @dataclass
+class KeptConsult:
+    """A consult by the agent of a kept call: call control's id for it, and
+    whether it was completed, so the consult session's end is not a cancel."""
+
+    parent: "KeptGatewaySession"
+    consult_id: Optional[str] = None
+    completed: bool = False
+
+
+@dataclass
 class KeptGatewaySession(GatewaySession):
     """The gateway session of a call that call control keeps."""
 
@@ -154,6 +164,12 @@ class KeptGatewaySession(GatewaySession):
     actions: CallctlActions
     # Call control owns the call's records and recording.
     keeps_call: bool = True
+    # The gateway, for a consult session to register. None in tests.
+    gateway: Any = None
+    # How a person brings an agent back after this session's transfer:
+    # {"keys", "gapMs"}, set by the call session before it transfers.
+    handback: Optional[dict] = None
+    consult: Optional[KeptConsult] = None
 
     async def hangup(self, reason: str) -> None:
         logger.bind(session_id=self.session_id, reason=reason).info("kept call: asking call control to hang up")
@@ -167,10 +183,67 @@ class KeptGatewaySession(GatewaySession):
         await self.actions.act(self.kept, "dtmf", digits=digits)
 
     async def transfer(self, req: TransferRequest) -> None:
-        operation = "consult" if (req.operation or "blind") == "consultative" else "transfer"
-        await self.actions.act(self.kept, operation, target=req.destination)
+        if (req.operation or "blind") != "consultative":
+            await self.actions.act(self.kept, "transfer", target=req.destination, handback=self.handback)
+            return
+        if self.gateway is None:
+            raise RuntimeError("kept call: no gateway to make a consult session on")
+        consult = KeptConsult(parent=self)
+        consult_session_id, socket_url = self.gateway.prepare_kept_consult(self, req, consult)
+        try:
+            answer = await self.actions.act(
+                self.kept, "consult", target=req.destination, socketUrl=socket_url, handback=self.handback
+            )
+        except Exception:
+            self.gateway.forget_kept_consult(consult_session_id)
+            raise
+        consult.consult_id = answer.get("consultId")
+        self.consult = consult
+
+    async def _complete(self) -> None:
+        consult = self.consult
+        if consult is None or not consult.consult_id:
+            raise RuntimeError("kept call: no consult to complete")
+        await self.actions.act(self.kept, "complete", consultId=consult.consult_id)
+        consult.completed = True
+
+    async def bridge_with(self, other: GatewaySession, *, monitor_dtmf: bool = False, tap_audio: bool = False) -> None:
+        # Call control joins the consulted person to the caller.
+        await self._complete()
+
+    async def attended_refer_with(self, other: GatewaySession) -> None:
+        await self._complete()
 
     async def shutdown(self) -> None:
         # The end of this session ends the call, unless call control has
         # already ended it or taken this session off it: it then refuses.
         await self.hangup("session_end")
+
+
+@dataclass
+class KeptConsultGatewaySession(GatewaySession):
+    """The consult agent's session on a kept call. Call control attached its
+    socket to the person's leg; its only action is to end the consult, sent as
+    the first session's cancel."""
+
+    transport: BaseTransport
+    session_id: str
+    leg_id: str
+    consult: KeptConsult
+    keeps_call: bool = True
+
+    async def hangup(self, reason: str) -> None:
+        await self.shutdown()
+
+    async def shutdown(self) -> None:
+        consult = self.consult
+        if consult.completed or not consult.consult_id:
+            return
+        parent = consult.parent
+        try:
+            await parent.actions.act(parent.kept, "cancel", consultId=consult.consult_id)
+        except CallctlActionError as e:
+            logger.bind(session_id=self.session_id, status=e.status, code=e.code).warning("kept consult: cancel not done")
+
+    async def transfer(self, req: TransferRequest) -> None:
+        raise RuntimeError("the consult agent of a kept call cannot transfer")
