@@ -37,7 +37,8 @@ The first API key and encryption of stored secrets.
 | `CREDENTIALS_KEY` | API |  | Key that encrypts stored SIP passwords and agent key material. Unset means they are stored in plain text, with a warning. Set it in every real deployment (openssl rand -base64 32) and never change it once data exists. Secret. |
 | `AUTHENTICATE_USERS` | API |  | Removed. If it is still set the server warns and ignores it: every request needs an API key. |
 | `B2BUA_HEARTBEAT_TOKEN` | API |  | Token that B2BUA nodes may use, instead of SHARED_API_TOKEN, to report themselves to POST /api/agent-db/b2bua-nodes. Secret. |
-| `CALLCTL_SHARED_TOKEN` | API |  | Token call control sends as x-callctl-token. It opens /api/agent-db/pbx and nothing else. Unset means those routes are closed. Use a long random value (openssl rand -hex 32). Secret. |
+| `CALLCTL_SHARED_TOKEN` | API |  | Token call control sends as x-callctl-token. It opens /api/agent-db/pbx, except /api/agent-db/pbx/app, and nothing else. Unset means those routes are closed. Use a long random value (openssl rand -hex 32). Secret. |
+| `APPEDGE_SHARED_TOKEN` | API |  | Token appedge, the service that holds the sockets of browser phones, sends as x-appedge-token. It opens /api/agent-db/pbx/app and nothing else, and the call control token does not open those routes. Unset means they are closed. Use a long random value (openssl rand -hex 32). Secret. |
 
 ## Database
 

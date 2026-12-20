@@ -207,6 +207,7 @@ After an upgrade from a version that stored line passwords, `tools/agent-admin.j
 | `PBX_LINE_PASSWORD_RESET` | `true` lets an admin reset a line's SIP password and read the new one once. Unset means off |
 | `PROV_PUBLIC_URL` | The https address desk phones fetch their settings from. See [phone-provisioning.md](phone-provisioning.md) for the other `PROV_*` settings |
 | `CALLCTL_SHARED_TOKEN` | The token call control sends as `x-callctl-token` |
+| `APPEDGE_SHARED_TOKEN` | The token appedge sends as `x-appedge-token`. See [Browser phones](#browser-phones). Unset means its routes are closed |
 | `PBX_SHORT_CODES` | The UK short codes a desk phone may call, such as `101,111`. See [Short codes](#short-codes). Unset means off |
 | `PBX_SHORT_CODE_TRUNK` | The trunk every short code goes out on. Unset means the trunk of the number the line shows |
 | `PBX_EMERGENCY_STAND_IN` | Digits that get the plan for 999. See [The emergency stand-in](#the-emergency-stand-in). Unset means off |
@@ -294,6 +295,8 @@ These are under `/api/agent-db/pbx`. They take `x-callctl-token` only. The worke
 | `POST /agent-db/pbx/resync/claim` | Which desk phones should be told to fetch their settings? The request may be held open. See [phone provisioning](phone-provisioning.md#telling-a-phone-that-its-settings-changed) |
 
 `POST /agent-db/pbx/lockouts` is under the same path but takes the SIP edge's `x-sipedge-token` only, and that token opens nothing else. See [Line alarms](#line-alarms).
+
+The routes under `/agent-db/pbx/app` are under the same path too, but take appedge's `x-appedge-token` only. That token opens nothing else, and the call control token does not open them. See [Browser phones](#browser-phones).
 
 `resolve` always answers 200 with a plan for a request it could decide. `action` is one of:
 
