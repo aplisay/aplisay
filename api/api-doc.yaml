@@ -3896,7 +3896,11 @@ components:
           enum: [connection, ring_all, hunt, queue, agent, forward]
           description: |-
             `connection`: on the organisation's own phone system. `ring_all`: every phone of every
-            member rings at once. Other types are released later.
+            member rings at once. `hunt`: the members are rung one after another, in their order,
+            each for `params.stepSeconds`; all of one member's phones ring together. `forward`:
+            no phone rings and the call goes to the outside number `forwardTo`. `queue` and
+            `agent` are released later. `GET /me` lists the types this deployment accepts in
+            `phoneSystemRelease.extensionTypes`.
         entryId: { type: string, nullable: true }
         name: { type: string }
         entryKind: { type: string, nullable: true }
@@ -3904,10 +3908,8 @@ components:
         ownerEntryId: { type: string, nullable: true }
         connectionId: { type: string, nullable: true }
         instanceId: { type: string, nullable: true }
-        forwardTo: { type: string, nullable: true }
-        params:
-          type: object
-          description: 'Settings: `ringSeconds` (5 to 90, default 30), `callWaiting` (default true), `record` (default false), `transcribe` (default false: a transcript of each recorded call, only while `record` is true; switching it on answers 503 `phone_system_not_ready` until the database has the transcript upgrade).'
+        forwardTo: { type: string, nullable: true, description: "Type `forward`: the outside number calls go to, in E.164." }
+        params: { $ref: '#/components/schemas/DirectoryExtensionParams' }
         outboundNumber: { type: string, nullable: true }
         shownNumber: { type: string, nullable: true, description: "The number calls out from this extension show." }
         shownNumberSource: { type: string, nullable: true, enum: [outbound, only, main] }
@@ -3926,13 +3928,71 @@ components:
         entryId: { type: string, format: uuid, nullable: true }
         connectionId: { type: string, nullable: true, description: "Type `connection`. Null means the connection the call is on." }
         instanceId: { type: string, nullable: true }
-        forwardTo: { type: string, nullable: true }
-        params: { type: object, nullable: true }
+        forwardTo: { type: string, nullable: true, description: "Type `forward`: the outside number calls go to. A full number, stored in E.164." }
+        params:
+          type: object
+          nullable: true
+          description: "The settings, as `DirectoryExtensionParams` describes them. On update, only the keys given change, and a key set to null is cleared. Null clears every setting."
         outboundNumber: { type: string, nullable: true, description: "One of the numbers that ring this extension, shown on calls out." }
         members:
           type: array
           items: { type: string, format: uuid }
           description: On create only. People to add as members.
+    DirectoryExtensionParams:
+      type: object
+      description: >-
+        An extension's settings. An unknown key, or a value out of range, is refused with 400
+        `invalid_params` and `field: "params.<key>"`. A setting this deployment has not released
+        is refused with 409: `feature_not_available` for `openingHours`, `destination_not_available`
+        for a destination kind (see `GET /me`, `phoneSystemRelease`).
+      properties:
+        ringSeconds: { type: integer, minimum: 5, maximum: 90, description: "How long the phones ring. Default 30." }
+        callWaiting: { type: boolean, description: "Whether a phone already in a call still rings. Default true." }
+        record: { type: boolean, description: "Record each call. Default false." }
+        transcribe:
+          type: boolean
+          description: "A transcript of each recorded call, only while `record` is true. Default false. Switching it on answers 503 `phone_system_not_ready` until the database has the transcript upgrade."
+        stepSeconds: { type: integer, minimum: 5, maximum: 120, description: "Type `hunt` only: how long each member's phones ring before the next member's. Default 20." }
+        order:
+          type: string
+          enum: [fixed, round_robin, longest_idle]
+          description: "Type `hunt` only. `fixed`: always in the members' order. `round_robin`: start after the member who last answered a call to this extension. `longest_idle`: start with the member whose last call ended longest ago; a member on a call goes last. Both are read from the call records of the last 14 days. Default `fixed`."
+        openingHours:
+          type: object
+          nullable: true
+          description: "When the extension is open. Null, or not set, means always open. Outside these hours a call goes to `outOfHours` when it is set, and rings as usual when it is not."
+          required: [timezone, windows]
+          properties:
+            timezone: { type: string, description: "An IANA time zone, such as `Europe/London`. Times are wall-clock times there, so a window keeps its hours when the clocks change." }
+            windows:
+              type: array
+              minItems: 1
+              items:
+                type: object
+                required: [days, from, to]
+                properties:
+                  days: { type: array, items: { type: integer, minimum: 1, maximum: 7 }, description: "1 is Monday, 7 is Sunday." }
+                  from: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' }
+                  to: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', description: "A `to` that is not after `from` runs past midnight. The window then belongs to the day it starts on." }
+        before: { $ref: '#/components/schemas/CallDestination' }
+        noAnswer: { $ref: '#/components/schemas/CallDestination' }
+        outOfHours: { $ref: '#/components/schemas/CallDestination' }
+    CallDestination:
+      type: object
+      nullable: true
+      description: >-
+        Where a call goes in place of ringing: `before` (before any phone rings), `noAnswer` (when
+        the last phone stops ringing unanswered; not set means the call is released), or
+        `outOfHours` (outside `openingHours`). Out of hours is applied first, then `before`, then
+        the type. An `extension` must be another live extension of the same organisation. An
+        `external` number is rung as an outside leg and passes the outbound authorisation when
+        the call is placed.
+      required: [kind]
+      properties:
+        kind: { type: string, enum: [extension, external, agent] }
+        extensionId: { type: string, format: uuid, description: "Kind `extension`." }
+        number: { type: string, description: "Kind `external`: a number in E.164." }
+        instanceId: { type: string, format: uuid, description: "Kind `agent`, in a later release." }
     DirectoryExtensionMember:
       type: object
       properties:
@@ -4345,6 +4405,20 @@ components:
             brand: { type: string, nullable: true }
             capabilities: { type: array, items: { type: string } }
         brand: { type: string, nullable: true, description: "The brand a service key acts for. Null for a person." }
+        phoneSystemRelease:
+          type: object
+          description: >-
+            What this deployment's phone system accepts. It is the same for every organisation:
+            an organisation also needs the `phoneSystem` capability. A front end offers only these.
+          properties:
+            release: { type: string, enum: ['1', '1c', '2', '3', '4'] }
+            extensionTypes: { type: array, items: { type: string }, description: "The extension types that may be set." }
+            destinationKinds:
+              type: array
+              items: { type: string }
+              description: "The kinds a `before`, `noAnswer` or `outOfHours` destination may have. Empty when none may be set."
+            phoneKinds: { type: array, items: { type: string } }
+            openingHours: { type: boolean, description: "Whether `params.openingHours` may be set." }
         role: { type: string, nullable: true }
         status: { type: string, nullable: true }
         permissions: { type: object, additionalProperties: { type: array, items: { type: string } } }

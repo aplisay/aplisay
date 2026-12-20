@@ -11,14 +11,14 @@ This page describes the part of the API that lets desk phones register to the pl
 - **Internal routes for call control.** A separate service decides what each call does by asking this API. For a call that belongs to an agent, the answer names the agent.
 - **Emergency address records.** The state of the address the carrier holds for each number, kept for the service that sends it. An organisation's own users read the records of its numbers and choose which address each should hold. See [emergency-records.md](emergency-records.md).
 
-Not here yet: the service that carries the calls, phone provisioning, hunt groups, queues, agents inside phone system calls, and charging.
+Not here yet: the service that carries the calls, phone provisioning, queues, agents inside phone system calls, and charging.
 
 ## The two switches
 
 | Switch | Where | What it does |
 |---|---|---|
 | The `phoneSystem` capability | `PUT /organisations/{id}/capabilities` with `{ "capabilities": ["phoneSystem"] }`. Needs `organisation:setCapabilities`: a platform operator for any organisation, or a brand's service key for the organisations of its brand. A new organisation starts with its brand's defaults (see below) | Switches the phone system on for one organisation. Without it every phone system request answers 403 with code `phone_system_disabled` |
-| `PBX_RELEASE` | An environment variable of the API server | Which extension types and phone kinds the deployment accepts. Unset means `1`: types `connection` and `ring_all`, phones `deskphone` and `external` |
+| `PBX_RELEASE` | An environment variable of the API server | Which extension types and phone kinds the deployment accepts. Unset means `1`: types `connection` and `ring_all`, phones `deskphone` and `external`. `1c` adds types `hunt` and `forward`, opening hours, and where a call goes (see [Hunt groups, forwards and opening hours](#hunt-groups-forwards-and-opening-hours)). `GET /me` gives what is accepted, in `phoneSystemRelease` |
 
 A second capability, `phoneRedirect`, lets an organisation's desk phones be bound in the vendor's redirect service (see [phone-provisioning.md](phone-provisioning.md)). Only a platform operator gives or takes it.
 
@@ -68,6 +68,30 @@ Everything else is worked out. For each desk phone the platform takes the people
 A phone rings for at most one person fewer than it has lines, and a one-line phone for one. More is refused with `phone_too_small`.
 
 A line is known by its phone and its extension. While that pair lasts, the line keeps its SIP account and its line number, even when its key moves. Lines are read-only: `GET /phones/{id}/lines`. `GET /phones/{id}/changes` records why a phone's keys changed.
+
+## Hunt groups, forwards and opening hours
+
+From `PBX_RELEASE=1c`.
+
+| Type | What a call does |
+|---|---|
+| `ring_all` | Every phone of every member rings at once, for `params.ringSeconds` |
+| `hunt` | The members are rung one after another, in their order (`huntOrder.set`). Each member's phones ring together, for `params.stepSeconds` (5 to 120, default 20). `params.order` is `fixed` (default), `round_robin` (start after the member who last answered a call to this extension) or `longest_idle` (start with the member whose last call ended longest ago) |
+| `forward` | No phone rings. The call goes to the outside number `forwardTo`. A forward extension has no members and takes no key on any phone |
+
+Both orders are worked out when the call comes in, from the phone system's own call records of the last 14 days (at most the 500 newest rows of the organisation). Round robin counts a member who took a call to this extension; a mobile that answered and got no key press did not. Longest idle takes the end of each member's last call, in or out, on any of their phones. A member on a call now goes last, a member with no call in that time goes first, and members level with each other keep their order. If the records cannot be read, the members ring in their order.
+
+Three settings say where a call goes in place of ringing. Each is a destination: another extension of the organisation (`{ "kind": "extension", "extensionId": "…" }`) or an outside number (`{ "kind": "external", "number": "+44…" }`). An agent as a destination is a later release, and is refused with `destination_not_available`.
+
+| Setting | When |
+|---|---|
+| `params.outOfHours` | Outside `params.openingHours`. Applied first |
+| `params.before` | Before any phone rings |
+| `params.noAnswer` | When the last phone stops ringing unanswered, or no phone could be rung. Not set means the call is released |
+
+`params.openingHours` is `{ "timezone": "Europe/London", "windows": [{ "days": [1, 2, 3, 4, 5], "from": "09:00", "to": "17:30" }] }`. Day 1 is Monday. The times are wall-clock times in the zone, so a window keeps its hours when the clocks change. A window whose `to` is not after its `from` runs past midnight and belongs to the day it starts on. Not set means always open. Outside the hours with no `outOfHours`, the call rings as usual.
+
+An extension cannot name itself as a destination, and an extension that another names cannot be deleted (`extension_is_destination`). A call that is sent on more than 5 times is refused with `too_many_hops`. A leg to an outside number, for a `forward` or a destination, passes the outbound authorisation when it is placed, as a mobile's leg does: the organisation's limits apply to it.
 
 ## Changing several things at once
 
@@ -220,17 +244,19 @@ These are under `/api/agent-db/pbx`. They take `x-callctl-token` only. The worke
 
 | `action` | Meaning |
 |---|---|
-| `ring` | Ring the legs of `ring.steps`, in order. A leg names a line of a phone (`lineId`, `lineNumber`, `key`, the SIP `endpoint`, and what to `display`) or an outside number. When the last step ends unanswered, do what `noAnswer` says |
+| `ring` | Ring the legs of `ring.steps`, in order. A leg names a line of a phone (`lineId`, `lineNumber`, `key`, the SIP `endpoint`, and what to `display`) or an outside number. When the last step ends unanswered, do what `noAnswer` says: `{ "kind": "release" }`; `{ "kind": "extension", "extensionId", "number" }`, then ask again with `request.kind: "extension"` and `hop` one more; or `{ "kind": "external", "number", "presentNumber", "fallbackPresentNumber", "outside": true }`, one outside leg as for `forward` |
 | `outside` | A call from a line to an outside number. `outside.presentNumber` is the number to show |
 | `emergency` | A 999 or 112 call. Always answered, whatever the organisation's switches and whatever the state of the number's [emergency address record](emergency-records.md). `emergency.presentNumber` is the number to show and `emergency.addressState` is the state of its record |
 | `connection` | Send the digits to the organisation's own phone system |
 | `agent` | Hand the call to an agent. `agent` names it: `instanceId`, `agentId` and `runtime`. Today only for a call that goes straight to an agent (see below). An agent as an extension, or as a destination of one, is a later release |
-| `forward` | Later releases |
+| `forward` | One outside leg to `forward.number`. As for an outside leg of a ring step, `forward.presentNumber` is the number to show (the caller's for a call in from outside, else the extension's) and `forward.fallbackPresentNumber` is the extension's own: call control asks the outbound authorisation about that one, and shows it if the carrier refuses the caller's. Given for an extension of type `forward`, and for an outside number named in `outOfHours` or `before` |
 | `refuse` | The call cannot be routed. `reason` says why, for example `number_not_routed`, `phone_system_disabled`, `charge_unpaid` (a monthly charge unpaid for 30 days; emergency calls still go out), or `organisation_deactivated` (see below) |
 
 The plan applies what the directory knows: members, phones, lines, do-not-ring rules, and that an outside number rings only for its own person's own extension. It does not know whether a phone is busy or connected. Call control filters the legs by that.
 
 An outside leg of a ring step, such as a person's mobile, has two numbers. `presentNumber` is the number to show: the caller's for a call in from outside, unless the phone is set to show the extension's. `fallbackPresentNumber` is the extension's own number: call control asks the outbound authorisation about that one, and shows it if the carrier refuses the caller's. An extension with no number to show has no number of its own. For a call that came in on a number (`kind: "number"`), the plan then gives the number the call came in on, in both places where it would give the extension's. For any other call to such an extension, `fallbackPresentNumber` is null.
+
+A request with `kind: "extension"` asks again for a call that call control already holds, after an extension's `noAnswer` named another extension. It names the organisation and the extension, with `callerId`, `hop`, and two fields that keep the caller as the first plan had it: `calledNumber`, the number a call from outside came in on, and `fromEndpoint`, the line a call from a phone was dialled on. With `fromEndpoint`, the plan's `caller` and `from` are those of that line, its phone does not ring, and an outside leg shows the extension's number. A line of another organisation is ignored.
 
 Every plan for digits dialled on a line has a `from` block: the line, its phone, the extension it calls as, and `from.presentNumber`, the number that line shows on a call out. It is there for an internal call too, so call control can keep it for an emergency call it has to place with no plan. It is null when the line has no number to show.
 

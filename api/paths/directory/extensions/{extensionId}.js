@@ -29,7 +29,8 @@ export default function (logger) {
   patch.apiDoc = {
     summary: 'Change an extension.',
     description: 'Send only the fields to change. `params` is merged one level deep, and a key set to null is removed. '
-      + 'A change to a type that has no members is refused with `extension_has_members` while it has any.',
+      + 'A change to a type that has no members (`connection`, `forward`, `agent`) is refused with `extension_has_members` '
+      + 'while it has any. The checks of create apply to the result.',
     operationId: 'updateDirectoryExtension',
     tags: [DIRECTORY_TAG],
     parameters: [extensionId, dryRunQuery, organisationIdQuery],

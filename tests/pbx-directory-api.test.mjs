@@ -545,6 +545,21 @@ describe('phone system directory API', () => {
       expect(plan.ring.steps[0].seconds).toBe(45);
     });
 
+    test('a follow-on request from a line keeps that line as the caller, and ignores a line of another organisation', async () => {
+      const robLine = (await ok(get('ownerA', `/phones/${made.robDesk.id}`))).lines[0];
+      const username = await usernameOf(robLine);
+      const plan = await resolve({ kind: 'extension', organisationId: orgs.a, extensionId: made.sales.extension.id, callerId: '130', fromEndpoint: username, hop: 1 });
+      expect(plan.caller).toMatchObject({ number: '130', internal: true });
+      expect(plan.from).toMatchObject({ phoneId: made.robDesk.id, lineId: robLine.id });
+      expect(plan.ring.steps[0].legs.some((leg) => leg.phoneId === made.robDesk.id)).toBe(false);
+
+      const other = await person('ownerB', 'Bea Other', '150');
+      const across = await resolve({ kind: 'extension', organisationId: orgs.b, extensionId: other.extension.id, callerId: '+447700900123', fromEndpoint: username });
+      expect(across.caller).toMatchObject({ number: '+447700900123', internal: false });
+      expect(across.from).toBeUndefined();
+      await ok(del('ownerB', `/directory/entries/${other.entry.id}`));
+    });
+
     test('a rename changes the label and is recorded, with no line changed', async () => {
       const lines = await db.Line.count();
       const renamed = await ok(patch('ownerA', `/directory/entries/${made.sales.entry.id}`, { name: 'Sales team' }));
@@ -906,6 +921,54 @@ describe('phone system directory API', () => {
         expect((await resolve(callIn)).action).toBe('ring');
       } finally {
         await ok(patch('operator', `/organisations/${orgs.a}`, { status: 'active' }));
+      }
+    });
+
+    test('a hunt group in round robin order starts after the member who last answered a call to it', async () => {
+      const saved = process.env.PBX_RELEASE;
+      process.env.PBX_RELEASE = '1c';
+      const sales = made.sales.extension.id;
+      const plan = () => resolve({ kind: 'extension', organisationId: orgs.a, extensionId: sales, callerId: '+447700900123' });
+      const members = (p) => p.ring.steps.map((step) => step.memberEntryIds[0]);
+      try {
+        await ok(patch('ownerA', `/directory/extensions/${sales}`, { type: 'hunt', params: { order: 'round_robin' } }));
+        const before = members(await plan());
+        expect(before.length).toBeGreaterThan(1);
+
+        // Call control's rows for a call to Sales that the first member answered.
+        const callId = randomUUID();
+        await ok(post('ownerA', '/agent-db/pbx/calls', { id: callId, organisationId: orgs.a, metadata: { direction: 'in', extensionId: sales } }), 201);
+        await ok(post('ownerA', '/agent-db/pbx/calls', { id: randomUUID(), organisationId: orgs.a, parentId: callId, metadata: { kind: 'line', entryId: before[0] } }), 201);
+        await ok(post('ownerA', `/agent-db/pbx/calls/${callId}/end`, { reason: 'caller_hangup', answered: true }));
+
+        const after = await plan();
+        expect(members(after)).toEqual([...before.slice(1), before[0]]);
+        expect(after.ring.steps.map((step) => step.step)).toEqual(before.map((_, i) => i + 1));
+      } finally {
+        await ok(patch('ownerA', `/directory/extensions/${sales}`, { type: 'ring_all', params: { order: null } }));
+        if (saved === undefined) delete process.env.PBX_RELEASE;
+        else process.env.PBX_RELEASE = saved;
+      }
+    });
+
+    test('a hunt group changed to another type loses the settings only a hunt group takes', async () => {
+      const saved = process.env.PBX_RELEASE;
+      process.env.PBX_RELEASE = '1c';
+      const sales = made.sales.extension.id;
+      try {
+        await ok(patch('ownerA', `/directory/extensions/${sales}`, { type: 'hunt', params: { stepSeconds: 25, order: 'longest_idle', ringSeconds: 40 } }));
+        const { extension } = await ok(patch('ownerA', `/directory/extensions/${sales}`, { type: 'ring_all' }));
+        expect(extension.params).toMatchObject({ ringSeconds: 40 });
+        expect(Object.keys(extension.params)).not.toEqual(expect.arrayContaining(['stepSeconds']));
+        expect(Object.keys(extension.params)).not.toEqual(expect.arrayContaining(['order']));
+        // Asked for by name with the new type, they are still refused.
+        await ok(patch('ownerA', `/directory/extensions/${sales}`, { type: 'hunt', params: { stepSeconds: 25 } }));
+        const refused = await patch('ownerA', `/directory/extensions/${sales}`, { type: 'ring_all', params: { stepSeconds: 30 } });
+        expect([refused.status, refused.body.field]).toEqual([400, 'params.stepSeconds']);
+      } finally {
+        await ok(patch('ownerA', `/directory/extensions/${sales}`, { type: 'ring_all', params: { ringSeconds: null } }));
+        if (saved === undefined) delete process.env.PBX_RELEASE;
+        else process.env.PBX_RELEASE = saved;
       }
     });
   });
