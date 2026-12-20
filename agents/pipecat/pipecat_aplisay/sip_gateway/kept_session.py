@@ -174,6 +174,18 @@ class KeptGatewaySession(GatewaySession):
     # {"keys", "gapMs"}, set by the call session before it transfers.
     handback: Optional[dict] = None
     consult: Optional[KeptConsult] = None
+    # Set once this session has left the call: its end then asks nothing.
+    left: bool = False
+
+    async def leave(self, reason: str) -> None:
+        """Ends this agent's part while the call goes on: call control rings
+        where the plan says when nobody answers, or ends the call."""
+        logger.bind(session_id=self.session_id, reason=reason).info("kept call: leaving the call")
+        try:
+            await self.actions.act(self.kept, "leave", reason=reason)
+            self.left = True
+        except CallctlActionError as e:
+            logger.bind(session_id=self.session_id, status=e.status, code=e.code).warning("kept call: leave not done")
 
     async def hangup(self, reason: str) -> None:
         logger.bind(session_id=self.session_id, reason=reason).info("kept call: asking call control to hang up")
@@ -229,6 +241,8 @@ class KeptGatewaySession(GatewaySession):
     async def shutdown(self) -> None:
         # The end of this session ends the call, unless call control has
         # already ended it or taken this session off it: it then refuses.
+        if self.left:
+            return
         await self.hangup("session_end")
 
 

@@ -1076,6 +1076,10 @@ async def _run_session(app: FastAPI, session: CallSession, key: str) -> None:
         logger.warning(f"call rejected by concurrency: {e}")
     except Exception as e:  # noqa: BLE001
         logger.error(f"call session failed: {e}")
+        leave = getattr(session.gateway_session, "leave", None)
+        if leave is not None:
+            # On a kept call the call goes on without this agent.
+            await leave("start_failed")
         try:
             await api_client.end_call(session.call, reason=DISCONNECT_REASONS["UNCAUGHT_ERROR_RUNNING_AGENT"])
         except Exception as inner:  # noqa: BLE001

@@ -589,3 +589,29 @@ def test_a_failed_or_cancelled_consult_unmutes_the_first_agent(monkeypatch):
     send([{"id": "c2", "type": "consult.cancelled", "reason": "cancelled"}])
     assert muted == [False, False]
     del rig
+
+
+def test_a_kept_session_that_cannot_run_leaves_the_call(monkeypatch):
+    cc = _Callctl(monkeypatch, [(None, 200, {"done": True})])
+    kept = KeptCall(call_id="cc-1", session_id="vb-1")
+    session = KeptGatewaySession(transport=object(), session_id="vb-1", leg_id="leg-1", kept=kept, actions=cc.actions)
+
+    class _Failing:
+        gateway_session = session
+        agent = {"prompt": ""}
+        call = api_client.CallRecord(id="call-1", userId="u", organisationId="org-1", instanceId="inst-1", agentId="agent-1", persisted=False)
+
+        async def run(self, *, system_prompt):
+            raise RuntimeError("the model would not start")
+
+    async def no_end(*_a, **_k):
+        return None
+
+    monkeypatch.setattr(api_client, "end_call", no_end)
+    monkeypatch.setattr(worker.app.state, "live_calls", {}, raising=False)
+    asyncio.run(worker._run_session(worker.app, _Failing(), "k"))
+    assert [body["action"] for _, _, _, body in cc.seen] == ["leave"]
+    assert cc.seen[0][3]["reason"] == "start_failed"
+    # Its end then asks call control for nothing more.
+    asyncio.run(session.shutdown())
+    assert len(cc.seen) == 1
