@@ -534,7 +534,28 @@ describe('the other actions', () => {
   test('agent with a pipecat instance', () => {
     const result = plan(baseSnapshot(), toExtension('x-400'));
     expect(result.action).toBe('agent');
-    expect(result.agent).toEqual({ instanceId: 'i-pipe', agentId: 'a-1', runtime: 'pipecat' });
+    expect(result.agent).toEqual({
+      instanceId: 'i-pipe', agentId: 'a-1', runtime: 'pipecat', keep: false, recording: false, recordingKeyed: false,
+    });
+  });
+
+  test('from release 2 call control keeps the call, and the agent says whether to record it', () => {
+    const saved = process.env.PBX_RELEASE;
+    process.env.PBX_RELEASE = '2';
+    try {
+      const s = baseSnapshot();
+      Object.assign(s.instances.find((i) => i.id === 'i-pipe'), { recording: true, recordingKeyed: true });
+      ext(s, 'x-200').params = { noAnswer: { kind: 'agent', instanceId: 'i-pipe' } };
+      expect(plan(s, toExtension('x-400')).agent).toEqual({
+        instanceId: 'i-pipe', agentId: 'a-1', runtime: 'pipecat', keep: true, recording: true, recordingKeyed: true,
+      });
+      expect(plan(s, toExtension('x-200'), WED_NOON).noAnswer).toEqual({
+        kind: 'agent', instanceId: 'i-pipe', agentId: 'a-1', runtime: 'pipecat', keep: true, recording: true, recordingKeyed: true,
+      });
+    } finally {
+      if (saved === undefined) delete process.env.PBX_RELEASE;
+      else process.env.PBX_RELEASE = saved;
+    }
   });
 
   test('agent on another runtime is refused', () => {
@@ -551,7 +572,8 @@ describe('the other actions', () => {
 
   test('the agent step is the same with no extension in front of it', () => {
     expect(agentStep({ id: 'i-pipe', agentId: 'a-1', runtime: 'pipecat' }))
-      .toEqual({ action: 'agent', agent: { instanceId: 'i-pipe', agentId: 'a-1', runtime: 'pipecat' } });
+      .toEqual({ action: 'agent', agent: { instanceId: 'i-pipe', agentId: 'a-1', runtime: 'pipecat', keep: false, recording: false, recordingKeyed: false } });
+    expect(agentStep({ id: 'i-pipe', agentId: 'a-1', runtime: 'pipecat' }, { keep: true }).agent.keep).toBe(true);
     expect(agentStep({ id: 'i-lk', agentId: 'a-2', runtime: 'livekit' })).toEqual({ action: 'refuse', reason: 'runtime_not_supported' });
     expect(agentStep(undefined)).toEqual({ action: 'refuse', reason: 'agent_not_available' });
   });
@@ -594,7 +616,7 @@ describe('where the call goes', () => {
   test('in hours, before comes next', () => {
     const result = plan(routed({ openingHours: hours, outOfHours, before }), toExtension('x-200'), WED_NOON);
     expect(result.hours.open).toBe(true);
-    expect(result.before).toEqual({ kind: 'agent', instanceId: 'i-pipe', agentId: 'a-1', runtime: 'pipecat' });
+    expect(result.before).toEqual({ kind: 'agent', instanceId: 'i-pipe', agentId: 'a-1', runtime: 'pipecat', keep: false, recording: false, recordingKeyed: false });
     expect(result.action).toBe('agent');
   });
 
