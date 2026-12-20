@@ -2,6 +2,7 @@ import { Organisation, Brand } from '../../../lib/database.js';
 import { requirePermission, can, actorCanGrant, validateRbacFields } from '../../../lib/auth/permissions.js';
 import { targetInScope } from '../../../lib/auth/admin-scope.js';
 import { brandsReady, BRANDS_NOT_READY } from '../../../lib/brands.js';
+import { organisationPhonesStopped } from '../../../lib/pbx/app-changes.js';
 
 /**
  * /api/organisations/{organisationId} (item) — RBAC-gated (`organisation:*`),
@@ -16,6 +17,10 @@ import { brandsReady, BRANDS_NOT_READY } from '../../../lib/brands.js';
  * Out-of-scope targets return 404 so existence isn't leaked across tenants.
  */
 export default function (logger) {
+  // Its phone clients must stop at once: tell appedge. Not waited for.
+  const phonesStopped = (organisationId) => organisationPhonesStopped(organisationId)
+    .catch((err) => logger.warn({ err: err?.message, organisationId }, 'change feed not written for a deactivated organisation'));
+
   const get = async (req, res) => {
     if (!requirePermission(res, 'organisation', 'read')) return;
     const org = await Organisation.findByPk(req.params.organisationId);
@@ -109,9 +114,11 @@ export default function (logger) {
     if (rbacErr) return res.status(400).send({ message: rbacErr });
 
     const EDITABLE = ['name', 'agentLimit', 'chargeableNumberLimit', 'customVoiceLimit', 'status', 'role', 'permissions', 'allowedModels', 'brand'];
+    const wasStopped = org.status === 'deactivated';
     for (const k of EDITABLE) if (k in req.body) org[k] = req.body[k];
     try {
       await org.save();
+      if (!wasStopped && org.status === 'deactivated') phonesStopped(org.id);
       return res.send(org);
     } catch (err) {
       logger.error({ err: err?.message }, 'updating organisation');
@@ -159,8 +166,10 @@ export default function (logger) {
       return res.status(404).send({ message: `Organisation ${req.params.organisationId} not found` });
     }
     // Soft-delete: deactivate rather than destroy (CASCADEs to users/agents/etc).
+    const wasStopped = org.status === 'deactivated';
     org.status = 'deactivated';
     await org.save();
+    if (!wasStopped) phonesStopped(org.id);
     return res.status(200).send();
   };
   del.apiDoc = {

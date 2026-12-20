@@ -18,7 +18,7 @@ export default function (logger) {
     try {
       const call = await Call.findByPk(callId, { attributes: ['id', 'organisationId'] });
       if (!call?.organisationId) return res.status(404).send({ error: 'call not found' });
-      const index = await loadIndex(call.organisationId);
+      const index = await loadIndex(call.organisationId, { statuses: true });
       if (!index || !hasCapability(index.organisation, 'phoneSystem')) return res.send({ status: 'unknown', reason: 'phone_system_disabled' });
       const found = findExtension(index, extension);
       if (!found.extension) return res.send(found);

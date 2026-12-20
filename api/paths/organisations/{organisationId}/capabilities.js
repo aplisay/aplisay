@@ -3,6 +3,7 @@ import { requirePermission, can } from '../../../../lib/auth/permissions.js';
 import { targetInScope } from '../../../../lib/auth/admin-scope.js';
 import { principalBrand } from '../../../../lib/brands.js';
 import { validateCapabilities, CAPABILITIES, OPERATOR_ONLY_CAPABILITIES, requirePhoneSystemSchema } from '../../../../lib/capabilities.js';
+import { organisationPhonesStopped } from '../../../../lib/pbx/app-changes.js';
 
 /**
  * PUT /api/organisations/{id}/capabilities: switch whole features on or off
@@ -37,6 +38,11 @@ export default function (logger) {
     }
     // Taking a capability away deletes nothing. Its routes are refused from now on.
     await organisation.update({ capabilities: wanted });
+    if (before.includes('phoneSystem') && !wanted.includes('phoneSystem')) {
+      // Its phone clients must stop at once: tell appedge. Not waited for.
+      organisationPhonesStopped(organisation.id)
+        .catch((err) => logger.warn({ err: err?.message, organisationId: organisation.id }, 'change feed not written for a lost capability'));
+    }
     logger.info({
       audit: 'organisation-capabilities-set',
       organisationId: organisation.id,

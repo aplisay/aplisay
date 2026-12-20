@@ -4039,7 +4039,7 @@ components:
       properties:
         id: { type: string, format: uuid }
         label: { type: string }
-        kind: { type: string, enum: [deskphone, external, browser] }
+        kind: { type: string, enum: [deskphone, external, browser, app] }
         device:
           type: object
           nullable: true
@@ -4071,10 +4071,20 @@ components:
         keyToAnswer: { type: boolean, nullable: true }
         addedBy: { type: string, nullable: true }
         createdAt: { type: string, format: date-time }
+    AppDevice:
+      type: object
+      description: A handset paired to an app phone. It rings and makes calls as the phone's person.
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, description: "The name the person gave the handset when they paired it." }
+        platform: { type: string, enum: [ios, android] }
+        pairedAt: { type: string, format: date-time }
+        lastCheckedAt: { type: string, format: date-time, nullable: true, description: "When the handset last got a new access token." }
+        canRing: { type: boolean, description: "True when the handset has given a push token, so it rings with the app closed." }
     PhoneInput:
       type: object
       properties:
-        kind: { type: string, description: "`deskphone`, `external` or `browser`. A kind this server has not released (`PBX_RELEASE`) is refused with 409 `phone_kind_not_available`: `browser` before `2b`." }
+        kind: { type: string, description: "`deskphone`, `external`, `browser` or `app`. A kind this server has not released (`PBX_RELEASE`) is refused with 409 `phone_kind_not_available`: `browser` before `2b`, `app` before `2c`." }
         label: { type: string }
         mac: { type: string, description: "Desk phone. The MAC address, with or without separators." }
         model: { type: string, description: "Desk phone. The model, for example D785." }
@@ -4205,7 +4215,7 @@ components:
               key: { type: integer }
               lineNumber: { type: integer }
               number: { type: string, description: "An outside number." }
-              state: { type: string, enum: [rings, not_connected, do_not_ring, mobile_not_for_shared, no_line] }
+              state: { type: string, enum: [rings, not_connected, do_not_ring, do_not_disturb, mobile_not_for_shared, no_line] }
               afterSeconds: { type: integer }
               since: { type: string, format: date-time, description: "When an offline line was last seen." }
         summary: { type: string }

@@ -1,21 +1,6 @@
-import { checkBrowserDevice } from '../../../../../lib/pbx/browser-phones.js';
+import { checkDeviceToken } from '../../../../../lib/pbx/client-devices.js';
 import { sendPbxError } from '../../../../../lib/pbx/errors.js';
-
-const refusal = (description) => ({ description, content: { 'application/json': { schema: { $ref: '#/components/schemas/DirectoryError' } } } });
-
-const deviceInfo = {
-  type: 'object',
-  required: ['device', 'phone', 'person', 'organisation', 'kind', 'platform'],
-  properties: {
-    device: { type: 'string', description: 'The device id. For a browser phone, the phone id.' },
-    phone: { type: 'string' },
-    person: { type: 'string', description: "The directory entry id of the phone's person." },
-    organisation: { type: 'string' },
-    brand: { type: 'string', description: "The organisation's brand. Left out when it has none." },
-    kind: { type: 'string', enum: ['browser'] },
-    platform: { type: 'string', enum: ['browser'] },
-  },
-};
+import { deviceInfoSchema, refusal } from '../../../../../lib/pbx/app-api-docs.js';
 
 /**
  * POST /api/agent-db/pbx/app/check-device: the service that holds phone
@@ -25,7 +10,7 @@ const deviceInfo = {
 export default function (logger) {
   const check = async (req, res) => {
     try {
-      res.send(await checkBrowserDevice(req.body?.token));
+      res.send(await checkDeviceToken(req.body?.token));
     } catch (err) {
       // The body holds the token: never log it.
       sendPbxError(res, err, logger, 'error checking a device token');
@@ -33,8 +18,8 @@ export default function (logger) {
   };
   check.apiDoc = {
     summary: 'Say which device a device token belongs to (internal).',
-    description: 'Takes `x-appedge-token` only. Today the only device token is a browser phone token from '
-      + '`POST /phones/{phoneId}/browser-token`.',
+    description: 'Takes `x-appedge-token` only. A device token is an app device\'s, from `POST /agent-db/pbx/app/pair` '
+      + '(`dt1.`), or a browser phone token from `POST /phones/{phoneId}/browser-token` (`bp1.`). A hint token is refused.',
     operationId: 'checkAppDevice',
     tags: ['agent-db'],
     requestBody: {
@@ -46,11 +31,12 @@ export default function (logger) {
       },
     },
     responses: {
-      200: { description: 'The device', content: { 'application/json': { schema: deviceInfo } } },
-      401: refusal('`unknown_token`: the token is not one of ours. `expired`: it has run out.'),
-      403: refusal('`removed`: the phone was removed or is no longer a browser phone, its person is gone or has '
-        + 'no login, or its organisation lost the phone system or is deactivated, or browser phones are not released.'),
-      503: refusal('`browser_phones_not_configured` or `phone_system_not_ready`.'),
+      200: { description: 'The device', content: { 'application/json': { schema: deviceInfoSchema } } },
+      401: refusal('`unknown_token`: the token is not one of ours. `expired`: a browser phone token has run out.'),
+      403: refusal('`removed`: the device or its phone was removed, the phone is no longer of its kind or rings for '
+        + 'someone else first, its person is gone or has no active login, or its organisation lost the phone system or '
+        + 'is deactivated, or the kind is not released.'),
+      503: refusal('`browser_phones_not_configured`, `app_phones_not_ready` or `phone_system_not_ready`.'),
       default: { description: 'An error occurred', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
     },
   };

@@ -240,7 +240,29 @@ describe('the list of lines for call control', () => {
       while (body.next) body = await ok(page(`?limit=100&after=${encodeURIComponent(body.next)}`));
       expect(body.next).toBeNull();
       const last = Buffer.from('\u{10FFFF}', 'utf8').toString('base64url');
-      expect(await ok(page(`?after=o1-${last}`))).toEqual({ lines: [], next: null });
+      expect(await ok(page(`?after=o1-${last}`))).toEqual({ lines: [], next: null, emergency: { numbers: ['999', '112'] } });
+    });
+
+    test('gives the emergency numbers and the stand-in, as every phone client is told them', async () => {
+      const before = process.env.PBX_EMERGENCY_STAND_IN;
+      const { emergencyNumbers } = await import('../lib/pbx/emergency-stand-in.js');
+      try {
+        for (const [standIn, expected] of [
+          [undefined, { numbers: ['999', '112'] }],
+          ['55501', { numbers: ['999', '112'], test: '55501' }],
+          ['0123', { numbers: ['999', '112'] }],
+          ['9990', { numbers: ['999', '112'] }],
+        ]) {
+          if (standIn === undefined) delete process.env.PBX_EMERGENCY_STAND_IN;
+          else process.env.PBX_EMERGENCY_STAND_IN = standIn;
+          const { emergency } = await ok(page('?limit=1'));
+          expect({ standIn, emergency }).toEqual({ standIn, emergency: expected });
+          expect(emergencyNumbers()).toEqual(emergency);
+        }
+      } finally {
+        if (before === undefined) delete process.env.PBX_EMERGENCY_STAND_IN;
+        else process.env.PBX_EMERGENCY_STAND_IN = before;
+      }
     });
 
     test('refuses a page size out of range and a cursor that is not its own', async () => {
@@ -432,7 +454,7 @@ describe('the list of lines for call control', () => {
       const read = (headers = {}) => request(guarded).get('/api/agent-db/pbx/lines?limit=1').set(headers);
       const allowed = await read({ 'x-callctl-token': CALLCTL });
       expect(allowed.status).toBe(200);
-      expect(Object.keys(allowed.body).sort()).toEqual(['lines', 'next']);
+      expect(Object.keys(allowed.body).sort()).toEqual(['emergency', 'lines', 'next']);
       for (const headers of [{}, { 'x-shared-token': SHARED }, { 'x-callctl-token': 'wrong' }, { 'x-callctl-token': SHARED }, { authorization: 'Bearer nothing' }]) {
         const res = await read(headers);
         expect({ headers, status: res.status }).toEqual({ headers, status: 403 });

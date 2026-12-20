@@ -1,7 +1,6 @@
-import { browserDeviceProfile } from '../../../../../../../lib/pbx/browser-phones.js';
+import { deviceProfile } from '../../../../../../../lib/pbx/client-devices.js';
 import { sendPbxError } from '../../../../../../../lib/pbx/errors.js';
-
-const refusal = (description) => ({ description, content: { 'application/json': { schema: { $ref: '#/components/schemas/DirectoryError' } } } });
+import { refusal, errorDefault, deviceIdParam, removedOrUnknown } from '../../../../../../../lib/pbx/app-api-docs.js';
 
 /**
  * GET /api/agent-db/pbx/app/devices/{id}/profile: what a phone client is
@@ -10,17 +9,17 @@ const refusal = (description) => ({ description, content: { 'application/json': 
 export default function (logger) {
   const profile = async (req, res) => {
     try {
-      res.send(await browserDeviceProfile(req.params.id));
+      res.send(await deviceProfile(req.params.id));
     } catch (err) {
       sendPbxError(res, err, logger, 'error reading a device profile');
     }
   };
   profile.apiDoc = {
     summary: 'Read what a device is told when it connects (internal).',
-    description: 'Takes `x-appedge-token` only. Today a device is a browser phone, and its id is the phone id.',
+    description: 'Takes `x-appedge-token` only. A device is an app device, or a browser phone whose device id is its phone id.',
     operationId: 'getAppDeviceProfile',
     tags: ['agent-db'],
-    parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' }, description: 'The device id.' }],
+    parameters: [deviceIdParam],
     responses: {
       200: {
         description: 'The profile',
@@ -44,7 +43,11 @@ export default function (logger) {
                     },
                   },
                 },
-                status: { type: 'object', properties: { set: { type: 'string', enum: ['available'] } } },
+                status: {
+                  type: 'object',
+                  description: 'The status the person set: `available`, `away` or `dnd`, with `until` when it ends.',
+                  properties: { set: { type: 'string' }, until: { type: 'integer', description: 'In ms since 1970.' } },
+                },
                 emergency: {
                   type: 'object',
                   properties: {
@@ -57,10 +60,9 @@ export default function (logger) {
           },
         },
       },
-      403: refusal('`removed`, as for `POST /agent-db/pbx/app/check-device`.'),
-      404: refusal('`no_device`: no device has that id.'),
+      ...removedOrUnknown,
       503: refusal('`phone_system_not_ready`.'),
-      default: { description: 'An error occurred', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
+      default: errorDefault,
     },
   };
   return { GET: profile };
