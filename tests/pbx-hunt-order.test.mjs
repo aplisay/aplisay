@@ -92,6 +92,12 @@ describe('huntFactsFrom', () => {
     expect(lastEnded.has('sam')).toBe(false);
   });
 
+  test('a call from a phone shared by two members counts for both', () => {
+    const shared = new Map([['rob', [{ id: 'p-front' }]], ['priya', [{ id: 'p-front' }]], ['ellie', [{ id: 'p-ellie-desk' }]]]);
+    const { lastEnded } = huntFactsFrom([call('c-out', 20, { fromPhoneId: 'p-front' }, 15)], { ...of, phonesByEntry: shared });
+    expect([lastEnded.get('rob'), lastEnded.get('priya')]).toEqual([at(15), at(15)]);
+  });
+
   test(`a row open for more than ${LIVE_HOURS} hours is not a call in progress`, () => {
     const rows = [leg('l-stuck', 'c-1', LIVE_HOURS * 60 + 5, { entryId: 'rob' }, null)];
     expect(huntFactsFrom(rows, of).lastEnded.has('rob')).toBe(false);

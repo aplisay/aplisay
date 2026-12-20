@@ -1067,6 +1067,54 @@ describe('phone system directory API', () => {
         else process.env.PBX_RELEASE = saved;
       }
     });
+
+    test('a loop already stored does not refuse a write that adds none, and a number the platform holds is not refused', async () => {
+      const saved = { release: process.env.PBX_RELEASE, inside: process.env.PBX_HELD_NUMBERS_STAY_INSIDE };
+      process.env.PBX_RELEASE = '1c';
+      const made = [];
+      const service = async (name, number) => {
+        const { entry } = await ok(post('ownerA', '/directory/entries', { kind: 'service', name }), 201);
+        const { extension } = await ok(post('ownerA', '/directory/extensions', { number, type: 'ring_all', entryId: entry.id }), 201);
+        made.push({ entryId: entry.id, extensionId: extension.id });
+        return extension;
+      };
+      const edit = (id, body) => patch('ownerA', `/directory/extensions/${id}`, body);
+      const to = (extension) => ({ kind: 'extension', extensionId: extension.id });
+      // A freephone number another organisation holds on a carrier trunk. The default filter of this organisation's trunk refuses it.
+      const theirs = `448007${stamp}`;
+      const carrier = `pbx-test-carrier-${stamp}`;
+      try {
+        const a = await service('Day desk', '230');
+        const b = await service('Night desk', '231');
+        const c = await service('Weekend desk', '232');
+        await ok(edit(b.id, { params: { noAnswer: to(a) } }));
+        // Stored as if from before the check.
+        await db.Extension.update({ params: { noAnswer: to(b) } }, { where: { id: a.id }, validate: false });
+        await ok(edit(a.id, { params: { outOfHours: to(c) } }));
+        // A new edge that closes a loop of its own is still refused.
+        const loop = await edit(c.id, { params: { noAnswer: to(a) } });
+        expect([loop.status, loop.body.code, loop.body.detail.extensions]).toEqual([409, 'destination_loop', ['232', '230', '232']]);
+
+        await db.Trunk.create({ id: carrier, name: 'Phone system test carrier', handler: 'livekit', chargeable: true });
+        await PhoneNumber.create({ number: theirs, handler: 'livekit', organisationId: orgs.b, aplisayId: carrier });
+        delete process.env.PBX_HELD_NUMBERS_STAY_INSIDE;
+        const out = await edit(a.id, { params: { before: { kind: 'external', number: `+${theirs}` } } });
+        expect([out.status, out.body.code]).toEqual([409, 'forward_not_allowed']);
+        process.env.PBX_HELD_NUMBERS_STAY_INSIDE = 'true';
+        await ok(edit(a.id, { params: { before: { kind: 'external', number: `+${theirs}` } } }));
+      } finally {
+        await PhoneNumber.destroy({ where: { number: theirs } });
+        await db.Trunk.destroy({ where: { id: carrier } });
+        for (const { extensionId } of made) {
+          await db.Extension.update({ params: {} }, { where: { id: extensionId }, validate: false });
+        }
+        for (const { entryId } of made.reverse()) await ok(del('ownerA', `/directory/entries/${entryId}`));
+        for (const [key, value] of [['PBX_RELEASE', saved.release], ['PBX_HELD_NUMBERS_STAY_INSIDE', saved.inside]]) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
+      }
+    });
   });
 
   describe('call records', () => {

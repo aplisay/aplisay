@@ -30,6 +30,8 @@ export default function (logger) {
     description: `Up to ${MAX_BATCH_OPS} ops, applied in order in one transaction. An op may name the row it creates with \`ref\`, `
       + 'and a later op may use `"$ref"` in place of that row\'s id. The keys of each phone are worked out once, at the end. '
       + 'When an op is refused nothing is changed, and the answer is 400 `batch_failed` with a result for each op up to and including the refused one. '
+      + 'Each op meets the checks of its own route, against the ops before it: `extension.update` and `extension.create` can be refused with '
+      + '`destination_loop`, `destination_is_ours` or `forward_not_allowed`, as on the extension routes. '
       + '`actor: "crawl"` is accepted only from the knowledge service, and only for `entry.create`, `entry.update` and `extension.create` of type `connection`.',
     operationId: 'applyDirectoryBatch',
     tags: [DIRECTORY_TAG],

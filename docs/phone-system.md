@@ -79,7 +79,7 @@ From `PBX_RELEASE=1c`.
 | `hunt` | The members are rung one after another, in their order (`huntOrder.set`). Each member's phones ring together, for `params.stepSeconds` (5 to 120, default 20). `params.order` is `fixed` (default), `round_robin` (start after the member who last answered a call to this extension) or `longest_idle` (start with the member whose last call ended longest ago) |
 | `forward` | No phone rings. The call goes to the outside number `forwardTo`. A forward extension has no members and takes no key on any phone |
 
-Both orders are worked out when the call comes in, from the phone system's own call records of the last 14 days (at most the 500 newest rows of the organisation). Round robin counts a member who took a call to this extension; a mobile that answered and got no key press did not. Longest idle takes the end of each member's last call, in or out, on any of their phones. A member on a call now goes last, a member with no call in that time goes first, and members level with each other keep their order. If the records cannot be read, the members ring in their order.
+Both orders are worked out when the call comes in, from the phone system's own call records of the last 14 days (at most the 500 newest rows of the organisation, so in a busy organisation a group whose last answered call is older than those rows starts at its first member). Round robin counts a member who took a call to this extension; a mobile that answered and got no key press did not. Longest idle takes the end of each member's last call, in or out, on any of their phones. A member on a call now goes last, a member with no call in that time goes first, and members level with each other keep their order. If the records cannot be read, the members ring in their order.
 
 Three settings say where a call goes in place of ringing. Each is a destination: another extension of the organisation (`{ "kind": "extension", "extensionId": "…" }`) or an outside number (`{ "kind": "external", "number": "+44…" }`). An agent as a destination is a later release, and is refused with `destination_not_available`.
 
@@ -93,7 +93,9 @@ A call that `outOfHours` or `before` sends to an outside number ends there if th
 
 `params.openingHours` is `{ "timezone": "Europe/London", "windows": [{ "days": [1, 2, 3, 4, 5], "from": "09:00", "to": "17:30" }] }`. Day 1 is Monday. The times are wall-clock times in the zone, so a window keeps its hours when the clocks change. A window whose `to` is not after its `from` runs past midnight and belongs to the day it starts on. Not set means always open. Outside the hours with no `outOfHours`, the call rings as usual.
 
-`openingHours.closed` lists dates, such as bank holidays, as `"2026-12-25"`, up to 100 of them. On a closed date, in the schedule's zone, the extension is out of hours all day, and a window that starts on that date does not open. There is no built-in calendar: the dates are the ones you list.
+`openingHours.closed` lists dates, such as bank holidays, as `"2026-12-25"`, up to 100 of them, from 2000 to 2100. Null or an empty list means none. On a closed date, in the schedule's zone, the extension is out of hours all day: a window that starts on that date does not open, and one that started the day before ends at midnight. There is no built-in calendar: the dates are the ones you list.
+
+A window from `00:00` to `00:00` is open all day. So "always open, except on these dates" is one window of every day from `00:00` to `00:00` with the dates in `closed`, as the web app sends it.
 
 An extension cannot name itself as a destination, and an extension that another names cannot be deleted (`extension_is_destination`). A call that is sent on more than 5 times is refused with `too_many_hops`. A leg to an outside number, for a `forward` or a destination, passes the outbound authorisation when it is placed, as a mobile's leg does: the organisation's limits apply to it.
 
@@ -105,7 +107,7 @@ A write is refused when it changes where calls go and:
 | 400 `destination_is_ours` | `forwardTo`, or an outside destination, is one of the organisation's own numbers. Name the extension that number rings instead: a call sent out to it would come back in as a new call |
 | 409 `forward_not_allowed` | The outbound rules could never let a leg to that number out: its destination class is closed by the organisation's outbound policy or the brand, or no trunk the organisation's numbers use takes it. `detail.destinationClass` names the class. Limits, hours and the balance are left to the call |
 
-These checks apply only to the setting the write changes, so one held from before does not block another edit. In a batch, each op is checked against the ops before it.
+These checks apply only to the setting the write changes, so one held from before does not block another edit, and a loop already stored through other settings does not refuse a write that adds none. In a batch, each op is checked against the ops before it. The loop check counts every destination setting, whatever the hours: two extensions whose `outOfHours` name each other are refused even if their hours never overlap. With `PBX_HELD_NUMBERS_STAY_INSIDE` set, a number the platform holds for another organisation is not refused with `forward_not_allowed`: a call to it stays inside the platform.
 
 ## Changing several things at once
 
