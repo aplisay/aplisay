@@ -536,3 +536,56 @@ def test_a_kept_session_takes_call_controls_end_time_as_its_deadline():
     session = SimpleNamespace(call_deadline=None, parent_session=None, gateway_session=gateway_session)
     CallSession._start_call_clock(session)
     assert session.call_deadline == 1234.5 and gateway_session.call_deadline == 1234.5
+
+
+def test_the_first_agent_is_silent_for_the_whole_consult(monkeypatch):
+    from types import SimpleNamespace
+
+    from pipecat.frames.frames import OutputAudioRawFrame, OutputTransportMessageFrame
+
+    from pipecat_aplisay.serializers import DtmfProtobufFrameSerializer
+
+    serializer = DtmfProtobufFrameSerializer()
+    transport = SimpleNamespace(_params=SimpleNamespace(serializer=serializer))
+    cc = _Callctl(monkeypatch, [(None, 202, {"accepted": True, "consultId": "co-1"})])
+    gateway = VoiceblenderSipGateway()
+    session = KeptGatewaySession(
+        transport=transport, session_id="vb-1", leg_id="leg-1",
+        kept=KeptCall(call_id="cc-1", session_id="vb-1"), actions=cc.actions, gateway=gateway,
+    )
+    audio = OutputAudioRawFrame(audio=b"\x00\x01" * 160, sample_rate=16000, num_channels=1)
+
+    async def run():
+        assert await serializer.serialize(audio)
+        await session.transfer(TransferRequest(destination="ext:200", operation="consultative"))
+        assert serializer.output_muted
+        assert await serializer.serialize(audio) == []
+        # Only audio is held back.
+        assert await serializer.serialize(OutputTransportMessageFrame(message={"type": "x"})) != []
+
+    asyncio.run(run())
+
+    # The consult's end, as call control says it, lets the agent talk again.
+    worker._unmute(SimpleNamespace(gateway_session=session))
+    assert not serializer.output_muted
+
+
+def test_a_failed_or_cancelled_consult_unmutes_the_first_agent(monkeypatch):
+    rig = _Rig(monkeypatch)
+    session = _kept_call_session()
+    muted = []
+    session.gateway_session.mute_output = muted.append
+    worker.app.state.live_calls[session.call.id] = session
+
+    def send(events):
+        async def run():
+            transport = httpx.ASGITransport(app=worker.app, client=("127.0.0.1", 5555))
+            async with httpx.AsyncClient(transport=transport, base_url="http://worker") as http:
+                return await http.post("/callctl/v1/events", json={"sessionId": "vb-7", "events": events}, headers=AUTH)
+
+        return asyncio.run(run())
+
+    send([{"id": "c1", "type": "consult.failed", "reason": "no_answer"}])
+    send([{"id": "c2", "type": "consult.cancelled", "reason": "cancelled"}])
+    assert muted == [False, False]
+    del rig

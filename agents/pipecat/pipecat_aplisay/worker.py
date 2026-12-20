@@ -728,6 +728,13 @@ def _kept_session(app: FastAPI, session_id: str) -> Optional[CallSession]:
     return None
 
 
+def _unmute(session: CallSession) -> None:
+    """The consult is over and the first agent talks to the caller again."""
+    mute = getattr(session.gateway_session, "mute_output", None)
+    if mute is not None:
+        mute(False)
+
+
 def _apply_callctl_event(session: Optional[CallSession], session_id: str, event: dict) -> None:
     kind, reason = event.get("type"), event.get("reason")
     log = logger.bind(session_id=session_id, event=kind, reason=reason, event_id=event.get("id"))
@@ -747,9 +754,12 @@ def _apply_callctl_event(session: Optional[CallSession], session_id: str, event:
     elif kind == "consult.ringing":
         session.transfer_state = TransferState("dialling", "Dialling transfer target...")
     elif kind == "consult.failed":
+        _unmute(session)
         session.transfer_state = TransferState("failed", f"Consult failed: {reason or 'no reason given'}")
-    elif kind == "consult.cancelled" and reason == "hung_up":
-        session.transfer_state = TransferState("failed", "The person hung up before the transfer")
+    elif kind == "consult.cancelled":
+        _unmute(session)
+        if reason == "hung_up":
+            session.transfer_state = TransferState("failed", "The person hung up before the transfer")
     elif kind == "consult.completed":
         session.transfer_state = TransferState("talking", "Transfer connected")
     log.info("call control event")

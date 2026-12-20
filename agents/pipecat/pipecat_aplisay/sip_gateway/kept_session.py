@@ -203,6 +203,14 @@ class KeptGatewaySession(GatewaySession):
             raise
         consult.consult_id = answer.get("consultId")
         self.consult = consult
+        # The caller hears only call control's hold sound until the consult ends.
+        self.mute_output(True)
+
+    def mute_output(self, muted: bool) -> None:
+        params = getattr(self.transport, "_params", None)
+        serializer = getattr(params, "serializer", None)
+        if hasattr(serializer, "output_muted"):
+            serializer.output_muted = muted
 
     async def _complete(self) -> None:
         consult = self.consult
