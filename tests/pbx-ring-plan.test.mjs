@@ -1218,8 +1218,9 @@ describe('releases', () => {
     ['1c', ['connection', 'ring_all', 'hunt', 'forward'], ['extension', 'external'], ['deskphone', 'external']],
     ['2', ['connection', 'ring_all', 'hunt', 'forward', 'agent'], ['extension', 'external', 'agent'], ['deskphone', 'external']],
     ['2b', ['connection', 'ring_all', 'hunt', 'forward', 'agent'], ['extension', 'external', 'agent'], ['deskphone', 'external', 'browser']],
-    ['3', ['connection', 'ring_all', 'hunt', 'forward', 'agent'], ['extension', 'external', 'agent'], ['deskphone', 'external', 'browser']],
-    ['4', ['connection', 'ring_all', 'hunt', 'forward', 'agent', 'queue'], ['extension', 'external', 'agent'], ['deskphone', 'external', 'browser']],
+    ['2c', ['connection', 'ring_all', 'hunt', 'forward', 'agent'], ['extension', 'external', 'agent'], ['deskphone', 'external', 'browser', 'app']],
+    ['3', ['connection', 'ring_all', 'hunt', 'forward', 'agent'], ['extension', 'external', 'agent'], ['deskphone', 'external', 'browser', 'app']],
+    ['4', ['connection', 'ring_all', 'hunt', 'forward', 'agent', 'queue'], ['extension', 'external', 'agent'], ['deskphone', 'external', 'browser', 'app']],
   ])('release %s', (release, types, destinations, phoneKinds) => {
     expect(sorted(releasedExtensionTypes(release))).toEqual(sorted(types));
     expect(sorted(releasedDestinationKinds(release))).toEqual(sorted(destinations));

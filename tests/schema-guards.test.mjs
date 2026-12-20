@@ -14,9 +14,15 @@ function upgradedRows() {
 }
 
 describe('guarded schema steps', () => {
-  test('registrar HA1, the phone system, brands, phone provisioning, the outbound policy, call redaction, the extension charge, phone resync, emergency records, transcript speakers, edit versions, phone line alarms and trunk owners, in version order', () => {
+  test('registrar HA1, the phone system, brands, phone provisioning, the outbound policy, call redaction, the extension charge, phone resync, emergency records, transcript speakers, edit versions, phone line alarms, trunk owners and app phones, in version order', () => {
     expect(Object.entries(GUARDED_STEPS).map(([name, step]) => [name, step.version]))
-      .toEqual([['registrarHA1', 72], ['phoneSystem', 73], ['brands', 74], ['phoneProvisioning', 76], ['outboundPolicy', 77], ['callRedaction', 78], ['extensionCharge', 79], ['phoneResync', 80], ['emergencyRecords', 81], ['transcriptSpeaker', 82], ['editVersions', 84], ['pbxLockouts', 85], ['trunkOwner', 86]]);
+      .toEqual([['registrarHA1', 72], ['phoneSystem', 73], ['brands', 74], ['phoneProvisioning', 76], ['outboundPolicy', 77], ['callRedaction', 78], ['extensionCharge', 79], ['phoneResync', 80], ['emergencyRecords', 81], ['transcriptSpeaker', 82], ['editVersions', 84], ['pbxLockouts', 85], ['trunkOwner', 86], ['appDevices', 87]]);
+  });
+
+  test('a schema 86 database lacks only the app phones step', () => {
+    const rows = upgradedRows().filter((row) => !['app_devices', 'app_pairing_codes'].includes(row.table_name));
+    for (const step of Object.keys(GUARDED_STEPS).filter((name) => name !== 'appDevices')) expect(missingParts(step, rows)).toEqual([]);
+    expect(missingParts('appDevices', rows)).toEqual(['app_devices', 'app_pairing_codes']);
   });
 
   test('a schema 85 database, where trunks.chargeable is still NOT NULL, lacks only the trunk owner step', () => {

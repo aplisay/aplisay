@@ -2,7 +2,7 @@ import { listLines, DEFAULT_PAGE, MAX_PAGE } from '../../../../lib/pbx/line-list
 import { sendPbxError } from '../../../../lib/pbx/errors.js';
 
 /**
- * GET /api/agent-db/pbx/lines: every line of a desk phone or browser phone,
+ * GET /api/agent-db/pbx/lines: every line of a desk phone, browser phone or app phone,
  * with the `from` and `caller` blocks of a plan for a call from it. Internal. It takes the call
  * control token (x-callctl-token) only: see middleware/auth.js.
  *
@@ -25,9 +25,9 @@ export default function (logger) {
   };
   const nullable = (type) => ({ type, nullable: true });
   list.apiDoc = {
-    summary: 'List every desk phone and browser phone line with the number it shows (internal).',
+    summary: 'List every desk phone, browser phone and app phone line with the number it shows (internal).',
     description: 'A page holds every line of each of `limit` organisations. Follow `next` until it is null. '
-      + '`from` and `caller` are the blocks a plan for a call from the line carries. A browser phone\'s line has no '
+      + '`from` and `caller` are the blocks a plan for a call from the line carries. A browser or app phone\'s line has no '
       + 'SIP account, so it has no `username`: call control names it by `line` and `phone`.',
     operationId: 'listPbxLines',
     tags: ['agent-db'],
@@ -50,10 +50,10 @@ export default function (logger) {
                     type: 'object',
                     required: ['line', 'phone', 'phoneKind', 'organisationId', 'from', 'caller'],
                     properties: {
-                      username: { type: 'string', description: "The SIP username of the line's account. Left out for a line with no SIP account, such as a browser phone's." },
+                      username: { type: 'string', description: "The SIP username of the line's account. Left out for a line with no SIP account, such as a browser or app phone's." },
                       line: { type: 'string', description: 'The line id. With `phone`, what `resolve` takes as `fromLine` and `fromPhone`.' },
                       phone: { type: 'string', description: 'The id of the line\'s phone.' },
-                      phoneKind: { type: 'string', description: 'The kind of the phone, such as `deskphone` or `browser`.' },
+                      phoneKind: { type: 'string', description: 'The kind of the phone: `deskphone`, `browser` or `app`.' },
                       organisationId: { type: 'string' },
                       from: {
                         type: 'object',

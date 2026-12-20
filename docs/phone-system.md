@@ -18,7 +18,7 @@ Not here yet: the service that carries the calls, phone provisioning, queues, ag
 | Switch | Where | What it does |
 |---|---|---|
 | The `phoneSystem` capability | `PUT /organisations/{id}/capabilities` with `{ "capabilities": ["phoneSystem"] }`. Needs `organisation:setCapabilities`: a platform operator for any organisation, or a brand's service key for the organisations of its brand. A new organisation starts with its brand's defaults (see below) | Switches the phone system on for one organisation. Without it every phone system request answers 403 with code `phone_system_disabled` |
-| `PBX_RELEASE` | An environment variable of the API server | Which extension types and phone kinds the deployment accepts. Unset means `1`: types `connection` and `ring_all`, phones `deskphone` and `external`. `1c` adds types `hunt` and `forward`, opening hours, and where a call goes (see [Hunt groups, forwards and opening hours](#hunt-groups-forwards-and-opening-hours)). `2` adds type `agent`, agents as destinations and whether people are free. `2b` adds phones of kind `browser` (see [Browser phones](#browser-phones)). `GET /me` gives what is accepted, in `phoneSystemRelease` |
+| `PBX_RELEASE` | An environment variable of the API server | Which extension types and phone kinds the deployment accepts. Unset means `1`: types `connection` and `ring_all`, phones `deskphone` and `external`. `1c` adds types `hunt` and `forward`, opening hours, and where a call goes (see [Hunt groups, forwards and opening hours](#hunt-groups-forwards-and-opening-hours)). `2` adds type `agent`, agents as destinations and whether people are free. `2b` adds phones of kind `browser` (see [Browser phones](#browser-phones)). `2c` adds phones of kind `app` (see [App phones](#app-phones)). `GET /me` gives what is accepted, in `phoneSystemRelease` |
 
 A second capability, `phoneRedirect`, lets an organisation's desk phones be bound in the vendor's redirect service (see [phone-provisioning.md](phone-provisioning.md)). Only a platform operator gives or takes it.
 
@@ -278,16 +278,54 @@ From `PBX_RELEASE=2b`. A browser phone (`kind: "browser"`) is a web page that ri
 - Refusals: 404 for a phone that is not in the caller's organisation or was removed, 409 `not_a_browser_phone`, 409 `phone_kind_not_available` before `2b`, 403 `phone_system_disabled`, 403 `organisation_deactivated`, and 503 `browser_phones_not_configured` when `APPEDGE_PUBLIC_URL` or `BROWSER_PHONE_TOKEN_SECRET` is not set, or the secret is shorter than 32 bytes.
 - The form is `bp1.<claims>.<mac>`. The claims are base64url JSON: the phone, the organisation, the person, the user, the expiry and a random nonce. Anyone who holds the token can read them. The mac is base64url HMAC-SHA256 over `bp1.<claims>`, with `BROWSER_PHONE_TOKEN_SECRET`. A new secret ends every token in use. This server never logs a token: treat it as a password.
 
-**Calls from a browser phone.** A browser phone's line has no SIP username, so call control names it by its line id and its phone id: `fromLine` and `fromPhone`, given together, in place of `fromEndpoint`. `resolve` takes them for kinds `dialled` and `extension`, and `outbound-authorisation` takes them as it takes `fromEndpoint`. The line id comes from the page, so the line must be on that phone, and the phone must be a browser phone that is not removed. Otherwise the line is not known: `dialled` is refused with `line_not_found`, `outbound-authorisation` answers `{ "allowed": false, "code": "line_not_found" }`, and `extension` leaves the caller's line out. When both forms come, `fromEndpoint` is used.
+**Calls from a browser phone.** A browser phone's line has no SIP username, so call control names it by its line id and its phone id: `fromLine` and `fromPhone`, given together, in place of `fromEndpoint`. `resolve` takes them for kinds `dialled` and `extension`, and `outbound-authorisation` takes them as it takes `fromEndpoint`. The line id comes from the page, so the line must be on that phone, and the phone must be a browser or app phone that is not removed. Otherwise the line is not known: `dialled` is refused with `line_not_found`, `outbound-authorisation` answers `{ "allowed": false, "code": "line_not_found" }`, and `extension` leaves the caller's line out. When both forms come, `fromEndpoint` is used.
 
-**What appedge asks.** appedge asks this server about a device under `/api/agent-db/pbx/app`, with `x-appedge-token` (`APPEDGE_SHARED_TOKEN`). That token opens nothing else. A refusal is a status with `{ "error", "code" }`.
+## App phones
+
+From `PBX_RELEASE=2c`. An app phone (`kind: "app"`) rings the handsets paired to it, and each of them makes calls as the phone's person: the first person it rings for. Its lines are worked out as a browser phone's are, and have no SIP account. A handset holds a socket to appedge, as a browser phone does, and gets a push when it rings with the app closed. The app phones need the database upgrade of schema 87; before it, their routes answer 503 `app_phones_not_ready`.
+
+**Pairing a handset.** The person signs in to the web app and chooses "Add my mobile". The web app's server asks `POST /phones/{phoneId}/pairing-code` with the signed-in user's own credentials. It needs `phone:read`.
+
+```json
+{
+  "code": "Kx3Qd8w0Zr1mT5yA",
+  "expires": 1797532161997,
+  "server": "https://phone.example.net",
+  "phone": "0b9a3c51-4c1e-4f0e-9d7a-3b8f6a1d2e4c",
+  "person": { "id": "6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c", "name": "Priya Nair" },
+  "organisation": { "name": "Example Ltd" }
+}
+```
+
+- The web app shows the link `<scheme>://pair?server=<server>&code=<code>`, both parts URL-encoded, as a QR code. The scheme is the app's own (`aplisay`).
+- The code works once, for two minutes. Only its hash is kept.
+- Only the phone's own person gets a code, as for a browser phone token (403 `not_your_phone`).
+- Refusals: 404 for a phone that is not in the caller's organisation or was removed, 409 `not_an_app_phone`, 409 `phone_kind_not_available` before `2c`, 403 `phone_system_disabled`, 403 `organisation_deactivated`, and 503 `app_phones_not_configured` when `APPEDGE_PUBLIC_URL` is not set.
+
+The app sends the code to appedge, which swaps it here (`POST /agent-db/pbx/app/pair`) for a device token, a hint token and a push key. The handset keeps them; this server keeps only a hash of each token. The device token gets the handset short access tokens from appedge. The hint token lets it report, with the app closed, that the phone is on another call. The push key seals the caller's name and number in a push, so Apple and Google cannot read them.
+
+**The handsets of a phone.** `GET /phones/{phoneId}/devices` lists them: `{ "devices": [{ "id", "name", "platform", "pairedAt", "lastCheckedAt", "canRing" }] }`. It needs `phone:read`. `canRing` is true once the handset has given a push token. `DELETE /phones/{phoneId}/devices/{deviceId}` removes one: it stops ringing at once and can only come back by pairing again. The phone's own person may remove a handset with `phone:read`; anyone else needs `phone:update`.
+
+A handset also stops for good when its phone is removed, or when the phone rings first for someone other than the person it was paired for. A handset stops while its person has no active login, or the organisation loses the phone system or is deactivated, and works again when that changes.
+
+## What appedge asks
+
+appedge asks this server about a device under `/api/agent-db/pbx/app`, with `x-appedge-token` (`APPEDGE_SHARED_TOKEN`). That token opens nothing else. A refusal is a status with `{ "error", "code" }`. A device is an app handset, or a browser phone, whose device id is its phone id.
 
 | Route | Use |
 |---|---|
-| `POST /agent-db/pbx/app/check-device` | The body is `{ "token": "bp1..." }`. The answer names the device: `{ "device", "phone", "person", "organisation", "brand", "kind": "browser", "platform": "browser" }`. `device` and `phone` are the phone id, `person` the directory entry id of the phone's person, and `brand` the organisation's brand, left out when it has none. 401 `unknown_token` for a token that is not ours, `expired` for one that has run out |
-| `GET /agent-db/pbx/app/devices/{id}/profile` | What the page is told when it connects: `{ "person": { "id", "name" }, "lines": [{ "id", "label", "number", "extension" }], "status": { "set": "available" }, "emergency": { "numbers": ["999", "112"], "test" } }`. The lines are in key order, as on any phone: the person's own extension, then shared ones, then the overflow line. `number` is the number the line shows on a call out, and `extension` the line's extension. Each is left out when there is none. `test` is `PBX_EMERGENCY_STAND_IN`, left out when it is not set. 404 `no_device` for an id that is no phone |
+| `POST /agent-db/pbx/app/pair` | The body is `{ "code", "name", "platform", "address" }`: the pairing code, the handset's name (cut to 60 characters), `ios` or `android`, and its network address for the record. The answer is `{ "paired": { "device", "deviceToken", "hintToken", "pushKey", "person": { "id", "name" }, "organisation": { "name" } }, "device": DeviceInfo }`. The tokens and the key are given once. 404 `bad_code` for a code that is not known, was used, has run out, or whose phone may no longer be used |
+| `POST /agent-db/pbx/app/check-device` | The body is `{ "token" }`: a device token (`dt1.`) or a browser phone token (`bp1.`). The answer is the device, `DeviceInfo`: `{ "device", "phone", "person", "organisation", "brand", "kind", "platform" }`. `kind` is `app` or `browser`, and `platform` is `ios`, `android` or `browser`. For a browser phone, `device` and `phone` are the phone id. `person` is the directory entry id of the device's person, and `brand` the organisation's brand, left out when it has none. 401 `unknown_token` for a token that is not ours, a hint token among them, and `expired` for a browser phone token that has run out |
+| `POST /agent-db/pbx/app/check-hint` | The body is `{ "token" }`, a hint token (`ht1.`). The answer is `DeviceInfo`. 401 `unknown_token` for anything else, a device token among them |
+| `GET /agent-db/pbx/app/devices/{id}/profile` | What the client is told when it connects: `{ "person": { "id", "name" }, "lines": [{ "id", "label", "number", "extension" }], "status": { "set": "available" }, "emergency": { "numbers": ["999", "112"], "test" } }`. The lines are in key order, as on any phone: the person's own extension, then shared ones, then the overflow line. `number` is the number the line shows on a call out, and `extension` the line's extension. Each is left out when there is none. `test` is `PBX_EMERGENCY_STAND_IN`, left out when it is not set |
+| `PUT /agent-db/pbx/app/devices/{id}/push` | The body is `{ "push": { "type", "token", "sandbox" } }`: `apns` or `fcm`, the token, and `sandbox` for Apple's test service. It replaces the one before. 204. 400 `no_push` for a browser phone |
+| `POST /agent-db/pbx/app/devices/{id}/push/drop` | The body is `{ "token" }`, a push token that Apple or Google said is dead. It is dropped only if it is still the device's token, so a late report about an old token never drops a new one. 204 |
+| `GET /agent-db/pbx/app/phones/{id}/devices` | The devices to push a ring to: `{ "devices": [{ ...DeviceInfo, "push", "pushKey" }] }`. `pushKey` is 32 bytes as base64. `push` is left out until the device gives one. A removed device is left out, and a phone that may not be used has none. On the ring path |
+| `GET /agent-db/pbx/app/devices/{id}/recent` | The person's own calls, newest first, 50 a page: `{ "calls": [{ "id", "direction", "line", "other": { "name", "number" }, "at", "seconds", "missed" }], "more" }`. `before` is the `at` of the last call of the page before, in ms. "Own" is the rule of [who sees calls](#who-sees-calls), for the device's person, whatever their role. `missed` is a call in that ended with nobody answering. `seconds` is 0 for a call not answered |
 
-Both answer 403 `removed` for a phone that was removed or is not a browser phone; whose person is gone, has no login, or whose login is not active; whose organisation lost the phone system or is deactivated; and on a server before `2b`. `check-device` also answers 403 `removed` when the phone now rings for another person than the one the token was made for. appedge asks for the profile each time a page connects.
+Every route that names a device answers 404 `no_device` for an id that is no device, and 403 `removed` for a device that was removed; whose phone was removed, is no longer of its kind, or rings first for another person than the one it was paired for; whose person is gone, has no login, or whose login is not active; whose organisation lost the phone system or is deactivated; and on a server before `2b` for a browser phone, or `2c` for an app phone. `check-device` also answers 403 `removed` when a browser phone now rings for another person than the one its token was made for. appedge asks for the profile each time a client connects.
+
+**Testing appedge against this server.** appedge's contract test runs against a real API server on a test database. `tools/app-test-fixture.mjs new-code` makes a pairing code for a person with an app phone, the first time making an organisation, the person and the phone; `remove-device <id>` removes a handset. It refuses a database whose name does not hold `test`.
 
 ## Internal routes for call control
 
@@ -425,7 +463,7 @@ Each side has its own call record, in its own organisation. Call control records
 
 ### The list of lines
 
-`GET /agent-db/pbx/lines` gives every line of a desk phone or browser phone with the number it shows on a call out. Call control reads it when it starts and every few minutes, and keeps the number of each line. An emergency call that it has to place with no plan then still shows a number, also from a line that has made no call since call control started.
+`GET /agent-db/pbx/lines` gives every line of a desk phone, browser phone or app phone with the number it shows on a call out. Call control reads it when it starts and every few minutes, and keeps the number of each line. An emergency call that it has to place with no plan then still shows a number, also from a line that has made no call since call control started.
 
 ```json
 {
@@ -444,8 +482,8 @@ Each side has its own call record, in its own organisation. Call control records
 }
 ```
 
-- `username` is the SIP username of the line's account: what `resolve` takes as `fromEndpoint`. A browser phone's line has no SIP account and no `username`.
-- `line` and `phone` are the ids of the line and its phone: what `resolve` takes as `fromLine` and `fromPhone`. `phoneKind` is the kind of the phone, `deskphone` or `browser`.
+- `username` is the SIP username of the line's account: what `resolve` takes as `fromEndpoint`. A browser or app phone's line has no SIP account and no `username`.
+- `line` and `phone` are the ids of the line and its phone: what `resolve` takes as `fromLine` and `fromPhone`. `phoneKind` is the kind of the phone, `deskphone`, `browser` or `app`.
 - `from` and `caller` are the blocks that a plan for a call from that line carries. `from.presentNumber` is null when the line has no number to show.
 - An outside number, such as a mobile, has no line here.
 - An organisation's lines are listed whatever its switches: also with the phone system off, a charge unpaid, or the organisation deactivated. An emergency plan is still given for those lines.
