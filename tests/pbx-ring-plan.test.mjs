@@ -14,6 +14,7 @@ import { displayNumber, canonicalDialled, plusE164 } from '../lib/pbx/numbers.js
 import { validateExtensionParams, effectiveParams, MAX_CLOSED_DATES } from '../lib/pbx/extension-params.js';
 import {
   pbxRelease, releasedExtensionTypes, releasedDestinationKinds, releasedPhoneKinds,
+  openingHoursReleased, huntSettingsReleased, phoneRulesReleased, queueSettingsReleased, busyStatusReleased, agentsKept,
 } from '../lib/pbx/release.js';
 import { hasCapability, validateCapabilities } from '../lib/capabilities.js';
 import { stepOff } from '../lib/schema-guards.js';
@@ -1208,19 +1209,27 @@ describe('releases', () => {
   const sorted = (list) => [...list].sort();
 
   test('PBX_RELEASE is read from the environment', () => {
-    for (const release of ['1', '1c', '2', '3', '4']) expect(pbxRelease({ PBX_RELEASE: release })).toBe(release);
+    for (const release of ['1', '1c', '2', '2b', '3', '4']) expect(pbxRelease({ PBX_RELEASE: release })).toBe(release);
+    expect(pbxRelease({ PBX_RELEASE: '2B' })).toBe('2b');
   });
 
   test.each([
     ['1', ['connection', 'ring_all'], [], ['deskphone', 'external']],
     ['1c', ['connection', 'ring_all', 'hunt', 'forward'], ['extension', 'external'], ['deskphone', 'external']],
-    ['2', ['connection', 'ring_all', 'hunt', 'forward', 'agent'], ['extension', 'external', 'agent'], ['deskphone', 'external', 'browser']],
+    ['2', ['connection', 'ring_all', 'hunt', 'forward', 'agent'], ['extension', 'external', 'agent'], ['deskphone', 'external']],
+    ['2b', ['connection', 'ring_all', 'hunt', 'forward', 'agent'], ['extension', 'external', 'agent'], ['deskphone', 'external', 'browser']],
     ['3', ['connection', 'ring_all', 'hunt', 'forward', 'agent'], ['extension', 'external', 'agent'], ['deskphone', 'external', 'browser']],
     ['4', ['connection', 'ring_all', 'hunt', 'forward', 'agent', 'queue'], ['extension', 'external', 'agent'], ['deskphone', 'external', 'browser']],
   ])('release %s', (release, types, destinations, phoneKinds) => {
     expect(sorted(releasedExtensionTypes(release))).toEqual(sorted(types));
     expect(sorted(releasedDestinationKinds(release))).toEqual(sorted(destinations));
     expect(sorted(releasedPhoneKinds(release))).toEqual(sorted(phoneKinds));
+  });
+
+  test('2b is 2 with browser phones', () => {
+    const features = [openingHoursReleased, huntSettingsReleased, phoneRulesReleased, queueSettingsReleased, busyStatusReleased, agentsKept];
+    expect(features.map((feature) => feature('2b'))).toEqual(features.map((feature) => feature('2')));
+    expect([busyStatusReleased('2'), agentsKept('2'), phoneRulesReleased('2b')]).toEqual([true, true, false]);
   });
 });
 
