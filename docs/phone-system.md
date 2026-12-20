@@ -153,6 +153,16 @@ The knowledge service has its own key, minted by `scripts/provision-knowledge-se
 
 An agent that is not in a phone system call cannot ring one of our extensions. The outbound authorisation refuses digits that are the number of a live extension of the organisation, of any type but `connection`, with the code `internal_extension_not_reachable`. The agent then tries its next target.
 
+### Whether people are free
+
+From `PBX_RELEASE=2`, with the organisation's `busyStatusVisible` on (`PUT /organisations/{id}/phone-system`):
+
+- `GET /directory/extensions/{id}/status`: for a personal extension `status` is `free`, `busy`, `do_not_disturb` (every phone is set not to ring) or `unreachable` (no phone of the owner is connected); for a shared one `members` counts them, and `queue` is null. `unknown` with a `reason` for an extension through a connection, one that does not ring phones (an agent, a forward), or an organisation that hides busy status.
+- The directory lookup adds `availability` to a match whose entry has an extension of the phone system: `{ status }` for a person, `{ members: { free, busy, unreachable } }` for a team or service. It is left out if it is not worked out within 500 ms.
+- The agent builtin `extension_status` (Pipecat agents) asks `POST /agent-db/extension-status` with its call's id and an extension number or name. The organisation is the call's. A name that fits more than one extension answers `ambiguous` with up to five `candidates`; none, `not_found`.
+
+Busy is a phone or a person on a live phone system call, from the rows call control writes. Ringing is not known, since call control writes a leg's row only when it answers, so `ringing` is always 0. The answer names no caller and no number but the extension's own.
+
 ## Dry runs
 
 Every write that can change a phone's keys takes `?dryRun=true`. It checks the request, changes nothing, and returns an `effect` document: each phone affected, its keys before and after, and a one-line summary. The real write returns the same document.

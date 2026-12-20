@@ -6,6 +6,7 @@
  * with workOutLines, the same way the reconciler does it.
  */
 import { buildRingPlan, agentStep, MAX_HOPS } from '../lib/pbx/ring-plan.js';
+import { extensionStatus, findExtension } from '../lib/pbx/extension-status.js';
 import { indexSnapshot, linesInput, shownNumber } from '../lib/pbx/snapshot.js';
 import { workOutLines } from '../lib/pbx/lines.js';
 import { scheduleInForce, localDayAndMinute, localDate, dayBefore } from '../lib/pbx/schedule.js';
@@ -1367,5 +1368,45 @@ describe('a call sent on to another extension', () => {
     ext(s, 'x-210').params = { noAnswer: mobile };
     const result = plan(s, toExtension('x-210', { calledNumber: '+442079460810', hop: 1 }));
     expect(result.noAnswer).toMatchObject({ presentNumber: CALLER, fallbackPresentNumber: '+442079460810' });
+  });
+});
+
+describe("whether an extension's people are free", () => {
+  test('a person is free, busy on any of their phones, or unreachable', () => {
+    const index = build(baseSnapshot());
+    expect(extensionStatus(index, 'x-100')).toMatchObject({ number: '100', name: 'Rob Parkinson', kind: 'personal', status: 'free' });
+    expect(extensionStatus(index, 'x-100', { phones: new Set(['p-rob-home']) }).status).toBe('busy');
+    expect(extensionStatus(index, 'x-100', { entries: new Set(['e-rob']) }).status).toBe('busy');
+    // Ellie's one desk phone is not registered.
+    expect(extensionStatus(index, 'x-102').status).toBe('unreachable');
+    expect(extensionStatus(index, 'x-999')).toBeNull();
+  });
+
+  test('a shared extension counts its members, and names nobody', () => {
+    const result = extensionStatus(build(baseSnapshot()), 'x-200', { phones: new Set(['p-priya-desk']) });
+    expect(result).toEqual({
+      extensionId: 'x-200', number: '200', name: 'Sales', kind: 'shared', queue: null,
+      members: { free: 1, ringing: 0, busy: 1, doNotDisturb: 0, unreachable: 1 },
+    });
+  });
+
+  test('unknown for a connection, an agent, and an organisation that hides it', () => {
+    const s = baseSnapshot();
+    expect(extensionStatus(build(s), 'x-310')).toMatchObject({ status: 'unknown', reason: 'connection' });
+    expect(extensionStatus(build(s), 'x-400')).toMatchObject({ status: 'unknown', reason: 'agent' });
+    s.organisation = { ...s.organisation, busyStatusVisible: false };
+    expect(extensionStatus(build(s), 'x-100')).toMatchObject({ status: 'unknown', reason: 'busy_status_hidden' });
+  });
+
+  test('an agent asks by number or by name', () => {
+    const index = build(baseSnapshot());
+    expect(findExtension(index, '200').extension.id).toBe('x-200');
+    expect(findExtension(index, 'sales').extension.id).toBe('x-200');
+    expect(findExtension(index, 'Rob Parkinson').extension.id).toBe('x-100');
+    expect(findExtension(index, 'Office PBX')).toEqual({ status: 'not_found' });
+    expect(findExtension(index, '')).toEqual({ status: 'not_found' });
+    const some = findExtension(index, 'o');
+    expect(some.status).toBe('ambiguous');
+    expect(some.candidates.every((c) => c.name && c.number)).toBe(true);
   });
 });
