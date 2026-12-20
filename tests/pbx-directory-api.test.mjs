@@ -923,6 +923,33 @@ describe('phone system directory API', () => {
         await ok(patch('operator', `/organisations/${orgs.a}`, { status: 'active' }));
       }
     });
+
+    test('a hunt group in round robin order starts after the member who last answered a call to it', async () => {
+      const saved = process.env.PBX_RELEASE;
+      process.env.PBX_RELEASE = '1c';
+      const sales = made.sales.extension.id;
+      const plan = () => resolve({ kind: 'extension', organisationId: orgs.a, extensionId: sales, callerId: '+447700900123' });
+      const members = (p) => p.ring.steps.map((step) => step.memberEntryIds[0]);
+      try {
+        await ok(patch('ownerA', `/directory/extensions/${sales}`, { type: 'hunt', params: { order: 'round_robin' } }));
+        const before = members(await plan());
+        expect(before.length).toBeGreaterThan(1);
+
+        // Call control's rows for a call to Sales that the first member answered.
+        const callId = randomUUID();
+        await ok(post('ownerA', '/agent-db/pbx/calls', { id: callId, organisationId: orgs.a, metadata: { direction: 'in', extensionId: sales } }), 201);
+        await ok(post('ownerA', '/agent-db/pbx/calls', { id: randomUUID(), organisationId: orgs.a, parentId: callId, metadata: { kind: 'line', entryId: before[0] } }), 201);
+        await ok(post('ownerA', `/agent-db/pbx/calls/${callId}/end`, { reason: 'caller_hangup', answered: true }));
+
+        const after = await plan();
+        expect(members(after)).toEqual([...before.slice(1), before[0]]);
+        expect(after.ring.steps.map((step) => step.step)).toEqual(before.map((_, i) => i + 1));
+      } finally {
+        await ok(patch('ownerA', `/directory/extensions/${sales}`, { type: 'ring_all', params: { order: null } }));
+        if (saved === undefined) delete process.env.PBX_RELEASE;
+        else process.env.PBX_RELEASE = saved;
+      }
+    });
   });
 
   describe('call records', () => {

@@ -79,6 +79,8 @@ From `PBX_RELEASE=1c`.
 | `hunt` | The members are rung one after another, in their order (`huntOrder.set`). Each member's phones ring together, for `params.stepSeconds` (5 to 120, default 20). `params.order` is `fixed` (default), `round_robin` (start after the member who last answered a call to this extension) or `longest_idle` (start with the member whose last call ended longest ago) |
 | `forward` | No phone rings. The call goes to the outside number `forwardTo`. A forward extension has no members and takes no key on any phone |
 
+Both orders are worked out when the call comes in, from the phone system's own call records of the last 14 days (at most the 500 newest rows of the organisation). Round robin counts a member who took a call to this extension; a mobile that answered and got no key press did not. Longest idle takes the end of each member's last call, in or out, on any of their phones. A member on a call now goes last, a member with no call in that time goes first, and members level with each other keep their order. If the records cannot be read, the members ring in their order.
+
 Three settings say where a call goes in place of ringing. Each is a destination: another extension of the organisation (`{ "kind": "extension", "extensionId": "…" }`) or an outside number (`{ "kind": "external", "number": "+44…" }`). An agent as a destination is a later release, and is refused with `destination_not_available`.
 
 | Setting | When |
