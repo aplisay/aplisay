@@ -89,6 +89,8 @@ Three settings say where a call goes in place of ringing. Each is a destination:
 | `params.before` | Before any phone rings |
 | `params.noAnswer` | When the last phone stops ringing unanswered, or no phone could be rung. Not set means the call is released |
 
+A call that `outOfHours` or `before` sends to an outside number ends there if that number does not answer: the extension's phones do not ring, and its `noAnswer` is not used. The plan says `noAnswer: { "kind": "release" }`. A `forward` extension's own `noAnswer` is used when its `forwardTo` does not answer.
+
 `params.openingHours` is `{ "timezone": "Europe/London", "windows": [{ "days": [1, 2, 3, 4, 5], "from": "09:00", "to": "17:30" }] }`. Day 1 is Monday. The times are wall-clock times in the zone, so a window keeps its hours when the clocks change. A window whose `to` is not after its `from` runs past midnight and belongs to the day it starts on. Not set means always open. Outside the hours with no `outOfHours`, the call rings as usual.
 
 `openingHours.closed` lists dates, such as bank holidays, as `"2026-12-25"`, up to 100 of them. On a closed date, in the schedule's zone, the extension is out of hours all day, and a window that starts on that date does not open. There is no built-in calendar: the dates are the ones you list.

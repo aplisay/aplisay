@@ -568,11 +568,27 @@ describe('where the call goes', () => {
   const before = { kind: 'agent', instanceId: 'i-pipe' };
 
   test('out of hours comes first', () => {
-    const result = plan(routed({ openingHours: hours, outOfHours, before }), toExtension('x-200'), WED_1930);
+    const result = plan(routed({ openingHours: hours, outOfHours, before, noAnswer: { kind: 'extension', extensionId: 'x-100' } }), toExtension('x-200'), WED_1930);
     expect(result.hours).toEqual({ open: false, timezone: 'Europe/London', nextChangeAt: null });
     expect(result.outOfHours).toMatchObject({ kind: 'external', number: '+442079460999' });
     expect(result.action).toBe('forward');
     expect(result.forward).toMatchObject({ number: '+442079460999', outside: true });
+    // Not the extension's own noAnswer: its phones were never rung.
+    expect(result.noAnswer).toEqual({ kind: 'release' });
+  });
+
+  test('a call sent before it rings to an outside number ends there', () => {
+    const result = plan(routed({ before: outOfHours, noAnswer: { kind: 'external', number: '+447700900999' } }), toExtension('x-200'), WED_NOON);
+    expect(result.action).toBe('forward');
+    expect(result.noAnswer).toEqual({ kind: 'release' });
+  });
+
+  test('a forward extension keeps its own noAnswer', () => {
+    const s = baseSnapshot();
+    ext(s, 'x-260').params = { noAnswer: { kind: 'extension', extensionId: 'x-100' } };
+    const result = plan(s, toExtension('x-260'), WED_NOON);
+    expect(result.action).toBe('forward');
+    expect(result.noAnswer).toMatchObject({ kind: 'extension', extensionId: 'x-100' });
   });
 
   test('in hours, before comes next', () => {
