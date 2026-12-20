@@ -1068,6 +1068,41 @@ describe('phone system directory API', () => {
       }
     });
 
+    test('in a batch, an extension made by an earlier op of it counts in the loop check', async () => {
+      const saved = process.env.PBX_RELEASE;
+      process.env.PBX_RELEASE = '1c';
+      const made = [];
+      const service = async (name, number) => {
+        const { entry } = await ok(post('ownerA', '/directory/entries', { kind: 'service', name }), 201);
+        const { extension } = await ok(post('ownerA', '/directory/extensions', { number, type: 'ring_all', entryId: entry.id }), 201);
+        made.push(entry.id);
+        return extension;
+      };
+      const to = (id) => ({ kind: 'extension', extensionId: id });
+      try {
+        const a = await service('Desk A', '240');
+        const b = await service('Desk B', '241');
+        const c = await service('Desk C', '242');
+        const res = await post('ownerA', '/directory/batch', { ops: [
+          // Reads the live entries before the new one exists.
+          { op: 'extension.update', id: b.id, fields: { params: { noAnswer: to(c.id) } } },
+          { op: 'entry.create', ref: 'd', entry: { kind: 'service', name: 'Desk D' } },
+          { op: 'extension.create', ref: 'x', extension: { number: '243', type: 'ring_all', entryId: '$d', params: { noAnswer: to(a.id) } } },
+          { op: 'extension.update', id: a.id, fields: { params: { noAnswer: to('$x') } } },
+        ] });
+        expect([res.status, res.body.code]).toEqual([400, 'batch_failed']);
+        expect(res.body.results[3]).toMatchObject({ ok: false, code: 'destination_loop' });
+      } finally {
+        for (const id of made.reverse()) {
+          const entry = await ok(get('ownerA', `/directory/entries/${id}`));
+          if (entry.extensionId) await db.Extension.update({ params: {} }, { where: { id: entry.extensionId }, validate: false });
+          await ok(del('ownerA', `/directory/entries/${id}`));
+        }
+        if (saved === undefined) delete process.env.PBX_RELEASE;
+        else process.env.PBX_RELEASE = saved;
+      }
+    });
+
     test('a loop already stored does not refuse a write that adds none, and a number the platform holds is not refused', async () => {
       const saved = { release: process.env.PBX_RELEASE, inside: process.env.PBX_HELD_NUMBERS_STAY_INSIDE };
       process.env.PBX_RELEASE = '1c';

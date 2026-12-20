@@ -92,6 +92,22 @@ describe('huntFactsFrom', () => {
     expect(lastEnded.has('sam')).toBe(false);
   });
 
+  test('a mobile still up is the last to answer once its key came, or when it needs none', () => {
+    const older = leg('l-done', 'c-old', 9, { entryId: 'priya', extensionId: 'x-200', kind: 'external', answered: true });
+    // As call control writes the row: keyToAnswer only when a key is needed, keyPressedAt when it came.
+    const up = (pbx) => leg('l-up', 'c-new', 1, { entryId: 'rob', extensionId: 'x-200', kind: 'external', ...pbx }, null);
+    const cases = [
+      [{ keyToAnswer: true, keyPressedAt: at(1).toISOString() }, 'rob'],
+      [{ keyToAnswer: true }, 'priya'],
+      [{}, 'rob'],
+    ];
+    for (const [pbx, last] of cases) {
+      const facts = huntFactsFrom([up(pbx), older], of);
+      expect(facts.lastAnswered).toBe(last);
+      expect(facts.lastEnded.get('rob')).toBe('busy');
+    }
+  });
+
   test('a call from a phone shared by two members counts for both', () => {
     const shared = new Map([['rob', [{ id: 'p-front' }]], ['priya', [{ id: 'p-front' }]], ['ellie', [{ id: 'p-ellie-desk' }]]]);
     const { lastEnded } = huntFactsFrom([call('c-out', 20, { fromPhoneId: 'p-front' }, 15)], { ...of, phonesByEntry: shared });
