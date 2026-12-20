@@ -15,7 +15,7 @@ export default function (logger) {
     operationId: 'listPhones',
     tags: [PHONES_TAG],
     parameters: [
-      { in: 'query', name: 'kind', schema: { type: 'string', enum: ['deskphone', 'external'] } },
+      { in: 'query', name: 'kind', schema: { type: 'string', enum: ['deskphone', 'external', 'browser'] } },
       { in: 'query', name: 'entryId', schema: { type: 'string', format: 'uuid' }, description: 'Only phones that ring for this person.' },
       organisationIdQuery,
     ],
@@ -30,8 +30,10 @@ export default function (logger) {
   create.apiDoc = {
     summary: 'Add a phone.',
     description: 'A desk phone (`deskphone`) is named by its MAC address and model. An outside number such as a mobile '
-      + '(`external`) rings for one person, for their own extension only. The lines of a desk phone are worked out from '
-      + 'the people it rings for and are never set by hand. With `dryRun=true` the answer is the lines the phone would get.',
+      + '(`external`) rings for one person, for their own extension only. A browser phone (`browser`) is a web page, '
+      + 'from `PBX_RELEASE=2b`. The lines of a desk phone or a browser phone are worked out from the people it rings for '
+      + 'and are never set by hand. A browser phone\'s lines have no SIP account. With `dryRun=true` the answer is the '
+      + 'lines the phone would get.',
     operationId: 'createPhone',
     tags: [PHONES_TAG],
     parameters: [dryRunQuery, organisationIdQuery],

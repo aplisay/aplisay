@@ -83,9 +83,10 @@ tags:
       request, changes nothing, and returns the same `effect` document the real write returns.
   - name: Phones
     description: |-
-      The phones of the phone system: desk phones, and outside numbers such as mobiles. An admin
-      says which people a phone rings for. The lines (keys) of a desk phone are worked out from
-      that and from each person's extensions, and are never set by hand. Needs the `phoneSystem`
+      The phones of the phone system: desk phones, browser phones, and outside numbers such as
+      mobiles. An admin says which people a phone rings for. The lines (keys) of a desk phone or a
+      browser phone are worked out from that and from each person's extensions, and are never set
+      by hand. Needs the `phoneSystem`
       capability, and answers 503 `phone_system_not_ready` until the database has had the phone system
       upgrade.
   - name: Emergency Records
@@ -4038,7 +4039,7 @@ components:
       properties:
         id: { type: string, format: uuid }
         label: { type: string }
-        kind: { type: string, enum: [deskphone, external] }
+        kind: { type: string, enum: [deskphone, external, browser] }
         device:
           type: object
           nullable: true
@@ -4073,7 +4074,7 @@ components:
     PhoneInput:
       type: object
       properties:
-        kind: { type: string, description: "`deskphone` or `external`. Other kinds are refused with 409 `phone_kind_not_available` until they are released." }
+        kind: { type: string, description: "`deskphone`, `external` or `browser`. A kind this server has not released (`PBX_RELEASE`) is refused with 409 `phone_kind_not_available`: `browser` before `2b`." }
         label: { type: string }
         mac: { type: string, description: "Desk phone. The MAC address, with or without separators." }
         model: { type: string, description: "Desk phone. The model, for example D785." }
