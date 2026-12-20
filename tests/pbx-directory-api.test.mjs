@@ -1131,6 +1131,44 @@ describe('phone system directory API', () => {
       }
     });
 
+    test("an agent's transfer target: an extension, a line, or never an emergency number", async () => {
+      const userId = randomUUID();
+      await User.create({
+        id: userId, organisationId: orgs.a, name: 'Agent owner', email: `agent-target-plan-${userId}@test.example.com`, emailVerified: true,
+        phone: '+10000000000', phoneVerified: true, picture: 'https://example.com/p.png', role: 'owner',
+      });
+      const agent = await Agent.create({
+        name: 'Transfer target test agent', description: 't', modelName: 'livekit:ultravox/ultravox-v0.7', prompt: 'You are a test agent.',
+        options: { outboundCallFilter: '^\\+4420' }, functions: {}, keys: [], userId, organisationId: orgs.a,
+      });
+      const instance = await Instance.create({ agentId: agent.id, type: 'pipecat', key: 'k', userId, organisationId: orgs.a });
+      const target = (value, more = {}) => resolve({
+        kind: 'agentTarget', organisationId: orgs.a, instanceId: instance.id, target: value,
+        callerId: '+447700900123', calledNumber: `+${ddi(1)}`, hop: 1, ...more,
+      });
+
+      const sales = made.sales.extension;
+      expect(await target(`ext:${sales.number}`)).toMatchObject({ action: 'ring', target: { extensionId: sales.id } });
+      expect(await target(sales.number)).toMatchObject({ action: 'ring', target: { extensionId: sales.id } });
+      const line = lineOn(made.robDesk, '200');
+      expect(await target(`line:${line.lineNumber}`)).toMatchObject({ action: 'ring' });
+
+      for (const never of ['999', '112', 'ext:999', '+112']) {
+        expect(await target(never)).toMatchObject({ action: 'refuse', reason: 'target_not_allowed' });
+      }
+      expect(await target('ext:98765')).toMatchObject({ action: 'refuse', reason: 'extension_not_found' });
+      expect(await target('ext:2x')).toMatchObject({ action: 'refuse', reason: 'invalid_target' });
+      expect(await target(sales.number, { hop: 6 })).toMatchObject({ action: 'refuse', reason: 'too_many_hops' });
+      // An agent of another organisation, or none.
+      expect(await target(sales.number, { organisationId: orgs.b })).toMatchObject({ action: 'refuse', reason: 'agent_not_available' });
+      expect(await target(sales.number, { instanceId: randomUUID() })).toMatchObject({ action: 'refuse', reason: 'agent_not_available' });
+      // An outside number refused by the outbound rules says why. Here the number the call came in on takes no calls out.
+      const mobile = await target('+447700900999');
+      expect(mobile).toMatchObject({ action: 'refuse', reason: 'caller_id_outbound_off', authorisation: { allowed: false } });
+      const bad = await post('ownerA', '/agent-db/pbx/resolve', { callId: randomUUID(), request: { kind: 'agentTarget', organisationId: orgs.a } });
+      expect(bad.status).toBe(400);
+    });
+
     test('in a batch, an extension made by an earlier op of it counts in the loop check', async () => {
       const saved = process.env.PBX_RELEASE;
       process.env.PBX_RELEASE = '1c';
