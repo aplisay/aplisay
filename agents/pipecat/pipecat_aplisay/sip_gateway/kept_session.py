@@ -14,6 +14,7 @@ import os
 import secrets
 import socket
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Optional
 from urllib.parse import urlsplit, urlunsplit
 
@@ -51,6 +52,9 @@ class KeptCall:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     # The ids of the events call control has sent, so a repeat is dropped.
     events_seen: set = field(default_factory=set)
+    # When the call reaches its longest time (epoch seconds), from call
+    # control's endsAt: the same for every session of the call.
+    deadline: Optional[float] = None
 
 
 def callctl_configured() -> bool:
@@ -247,3 +251,14 @@ class KeptConsultGatewaySession(GatewaySession):
 
     async def transfer(self, req: TransferRequest) -> None:
         raise RuntimeError("the consult agent of a kept call cannot transfer")
+
+
+def deadline_from(ends_at: Any) -> Optional[float]:
+    """Call control's ``endsAt`` (ISO 8601, UTC) as epoch seconds, or None."""
+    if not isinstance(ends_at, str) or not ends_at:
+        return None
+    try:
+        return datetime.fromisoformat(ends_at.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        logger.warning(f"endsAt {ends_at!r} is not a time: the worker's own limit applies")
+        return None

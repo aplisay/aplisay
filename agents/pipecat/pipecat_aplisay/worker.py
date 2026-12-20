@@ -102,7 +102,7 @@ from .sip_gateway import (
     normalise_display_name,
 )
 from .sip_gateway.voiceblender_gateway import INBOUND_DISPATCH, LISTEN_SIDES
-from .sip_gateway.kept_session import KeptCall, callctl_configured
+from .sip_gateway.kept_session import KeptCall, callctl_configured, deadline_from
 from .webrtc_client_watch import close_when_client_gone
 from .webrtc_peers import forward_to_owner
 from pipecat.serializers.protobuf import ProtobufFrameSerializer
@@ -874,6 +874,7 @@ async def _decide_prepare(app: FastAPI, gateway: VoiceblenderSipGateway, payload
         # transfers are call control's: no origin rules apply.
         origin=_InboundOrigin(),
         call_control_id=payload["callId"],
+        deadline=deadline_from(payload.get("endsAt")),
     )
     return 200, {"accepted": True, "sessionId": session_id, "socketUrl": socket_url, "actionKey": action_key}, None
 
@@ -889,7 +890,7 @@ async def _decide_handback(gateway: VoiceblenderSipGateway, payload: dict, insta
     if target is None:
         return _refused(404, "handback_unknown")
     session_id = f"vb-{uuid.uuid4()}"
-    kept = KeptCall(call_id=payload["callId"], session_id=session_id)
+    kept = KeptCall(call_id=payload["callId"], session_id=session_id, deadline=deadline_from(payload.get("endsAt")))
     try:
         async with asyncio.timeout(_PREPARE_LOOKUP_SECS):
             takeover = await prepare_takeover(bta, target, platform=PLATFORM, session_id=session_id)

@@ -507,3 +507,32 @@ def test_the_extension_status_builtin_asks_for_its_own_calls_organisation(monkey
 
     monkeypatch.setattr(api_client, "extension_status", down)
     assert asyncio.run(session._on_extension_status({"extension": "100"})) == {"status": "unknown", "reason": "not_reachable"}
+
+
+def test_a_prepare_carries_call_controls_end_time(monkeypatch):
+    from datetime import datetime, timezone
+
+    rig = _Rig(monkeypatch)
+    body = rig.post(_prepare(endsAt="2026-12-20T14:00:00.000Z")).json()
+    want = datetime(2026, 12, 20, 14, 0, tzinfo=timezone.utc).timestamp()
+    assert rig.gateway.pending_attaches[body["sessionId"]].kept.deadline == want
+    body = rig.post(_prepare(prepareId="pr-2")).json()
+    assert rig.gateway.pending_attaches[body["sessionId"]].kept.deadline is None
+
+
+def test_an_end_time_that_is_not_a_time_leaves_the_workers_own_limit():
+    from pipecat_aplisay.sip_gateway.kept_session import deadline_from
+
+    assert deadline_from("soon") is None
+    assert deadline_from("") is None and deadline_from(None) is None
+
+
+def test_a_kept_session_takes_call_controls_end_time_as_its_deadline():
+    from types import SimpleNamespace
+
+    from pipecat_aplisay.call_session import CallSession
+
+    gateway_session = SimpleNamespace(kept=KeptCall(call_id="cc-1", session_id="vb-1", deadline=1234.5), call_deadline=None)
+    session = SimpleNamespace(call_deadline=None, parent_session=None, gateway_session=gateway_session)
+    CallSession._start_call_clock(session)
+    assert session.call_deadline == 1234.5 and gateway_session.call_deadline == 1234.5

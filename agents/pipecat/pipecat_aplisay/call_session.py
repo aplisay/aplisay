@@ -1462,6 +1462,10 @@ class CallSession:
     def _start_call_clock(self) -> None:
         """Set the call's deadline once, and give it to the gateway session,
         which holds it for a bridge after the agent has left."""
+        kept = getattr(self.gateway_session, "kept", None)
+        if self.call_deadline is None and getattr(kept, "deadline", None) is not None:
+            # Call control holds the limit for the whole kept call (endsAt).
+            self.call_deadline = kept.deadline
         if self.call_deadline is None:
             parent = self.parent_session
             self.call_deadline = (
