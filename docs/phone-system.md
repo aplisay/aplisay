@@ -302,7 +302,7 @@ These are under `/api/agent-db/pbx`. They take `x-callctl-token` only. The worke
 | `POST /agent-db/pbx/calls/{callId}/end` | The call or leg has ended. It writes the call's usage. Any end may carry `transcribedMs`. A second end of the call itself, sent once its recording is stored, carries `recordedMs` ([billing](billing-calls-from-usage.md#the-phone-system)) |
 | `PUT /agent-db/pbx/calls/{callId}/recording` | The call's recording is finished and in the recording store. See [the recording of a call](#the-recording-of-a-call) |
 | `POST /agent-db/pbx/calls/{callId}/transcript` | What the parties of a call said. See [the transcript of a call](#the-transcript-of-a-call) |
-| `GET /agent-db/pbx/lines` | Every desk phone line with the number it shows. See [the list of lines](#the-list-of-lines) |
+| `GET /agent-db/pbx/lines` | Every desk phone and browser phone line with the number it shows. See [the list of lines](#the-list-of-lines) |
 | `POST /agent-db/pbx/resync/claim` | Which desk phones should be told to fetch their settings? The request may be held open. See [phone provisioning](phone-provisioning.md#telling-a-phone-that-its-settings-changed) |
 
 `POST /agent-db/pbx/lockouts` is under the same path but takes the SIP edge's `x-sipedge-token` only, and that token opens nothing else. See [Line alarms](#line-alarms).
@@ -425,13 +425,16 @@ Each side has its own call record, in its own organisation. Call control records
 
 ### The list of lines
 
-`GET /agent-db/pbx/lines` gives every desk phone line with the number it shows on a call out. Call control reads it when it starts and every few minutes, and keeps the number of each line. An emergency call that it has to place with no plan then still shows a number, also from a line that has made no call since call control started.
+`GET /agent-db/pbx/lines` gives every line of a desk phone or browser phone with the number it shows on a call out. Call control reads it when it starts and every few minutes, and keeps the number of each line. An emergency call that it has to place with no plan then still shows a number, also from a line that has made no call since call control started.
 
 ```json
 {
   "lines": [
     {
       "username": "l4f1c9e2a7b3d5e6f8a0",
+      "line": "...",
+      "phone": "...",
+      "phoneKind": "deskphone",
       "organisationId": "0d8f4171-54c3-45b4-8d5e-87e84b98c324",
       "from": { "lineId": "...", "lineNumber": 100012, "phoneId": "...", "extensionId": "...", "extensionNumber": "201", "presentNumber": "+442079460820" },
       "caller": { "number": "201", "display": "Priya N. 201", "internal": true }
@@ -441,9 +444,10 @@ Each side has its own call record, in its own organisation. Call control records
 }
 ```
 
-- `username` is the SIP username of the line's account: what `resolve` takes as `fromEndpoint`.
+- `username` is the SIP username of the line's account: what `resolve` takes as `fromEndpoint`. A browser phone's line has no SIP account and no `username`.
+- `line` and `phone` are the ids of the line and its phone: what `resolve` takes as `fromLine` and `fromPhone`. `phoneKind` is the kind of the phone, `deskphone` or `browser`.
 - `from` and `caller` are the blocks that a plan for a call from that line carries. `from.presentNumber` is null when the line has no number to show.
-- A phone with no SIP account, such as a browser phone or a mobile, has no line here.
+- An outside number, such as a mobile, has no line here.
 - An organisation's lines are listed whatever its switches: also with the phone system off, a charge unpaid, or the organisation deactivated. An emergency plan is still given for those lines.
 - The state of a number's emergency address record is not here. The plan for the call gives it.
 

@@ -193,7 +193,8 @@ describe('the list of lines for call control', () => {
         [orgs.c, '400', `+${ddi(21)}`],
       ].sort());
       for (const line of lines) {
-        expect(Object.keys(line).sort()).toEqual(['caller', 'from', 'organisationId', 'username']);
+        expect(Object.keys(line).sort()).toEqual(['caller', 'from', 'line', 'organisationId', 'phone', 'phoneKind', 'username']);
+        expect([line.line, line.phone, line.phoneKind]).toEqual([line.from.lineId, line.from.phoneId, 'deskphone']);
         expect(Object.keys(line.from).sort()).toEqual(['extensionId', 'extensionNumber', 'lineId', 'lineNumber', 'phoneId', 'presentNumber']);
         const account = await PhoneRegistration.findOne({ where: { username: line.username } });
         expect(account).toMatchObject({ mode: 'registrar', kind: 'device', organisationId: line.organisationId });
@@ -468,6 +469,69 @@ describe('the list of lines for call control', () => {
         await ok(patch('operator', `/organisations/${orgs.c}`, { status: 'active' }));
       }
       expect(await linesOf(orgs.c)).toEqual(listed);
+    });
+  });
+
+  describe('browser phone lines', () => {
+    const browserPhone = async (user, label, people) => (await ok(post(user, '/phones', { kind: 'browser', label, people }), 201)).phone;
+
+    beforeAll(async () => {
+      process.env.PBX_RELEASE = '2b';
+      orgs.d = randomUUID();
+      await Organisation.create({ id: orgs.d, name: 'Line list test D, browser phones only', capabilities: ['phoneSystem'] });
+      users.ownerD = { id: `owner-d-${stamp}`, organisationId: orgs.d, role: 'owner' };
+      await PhoneNumber.create({ number: ddi(31), handler: 'livekit', organisationId: orgs.d, aplisayId: TRUNK });
+      made.dev = await person('ownerD', 'Dev Malik', '600');
+      await ok(put('ownerD', `/phone-endpoints/${ddi(31)}`, { extensionId: made.dev.extension.id }));
+      made.devBrowser = await browserPhone('ownerD', 'Dev browser', [made.dev.entry.id]);
+    });
+
+    afterAll(() => { delete process.env.PBX_RELEASE; });
+
+    test('are listed with their line and phone ids and no username, also for an organisation with no other phone', async () => {
+      const listed = await linesOf(orgs.d);
+      expect(listed).toEqual([{
+        line: made.devBrowser.lines[0].id,
+        phone: made.devBrowser.id,
+        phoneKind: 'browser',
+        organisationId: orgs.d,
+        from: {
+          lineId: made.devBrowser.lines[0].id,
+          lineNumber: made.devBrowser.lines[0].lineNumber,
+          phoneId: made.devBrowser.id,
+          extensionId: made.dev.extension.id,
+          extensionNumber: '600',
+          presentNumber: `+${ddi(31)}`,
+        },
+        caller: expect.objectContaining({ number: '600', internal: true }),
+      }]);
+      const plan = (digits) => ok(post('ownerD', '/agent-db/pbx/resolve', {
+        request: { kind: 'dialled', fromLine: listed[0].line, fromPhone: listed[0].phone, digits },
+      }));
+      for (const digits of ['02079460999', '999']) {
+        const answer = await plan(digits);
+        expect({ digits, from: answer.from, caller: answer.caller }).toEqual({ digits, from: listed[0].from, caller: listed[0].caller });
+      }
+    });
+
+    test('a browser phone added, changed or removed shows in the next pass', async () => {
+      const ours = (lines) => JSON.stringify(lines.filter((line) => line.organisationId === orgs.a));
+      async function changes(what, change) {
+        const before = ours((await pass()).lines);
+        await change();
+        const kept = ours((await pass()).lines);
+        expect({ what, kept }).toEqual({ what, kept: ours(await fresh()) });
+        expect({ what, changed: kept !== before }).toEqual({ what, changed: true });
+      }
+      let added;
+      await changes('a browser phone is added', async () => { added = await browserPhone('ownerA', 'Rob browser', [made.rob.entry.id]); });
+      expect((await linesOf(orgs.a)).filter((line) => line.phoneKind === 'browser').map((line) => line.phone)).toEqual([added.id]);
+      const q = (sql) => db.Phone.sequelize.query(sql, { replacements: { id: added.id } });
+      await changes("its kind is changed by plain SQL", () => q("UPDATE phones SET kind = 'deskphone' WHERE id = :id"));
+      expect((await linesOf(orgs.a)).some((line) => line.phone === added.id)).toBe(false);
+      await q("UPDATE phones SET kind = 'browser' WHERE id = :id");
+      await changes('it is removed', () => ok(del('ownerA', `/phones/${added.id}`)));
+      expect((await linesOf(orgs.a)).some((line) => line.phone === added.id)).toBe(false);
     });
   });
 });

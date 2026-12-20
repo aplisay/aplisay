@@ -2,8 +2,8 @@ import { listLines, DEFAULT_PAGE, MAX_PAGE } from '../../../../lib/pbx/line-list
 import { sendPbxError } from '../../../../lib/pbx/errors.js';
 
 /**
- * GET /api/agent-db/pbx/lines: every desk phone line with the `from` and
- * `caller` blocks of a plan for a call from it. Internal. It takes the call
+ * GET /api/agent-db/pbx/lines: every line of a desk phone or browser phone,
+ * with the `from` and `caller` blocks of a plan for a call from it. Internal. It takes the call
  * control token (x-callctl-token) only: see middleware/auth.js.
  *
  * Call control reads it at start and every few minutes, so that it knows the
@@ -25,9 +25,10 @@ export default function (logger) {
   };
   const nullable = (type) => ({ type, nullable: true });
   list.apiDoc = {
-    summary: 'List every desk phone line with the number it shows (internal).',
+    summary: 'List every desk phone and browser phone line with the number it shows (internal).',
     description: 'A page holds every line of each of `limit` organisations. Follow `next` until it is null. '
-      + '`from` and `caller` are the blocks a plan for a call from the line carries.',
+      + '`from` and `caller` are the blocks a plan for a call from the line carries. A browser phone\'s line has no '
+      + 'SIP account, so it has no `username`: call control names it by `line` and `phone`.',
     operationId: 'listPbxLines',
     tags: ['agent-db'],
     parameters: [
@@ -47,9 +48,12 @@ export default function (logger) {
                   type: 'array',
                   items: {
                     type: 'object',
-                    required: ['username', 'organisationId', 'from', 'caller'],
+                    required: ['line', 'phone', 'phoneKind', 'organisationId', 'from', 'caller'],
                     properties: {
-                      username: { type: 'string', description: "The SIP username of the line's account." },
+                      username: { type: 'string', description: "The SIP username of the line's account. Left out for a line with no SIP account, such as a browser phone's." },
+                      line: { type: 'string', description: 'The line id. With `phone`, what `resolve` takes as `fromLine` and `fromPhone`.' },
+                      phone: { type: 'string', description: 'The id of the line\'s phone.' },
+                      phoneKind: { type: 'string', description: 'The kind of the phone, such as `deskphone` or `browser`.' },
                       organisationId: { type: 'string' },
                       from: {
                         type: 'object',
