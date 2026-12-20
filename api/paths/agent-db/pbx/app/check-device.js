@@ -1,5 +1,4 @@
-import { checkBrowserDevice } from '../../../../../lib/pbx/browser-phones.js';
-import { checkAppDeviceToken, isDeviceToken } from '../../../../../lib/pbx/app-devices.js';
+import { checkDeviceToken } from '../../../../../lib/pbx/client-devices.js';
 import { sendPbxError } from '../../../../../lib/pbx/errors.js';
 import { deviceInfoSchema, refusal } from '../../../../../lib/pbx/app-api-docs.js';
 
@@ -11,8 +10,7 @@ import { deviceInfoSchema, refusal } from '../../../../../lib/pbx/app-api-docs.j
 export default function (logger) {
   const check = async (req, res) => {
     try {
-      const token = req.body?.token;
-      res.send(await (isDeviceToken(token) ? checkAppDeviceToken(token) : checkBrowserDevice(token)));
+      res.send(await checkDeviceToken(req.body?.token));
     } catch (err) {
       // The body holds the token: never log it.
       sendPbxError(res, err, logger, 'error checking a device token');

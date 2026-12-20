@@ -343,6 +343,18 @@ describe('app phones', () => {
       expect((await db.AppDevice.findByPk(device.device)).lastCheckedAt).not.toBeNull();
     });
 
+    test('a token of no form we know is 401, also with browser phones not set up', async () => {
+      await withEnv({ BROWSER_PHONE_TOKEN_SECRET: undefined }, async () => {
+        expect({
+          dash: await refused(checkDevice('dt-nonsense')),
+          browserForm: await refused(checkDevice('bp1.a.b')),
+        }).toEqual({
+          dash: { status: 401, code: 'unknown_token' },
+          browserForm: { status: 503, code: 'browser_phones_not_configured' },
+        });
+      });
+    });
+
     test('a browser phone token still works at the same route', async () => {
       const { token } = await ok(post('priya', `/phones/${made.priyaBrowser.id}/browser-token`));
       expect((await ok(checkDevice(token))).kind).toBe('browser');
