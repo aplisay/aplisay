@@ -971,6 +971,74 @@ describe('phone system directory API', () => {
         else process.env.PBX_RELEASE = saved;
       }
     });
+
+    test('a loop of extensions, an own number and a number that can never go out are refused at write', async () => {
+      const saved = process.env.PBX_RELEASE;
+      process.env.PBX_RELEASE = '1c';
+      const made1c = [];
+      const service = async (name, body) => {
+        const { entry } = await ok(post('ownerA', '/directory/entries', { kind: 'service', name }), 201);
+        const res = await post('ownerA', '/directory/extensions', { ...body, entryId: entry.id });
+        made1c.push({ entryId: entry.id, extensionId: res.body.extension?.id });
+        return res;
+      };
+      const edit = (id, body) => patch('ownerA', `/directory/extensions/${id}`, body);
+      const to = (extension) => ({ kind: 'extension', extensionId: extension.id });
+      const refusal = (res) => ({ status: res.status, code: res.body.code, field: res.body.field });
+      try {
+        const front = (await ok(service('Front desk', { number: '220', type: 'ring_all' }), 201)).extension;
+        const back = (await ok(service('Back office', { number: '221', type: 'ring_all', params: { noAnswer: to(front) } }), 201)).extension;
+        const late = (await ok(service('Late desk', { number: '222', type: 'ring_all' }), 201)).extension;
+
+        // 220 to 221 to 220.
+        const two = await edit(front.id, { params: { noAnswer: to(back) } });
+        expect(refusal(two)).toEqual({ status: 409, code: 'destination_loop', field: 'params.noAnswer' });
+        expect(two.body.detail.extensions).toEqual(['220', '221', '220']);
+
+        // 222 to 221 to 220, then 220 back to 222 by its out-of-hours setting.
+        await ok(edit(late.id, { params: { before: to(back) } }));
+        const three = await edit(front.id, { params: { outOfHours: to(late) } });
+        expect(refusal(three)).toEqual({ status: 409, code: 'destination_loop', field: 'params.outOfHours' });
+        expect(three.body.detail.extensions).toEqual(['220', '222', '221', '220']);
+
+        // The same loop made by two ops of one batch: the second op is refused and nothing changes.
+        await ok(edit(late.id, { params: { before: null } }));
+        const batch = await post('ownerA', '/directory/batch', { ops: [
+          { op: 'extension.update', id: front.id, fields: { params: { noAnswer: to(late) } } },
+          { op: 'extension.update', id: late.id, fields: { params: { noAnswer: to(back) } } },
+        ] });
+        expect([batch.status, batch.body.code]).toEqual([400, 'batch_failed']);
+        expect(batch.body.results[1]).toMatchObject({ ok: false, code: 'destination_loop', field: 'params.noAnswer' });
+        expect((await ok(get('ownerA', `/directory/extensions/${front.id}`))).params.noAnswer).toBeUndefined();
+
+        // One of the organisation's own numbers, as a forward or as a destination.
+        expect(refusal(await service('Ours', { number: '223', type: 'forward', forwardTo: `+${ddi(5)}` })))
+          .toEqual({ status: 400, code: 'destination_is_ours', field: 'forwardTo' });
+        expect(refusal(await edit(front.id, { params: { noAnswer: { kind: 'external', number: `+${ddi(4)}` } } })))
+          .toEqual({ status: 400, code: 'destination_is_ours', field: 'params.noAnswer' });
+
+        // A number the outbound rules never let out.
+        const abroad = await service('Abroad', { number: '224', type: 'forward', forwardTo: '+12025550123' });
+        expect(refusal(abroad)).toEqual({ status: 409, code: 'forward_not_allowed', field: 'forwardTo' });
+        expect(abroad.body.detail).toEqual({ destinationClass: 'international' });
+        expect(refusal(await edit(front.id, { params: { outOfHours: { kind: 'external', number: '+449098790000' } } })))
+          .toEqual({ status: 409, code: 'forward_not_allowed', field: 'params.outOfHours' });
+
+        // A mobile goes out. A setting held from before does not block other edits.
+        const mobile = (await ok(service('Mobile', { number: '225', type: 'forward', forwardTo: '+447700900999' }), 201)).extension;
+        expect(mobile.forwardTo).toBe('+447700900999');
+        await db.Extension.update({ forwardTo: '+12025550123' }, { where: { id: mobile.id }, validate: false });
+        await ok(edit(mobile.id, { number: '226' }));
+        expect(refusal(await edit(mobile.id, { forwardTo: '+12025550124' }))).toMatchObject({ code: 'forward_not_allowed' });
+      } finally {
+        for (const { extensionId } of made1c) {
+          if (extensionId) await edit(extensionId, { params: { before: null, noAnswer: null, outOfHours: null } });
+        }
+        for (const { entryId } of made1c.reverse()) await ok(del('ownerA', `/directory/entries/${entryId}`));
+        if (saved === undefined) delete process.env.PBX_RELEASE;
+        else process.env.PBX_RELEASE = saved;
+      }
+    });
   });
 
   describe('call records', () => {
