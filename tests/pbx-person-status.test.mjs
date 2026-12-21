@@ -12,6 +12,8 @@ import yaml from 'js-yaml';
 import {
   setupRealDatabase, teardownRealDatabase, Organisation, User,
 } from './setup/database-test-wrapper.js';
+import { presenceStandIn } from './setup/presence-stand-in.js';
+import { closePresenceStore } from '../lib/pbx/presence-store.js';
 
 const log = { info() {}, warn() {}, error() {}, debug() {}, child() { return this; } };
 const SERVER = 'https://phone.example.test';
@@ -281,6 +283,81 @@ describe("a person's status", () => {
       await ok(status(priyaDevice, { set: 'dnd' }));
       await all();
       expect(reads).toBe(first);
+    });
+  });
+
+  describe('what a mobile says of itself', () => {
+    let store;
+    const soon = () => Date.now() + 60000;
+    const listed = async () => (await ok(people(robDevice))).people.find((row) => row.id === made.priya.entry.id);
+    const extensionStatus = (extension = made.priya.extension) => ok(get('ownerA', `/directory/extensions/${extension.id}/status`));
+
+    beforeAll(async () => {
+      await Organisation.update({ busyStatusVisible: true }, { where: { id: orgs.a } });
+    });
+    beforeEach(async () => {
+      store = await presenceStandIn();
+      process.env.PRESENCE_STORE_URL = store.url;
+      store.fill(orgs.a);
+    });
+    afterEach(async () => {
+      delete process.env.PRESENCE_STORE_URL;
+      closePresenceStore();
+      await store.close();
+    });
+
+    test('do not disturb is told to colleagues and agents, stops no ring, and is not the status', async () => {
+      expect(await listed()).toEqual({ id: made.priya.entry.id, name: 'Priya Nair', extension: '231', status: 'available' });
+      expect(await extensionStatus()).toMatchObject({ status: 'free' });
+      store.handsets(orgs.a, { dnd: { [priyaDevice]: soon() } });
+      expect(await listed()).toMatchObject({ status: 'available', mobileDnd: true });
+      const told = await extensionStatus();
+      expect(told).toMatchObject({ status: 'free', mobileDoNotDisturb: true });
+      expect(told).not.toHaveProperty('mobileOnAnotherCall');
+      expect((await ok(profile(priyaDevice))).status).toEqual({ set: 'available' });
+      expect(legsOf(await ringExtension(made.priya.extension))).toHaveLength(2);
+      const { matches } = await ok(get('ownerA', '/directory/lookup?query=priya'));
+      expect(matches.find((match) => match.id === made.priya.entry.id).availability).toEqual({ status: 'free', mobileDoNotDisturb: true });
+      expect((await extensionStatus(made.salesExtension)).members).toMatchObject({ free: 2, doNotDisturb: 0 });
+      expect((await ok(people(robDevice))).people.filter((row) => row.mobileDnd)).toHaveLength(1);
+    });
+
+    test('do not disturb needs every handset of the person, and another call only one', async () => {
+      const second = (await pairNew()).device.device;
+      store.handsets(orgs.a, { dnd: { [priyaDevice]: soon() }, call: { [second]: soon() } });
+      expect(await listed()).not.toHaveProperty('mobileDnd');
+      const told = await extensionStatus();
+      expect(told).toMatchObject({ status: 'free', mobileOnAnotherCall: true });
+      expect(told).not.toHaveProperty('mobileDoNotDisturb');
+      store.handsets(orgs.a, { dnd: { [priyaDevice]: soon(), [second]: soon() } });
+      expect(await listed()).toMatchObject({ mobileDnd: true });
+      await ok(del('priya', `/phones/${made.priyaApp.id}/devices/${second}`), 204);
+      store.handsets(orgs.a, { dnd: { [priyaDevice]: soon() } });
+      expect(await listed()).toMatchObject({ mobileDnd: true });
+    });
+
+    test('is left out when it has run out, is not known or is hidden', async () => {
+      store.handsets(orgs.a, { dnd: { [priyaDevice]: Date.now() - 1 } });
+      expect(await listed()).not.toHaveProperty('mobileDnd');
+      expect(await extensionStatus()).not.toHaveProperty('mobileDoNotDisturb');
+
+      store.handsets(orgs.a, { dnd: { [priyaDevice]: soon() } });
+      expect(await listed()).toHaveProperty('mobileDnd');
+      await Organisation.update({ busyStatusVisible: false }, { where: { id: orgs.a } });
+      try {
+        expect(await listed()).not.toHaveProperty('mobileDnd');
+        expect(await extensionStatus()).toMatchObject({ status: 'unknown', reason: 'busy_status_hidden' });
+      } finally {
+        await Organisation.update({ busyStatusVisible: true }, { where: { id: orgs.a } });
+      }
+
+      delete store.store.data['pres:ready'];
+      expect(await listed()).not.toHaveProperty('mobileDnd');
+      expect(await extensionStatus()).toMatchObject({ status: 'unknown', reason: 'presence_not_known' });
+      store.fill(orgs.a);
+      delete process.env.PRESENCE_STORE_URL;
+      expect(await listed()).not.toHaveProperty('mobileDnd');
+      expect(await extensionStatus()).toMatchObject({ status: 'free' });
     });
   });
 

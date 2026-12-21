@@ -4,7 +4,7 @@ Staging's API server runs on Cloud Run. It cannot reach a service that has no pu
 
 | | Cloud Run | This copy |
 |---|---|---|
-| Who uses it | The dashboard, appedge, anything outside the cluster | Call control, then the Pipecat workers |
+| Who uses it | The dashboard, anything outside the cluster | Call control, then the Pipecat workers, then appedge |
 | Image | `llm-agent-staging`, moved by each staging build | The same, but **only after a restart** |
 | Database | Staging's | The same one. It does no schema work |
 | Who is on a call | From the call records | From the presence store |
@@ -57,3 +57,4 @@ Each step can be undone by putting the old address back.
 1. Apply it, and check that `GET /api/health` answers from inside the cluster.
 2. Call control: `CALLCTL_LLM_AGENT_URL=http://llm-agent.llm-agent.svc.cluster.local/api`, in `do-staging-callctl` of the aplisay-b2bua repo. Do this only once this copy answers: call control refuses calls when it gets no plan.
 3. The Pipecat workers: `SERVICE_BASE_URI=http://llm-agent.llm-agent.svc.cluster.local` in their settings. An agent's `extension_status` is answered by the server its worker calls, so until then that tool reads the call records.
+4. appedge: `APPEDGE_LLM_AGENT_URL=http://llm-agent.llm-agent.svc.cluster.local/api` and `APPEDGE_LLM_AGENT_ALLOW_HTTP=1`, in `do-staging-appedge` of the aplisay-b2bua repo. This copy must have the same `APPEDGE_SHARED_TOKEN` and `BROWSER_PHONE_TOKEN_SECRET` as Cloud Run. Until then the people list of a phone client does not say whose mobile is on do not disturb.

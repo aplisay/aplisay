@@ -20,8 +20,9 @@ async function withAvailability(organisationId, matches) {
     if (!extension || extension.type === 'connection') return match;
     const status = extensionStatus(index, extension.id, busy);
     if (!status || status.status === 'unknown') return match;
+    const { mobileDoNotDisturb, mobileOnAnotherCall } = status;
     const availability = status.kind === 'personal'
-      ? { status: status.status }
+      ? { status: status.status, ...(mobileDoNotDisturb && { mobileDoNotDisturb }), ...(mobileOnAnotherCall && { mobileOnAnotherCall }) }
       : { members: { free: status.members.free, busy: status.members.busy, unreachable: status.members.unreachable } };
     return { ...match, availability };
   });
@@ -51,6 +52,7 @@ export default function (logger) {
       + 'A team or service shows its numbers only when it says to. With no query, the first entries by name. '
       + 'With the phone system on, a match whose entry has an extension of the phone system gains `availability`: '
       + '`{ status }` for a person (`free`, `busy`, `do_not_disturb`, `unreachable`) or `{ members: { free, busy, unreachable } }` for a team or service. '
+      + 'A person also has `mobileDoNotDisturb` or `mobileOnAnotherCall`, true, when the app on their mobile says so: it still rings. '
       + 'It is left out when the organisation hides busy status, or when it is not worked out in time.',
     operationId: 'lookupDirectory',
     tags: [DIRECTORY_TAG],

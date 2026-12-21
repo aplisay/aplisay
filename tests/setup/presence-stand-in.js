@@ -90,6 +90,11 @@ export async function presenceStandIn({ password = 'pw' } = {}) {
       store.data[`pres:o:${organisationId}:ended`] = ended;
       store.data[`pres:o:${organisationId}:took`] = took;
     },
+    /** Say what these handsets say of themselves, and until when: `{ dnd: { id: ms }, call: { id: ms } }`. */
+    handsets(organisationId, { dnd = {}, call = {} } = {}) {
+      store.data[`pres:o:${organisationId}:mobile:dnd`] = dnd;
+      store.data[`pres:o:${organisationId}:mobile:call`] = call;
+    },
     drop() { for (const socket of store.sockets) socket.destroy(); },
     async close() {
       this.drop();

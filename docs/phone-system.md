@@ -217,8 +217,8 @@ An agent that is not in a phone system call cannot ring one of our extensions. T
 
 From `PBX_RELEASE=2`, with the organisation's `busyStatusVisible` on (`PUT /organisations/{id}/phone-system`):
 
-- `GET /directory/extensions/{id}/status`: for a personal extension `status` is `free`, `busy`, `do_not_disturb` (every phone is set not to ring, or the person is on do not disturb) or `unreachable` (no phone of the owner is connected; an app phone counts as connected, since it rings by push); for a shared one `members` counts them, and `queue` is null. `unknown` with a `reason` for an extension through a connection, one that does not ring phones (an agent, a forward), or an organisation that hides busy status.
-- The directory lookup adds `availability` to a match whose entry has an extension of the phone system: `{ status }` for a person, `{ members: { free, busy, unreachable } }` for a team or service. It is left out if it is not worked out within 500 ms.
+- `GET /directory/extensions/{id}/status`: for a personal extension `status` is `free`, `busy`, `do_not_disturb` (every phone is set not to ring, or the person is on do not disturb) or `unreachable` (no phone of the owner is connected; an app phone counts as connected, since it rings by push); for a shared one `members` counts them, and `queue` is null. A personal one also has `mobileDoNotDisturb` or `mobileOnAnotherCall`, true, when [the person's mobile says so](#what-a-mobile-says-of-itself). `unknown` with a `reason` for an extension through a connection, one that does not ring phones (an agent, a forward), or an organisation that hides busy status.
+- The directory lookup adds `availability` to a match whose entry has an extension of the phone system: `{ status }` for a person, with the two mobile fields when they are true, `{ members: { free, busy, unreachable } }` for a team or service. It is left out if it is not worked out within 500 ms.
 - The agent builtin `extension_status` (Pipecat agents) asks `POST /agent-db/extension-status` with its call's id and an extension number or name. The organisation is the call's. A name that fits more than one extension answers `ambiguous` with up to five `candidates`; none, `not_found`.
 
 Busy is a phone or a person on a live phone system call, from the rows call control writes. A ringing phone is not busy: its person may still answer, or someone else may take the call, so free means only that nobody is known to be busy. The answer names no caller and no number but the extension's own.
@@ -279,7 +279,7 @@ After an upgrade from a version that stored line passwords, `tools/agent-admin.j
 
 ## The presence store
 
-Busy status and the order of a hunt group (`round_robin`, `longest_idle`) are read from the call records. That needs nothing more than the database, and is right for most installs.
+Busy status and the order of a hunt group (`round_robin`, `longest_idle`) are read from the call records. That needs nothing more than the database, and is right for most installs. [What a mobile says of itself](#what-a-mobile-says-of-itself) is not in the call records, so it is known only with a store.
 
 With many phones, call control can write who is on a call to a Valkey or Redis server beside it, and the API server reads that. Set `PRESENCE_STORE_URL` on the API server to turn it on. The server must be reachable from the API server, and call control must be set to write to it.
 
@@ -385,6 +385,17 @@ A handset also stops for good when its phone is removed, when the phone rings fi
 
 A person sets their status on a phone client: `available`, `away` or `dnd` (do not disturb), with an optional end. Do not disturb stops all their phones ringing, from the next call. Away changes only what others see: the people list of a phone client shows it. A status with an end is `available` once the end has passed; nothing is written then, and clients are not told. It is kept apart from the directory, so a change does not touch what call control's list of lines is worked out from. It needs the database upgrade of schema 88; before it every person is `available`, and setting a status answers 503 `person_status_not_ready`.
 
+### What a mobile says of itself
+
+The app on a handset says when the phone's own do not disturb would keep our ring quiet, and when the phone is on another call. It says so at each ring, and while it runs also when that changes. It is a hint, and not the person's status: it never stops a ring, and never touches their desk phone.
+
+- **An agent** is told by `mobileDoNotDisturb` and `mobileOnAnotherCall` ([Whether people are free](#whether-people-are-free)).
+- **Colleagues** are told by `mobileDnd` in the people list of a phone client.
+- **Do not disturb needs every handset** paired for the person to say so, as any other one still rings aloud. A handset that cannot tell counts as one that does not say so. Another call needs one.
+- **It runs out.** Do not disturb is believed for 2 hours and another call for 10 minutes, unless the handset says it again. With the app closed nothing is said between rings.
+- **It needs the presence store** ([The presence store](#the-presence-store)). Without one, or when the store cannot say, the fields are left out. They are left out too when the organisation hides busy status.
+- **Shared extensions do not count it.** `members` and the order of a hunt group are the same with it.
+
 ## What appedge asks
 
 appedge asks this server about a device under `/api/agent-db/pbx/app`, with `x-appedge-token` (`APPEDGE_SHARED_TOKEN`). That token opens nothing else. A refusal is a status with `{ "error", "code" }`. A device is an app handset, or a browser phone, whose device id is its phone id.
@@ -396,7 +407,7 @@ appedge asks this server about a device under `/api/agent-db/pbx/app`, with `x-a
 | `POST /agent-db/pbx/app/check-hint` | The body is `{ "token" }`, a hint token (`ht1.`). The answer is `DeviceInfo`. 401 `unknown_token` for anything else, a device token among them |
 | `GET /agent-db/pbx/app/devices/{id}/profile` | What the client is told when it connects: `{ "person": { "id", "name" }, "lines": [{ "id", "label", "number", "extension" }], "status": { "set", "until" }, "emergency": { "numbers": ["999", "112"], "test" } }`. The lines are in key order, as on any phone: the person's own extension, then shared ones, then the overflow line. `number` is the number the line shows on a call out, and `extension` the line's extension. Each is left out when there is none. `status` is the person's own, with `until` when it ends. `test` is `PBX_EMERGENCY_STAND_IN`, left out when it is not set |
 | `PUT /agent-db/pbx/app/devices/{id}/status` | The body is `{ "status": { "set", "until" } }`: `available`, `away` or `dnd`, and when it ends, in ms, from now to 400 days ahead. `until` is left out, or ignored for `available`, for no end. The answer is `{ "status" }`, the status in force now. 400 `bad_request` for anything else |
-| `GET /agent-db/pbx/app/devices/{id}/people` | The directory of the device's organisation: `{ "people": [{ "id", "name", "extension", "status" }] }`, the people and teams that have an extension, by name, at most 500. `status` is a person's own: `available`, `away` or `dnd`. `q` keeps those whose name holds it, or whose extension starts with it |
+| `GET /agent-db/pbx/app/devices/{id}/people` | The directory of the device's organisation: `{ "people": [{ "id", "name", "extension", "status", "mobileDnd" }] }`, the people and teams that have an extension, by name, at most 500. `status` is a person's own: `available`, `away` or `dnd`. `mobileDnd` is true when [their mobile is on its own do not disturb](#what-a-mobile-says-of-itself), and left out otherwise. `q` keeps those whose name holds it, or whose extension starts with it |
 | `PUT /agent-db/pbx/app/devices/{id}/push` | The body is `{ "push": { "type", "token", "sandbox" } }`: `apns` or `fcm`, the token, and `sandbox` for Apple's test service. It replaces the one before. 204. 400 `no_push` for a browser phone |
 | `POST /agent-db/pbx/app/devices/{id}/push/drop` | The body is `{ "token" }`, a push token that Apple or Google said is dead. It is dropped only if it is still the device's token, so a late report about an old token never drops a new one. 204 |
 | `GET /agent-db/pbx/app/phones/{id}/devices` | The devices to push a ring to: `{ "devices": [{ ...DeviceInfo, "push", "pushKey" }] }`. `pushKey` is 32 bytes as base64. `push` is left out until the device gives one. A removed device is left out, and a phone that may not be used has none. On the ring path |
