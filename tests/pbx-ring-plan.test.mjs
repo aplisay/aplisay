@@ -452,7 +452,7 @@ describe('an outside number that rings for chosen extensions', () => {
     ellie.phones.push({ id: 'p-ellie-mobile', kind: 'external', label: 'Ellie mobile', capacity: 0, number: '+447700900312', ringDelay: 0, shows: 'caller', keyToAnswer: true, ringsFor: ['x-200'] });
     ellie.phonePeople.push({ phoneId: 'p-ellie-mobile', entryId: 'e-ellie', position: 1 });
     const index = build(ellie);
-    expect(extensionStatus(index, 'x-200', { phones: new Set(['p-priya-desk']) }).members).toEqual({ free: 2, ringing: 0, busy: 1, doNotDisturb: 0, unreachable: 0 });
+    expect(extensionStatus(index, 'x-200', { phones: new Set(['p-priya-desk']) }).members).toEqual({ free: 2, busy: 1, doNotDisturb: 0, unreachable: 0 });
     expect(extensionStatus(index, 'x-102').status).toBe('unreachable');
   });
 });
@@ -813,6 +813,26 @@ describe('dialled digits', () => {
       extensionNumber: '100',
       presentNumber: '+442079460820',
     });
+  });
+
+  test('a leg has the caller\'s whole name apart from the label', () => {
+    const callFrom = (s, digits) => {
+      const result = dial(s, digits);
+      return [result.caller, legFor(result, 'p-ellie-desk').display];
+    };
+    const rob = { number: '100', display: 'Rob P. 100', name: 'Rob Parkinson', internal: true };
+    expect(callFrom(baseSnapshot(), '200')).toEqual([rob, { name: 'Sales', number: '200', caller: 'Rob P. 100', callerName: 'Rob Parkinson' }]);
+
+    // A label with room for the number only.
+    const short = baseSnapshot();
+    short.phones.find((p) => p.id === 'p-rob-desk').labelChars = 4;
+    expect(callFrom(short, '200')).toEqual([{ ...rob, display: '100' }, { name: 'Sales', number: '200', caller: '100', callerName: 'Rob Parkinson' }]);
+  });
+
+  test('a call from an overflow line has the name of the person it calls as', () => {
+    const result = buildRingPlan(build(withSmallEllieDesk()), { kind: 'dialled', lineId: 'ln-p-ellie-desk-2', digits: '100' }, { now: WED_NOON });
+    expect(result.caller).toEqual({ number: '102', display: 'Other', name: 'Ellie', internal: true });
+    expect(legFor(result, 'p-rob-desk').display).toMatchObject({ caller: 'Other', callerName: 'Ellie' });
   });
 
   test('every plan for a call from a line names the number the line shows', () => {
@@ -1489,7 +1509,7 @@ describe("whether an extension's people are free", () => {
     const result = extensionStatus(build(baseSnapshot()), 'x-200', { phones: new Set(['p-priya-desk']) });
     expect(result).toEqual({
       extensionId: 'x-200', number: '200', name: 'Sales', kind: 'shared', queue: null,
-      members: { free: 1, ringing: 0, busy: 1, doNotDisturb: 0, unreachable: 1 },
+      members: { free: 1, busy: 1, doNotDisturb: 0, unreachable: 1 },
     });
   });
 

@@ -217,7 +217,7 @@ From `PBX_RELEASE=2`, with the organisation's `busyStatusVisible` on (`PUT /orga
 - The directory lookup adds `availability` to a match whose entry has an extension of the phone system: `{ status }` for a person, `{ members: { free, busy, unreachable } }` for a team or service. It is left out if it is not worked out within 500 ms.
 - The agent builtin `extension_status` (Pipecat agents) asks `POST /agent-db/extension-status` with its call's id and an extension number or name. The organisation is the call's. A name that fits more than one extension answers `ambiguous` with up to five `candidates`; none, `not_found`.
 
-Busy is a phone or a person on a live phone system call, from the rows call control writes. Ringing is not known, since call control writes a leg's row only when it answers, so `ringing` is always 0. The answer names no caller and no number but the extension's own.
+Busy is a phone or a person on a live phone system call, from the rows call control writes. A ringing phone is not busy: its person may still answer, or someone else may take the call, so free means only that nobody is known to be busy. The answer names no caller and no number but the extension's own.
 
 ## Dry runs
 
@@ -458,6 +458,8 @@ An outside leg of a ring step, such as a person's mobile, has two numbers. `pres
 
 A request with `kind: "extension"` asks again for a call that call control already holds, after an extension's `noAnswer` named another extension. It names the organisation and the extension, with `callerId`, `hop`, and two fields that keep the caller as the first plan had it: `calledNumber`, the number a call from outside came in on, and `fromEndpoint`, the line a call from a phone was dialled on (`fromLine` and `fromPhone` for a browser phone). With the line, the plan's `caller` and `from` are those of that line, its phone does not ring, and an outside leg shows the extension's number. A line of another organisation is ignored.
 
+**Who is calling.** `caller` has the caller's `number` and `display`, and `internal`, true for a call from a line. For a call from a line, `display` is the label of that line's key: a person's own line has the number in it, and every label is cut to the length of the phone's keys. So `caller.name` gives the whole name of the person or team, with no number. A leg's `display` has the same two: `caller`, the label, and `callerName`, the name. A phone that shows a name and a number apart, such as a browser phone or the app, takes `callerName`. An outside caller has no name.
+
 Every plan for digits dialled on a line has a `from` block: the line, its phone, the extension it calls as, and `from.presentNumber`, the number that line shows on a call out. It is there for an internal call too, so call control can keep it for an emergency call it has to place with no plan. It is null when the line has no number to show.
 
 A call out that would show a number the organisation does not hold, or holds on a trunk the leg may not show it on, is refused by the outbound authorisation with `caller_id_not_owned`, not by the plan ([the number a call shows](outbound-call-authorisation.md#the-number-a-call-shows)). One that would show a number that is not enabled for outbound calling (the `outbound` flag of the phone endpoint) is refused there with `caller_id_outbound_off`: that covers a call a line places and an outside leg of a ring step, such as a person's mobile. One that would show a number whose emergency address record was rejected is refused there too, with `emergency_record_rejected`. One that would leave by a trunk that is not marked as the platform's or a customer's own is refused there with `trunk_not_marked`. An emergency plan is never refused for any of these. A call that stays inside the platform is never refused with `caller_id_not_owned` or `caller_id_outbound_off` ([a call to a number the platform holds](#a-call-to-a-number-the-platform-holds)).
@@ -585,7 +587,7 @@ Each side has its own call record, in its own organisation. Call control records
       "phoneKind": "deskphone",
       "organisationId": "0d8f4171-54c3-45b4-8d5e-87e84b98c324",
       "from": { "lineId": "...", "lineNumber": 100012, "phoneId": "...", "extensionId": "...", "extensionNumber": "201", "presentNumber": "+442079460820" },
-      "caller": { "number": "201", "display": "Priya N. 201", "internal": true }
+      "caller": { "number": "201", "display": "Priya N. 201", "name": "Priya Nair", "internal": true }
     }
   ],
   "next": "o1-MGQ4ZjQxNzEtNTRjMy00NWI0LThkNWUtODdlODRiOThjMzI0",

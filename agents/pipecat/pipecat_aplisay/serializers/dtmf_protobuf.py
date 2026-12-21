@@ -27,7 +27,7 @@ from typing import Optional
 
 from loguru import logger
 from pipecat.audio.dtmf.types import KeypadEntry
-from pipecat.frames.frames import Frame, InputDTMFFrame, InputTransportMessageFrame
+from pipecat.frames.frames import Frame, InputDTMFFrame, InputTransportMessageFrame, OutputAudioRawFrame
 from pipecat.serializers.protobuf import ProtobufFrameSerializer
 
 
@@ -38,6 +38,15 @@ class DtmfProtobufFrameSerializer(ProtobufFrameSerializer):
     Outbound serialization and all non-DTMF inbound frames are handled
     unchanged by the base class.
     """
+
+    #: While set, the agent's audio is not sent: an agent that must be
+    #: silent while call control consults a person for it.
+    output_muted: bool = False
+
+    async def serialize(self, frame: Frame):
+        if self.output_muted and isinstance(frame, OutputAudioRawFrame):
+            return []
+        return await super().serialize(frame)
 
     async def deserialize(self, data: str | bytes) -> list[Frame]:
         frames = await super().deserialize(data)

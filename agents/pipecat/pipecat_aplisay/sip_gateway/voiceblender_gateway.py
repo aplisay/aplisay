@@ -1856,12 +1856,13 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
         agent: dict,
         origin: Any,
         call_control_id: str,
+        deadline: Optional[float] = None,
     ) -> tuple[str, str, str]:
         """Make a session ready for a call that call control keeps. Nothing
         is sent to the engine: call control attaches the socket itself.
         Returns the session id, its socket URL and its action key."""
         session_id = f"vb-{uuid.uuid4()}"
-        kept = KeptCall(call_id=call_control_id, session_id=session_id)
+        kept = KeptCall(call_id=call_control_id, session_id=session_id, deadline=deadline)
         self._stash_inbound(
             session_id=session_id, leg_id=leg_id, event=event, instance=instance, agent=agent,
             origin=origin, call_control_id=call_control_id, kept=kept,

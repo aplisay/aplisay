@@ -102,7 +102,7 @@ from .sip_gateway import (
     normalise_display_name,
 )
 from .sip_gateway.voiceblender_gateway import INBOUND_DISPATCH, LISTEN_SIDES
-from .sip_gateway.kept_session import KeptCall, callctl_configured
+from .sip_gateway.kept_session import KeptCall, callctl_configured, deadline_from
 from .webrtc_client_watch import close_when_client_gone
 from .webrtc_peers import forward_to_owner
 from pipecat.serializers.protobuf import ProtobufFrameSerializer
@@ -728,6 +728,13 @@ def _kept_session(app: FastAPI, session_id: str) -> Optional[CallSession]:
     return None
 
 
+def _unmute(session: CallSession) -> None:
+    """The consult is over and the first agent talks to the caller again."""
+    mute = getattr(session.gateway_session, "mute_output", None)
+    if mute is not None:
+        mute(False)
+
+
 def _apply_callctl_event(session: Optional[CallSession], session_id: str, event: dict) -> None:
     kind, reason = event.get("type"), event.get("reason")
     log = logger.bind(session_id=session_id, event=kind, reason=reason, event_id=event.get("id"))
@@ -748,9 +755,12 @@ def _apply_callctl_event(session: Optional[CallSession], session_id: str, event:
     elif kind == "consult.ringing":
         session.transfer_state = TransferState("dialling", "Dialling transfer target...")
     elif kind == "consult.failed":
+        _unmute(session)
         session.transfer_state = TransferState("failed", f"Consult failed: {reason or 'no reason given'}")
-    elif kind == "consult.cancelled" and reason == "hung_up":
-        session.transfer_state = TransferState("failed", "The person hung up before the transfer")
+    elif kind == "consult.cancelled":
+        _unmute(session)
+        if reason == "hung_up":
+            session.transfer_state = TransferState("failed", "The person hung up before the transfer")
     elif kind == "consult.completed":
         session.transfer_state = TransferState("talking", "Transfer connected")
     if before.state == "rejected" and kind in ("consult.failed", "consult.cancelled"):
@@ -878,6 +888,7 @@ async def _decide_prepare(app: FastAPI, gateway: VoiceblenderSipGateway, payload
         # transfers are call control's: no origin rules apply.
         origin=_InboundOrigin(),
         call_control_id=payload["callId"],
+        deadline=deadline_from(payload.get("endsAt")),
     )
     return 200, {"accepted": True, "sessionId": session_id, "socketUrl": socket_url, "actionKey": action_key}, None
 
@@ -893,7 +904,7 @@ async def _decide_handback(gateway: VoiceblenderSipGateway, payload: dict, insta
     if target is None:
         return _refused(404, "handback_unknown")
     session_id = f"vb-{uuid.uuid4()}"
-    kept = KeptCall(call_id=payload["callId"], session_id=session_id)
+    kept = KeptCall(call_id=payload["callId"], session_id=session_id, deadline=deadline_from(payload.get("endsAt")))
     try:
         async with asyncio.timeout(_PREPARE_LOOKUP_SECS):
             takeover = await prepare_takeover(bta, target, platform=PLATFORM, session_id=session_id)
@@ -1069,6 +1080,10 @@ async def _run_session(app: FastAPI, session: CallSession, key: str) -> None:
         logger.warning(f"call rejected by concurrency: {e}")
     except Exception as e:  # noqa: BLE001
         logger.error(f"call session failed: {e}")
+        leave = getattr(session.gateway_session, "leave", None)
+        if leave is not None:
+            # On a kept call the call goes on without this agent.
+            await leave("start_failed")
         try:
             await api_client.end_call(session.call, reason=DISCONNECT_REASONS["UNCAUGHT_ERROR_RUNNING_AGENT"])
         except Exception as inner:  # noqa: BLE001

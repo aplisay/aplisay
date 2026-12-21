@@ -201,7 +201,7 @@ describe('the list of lines for call control', () => {
         expect((await db.Line.findByPk(line.from.lineId)).endpointId).toBe(account.id);
       }
       expect(new Set(lines.map((line) => line.username)).size).toBe(lines.length);
-      expect(lines.find((line) => line.from.extensionNumber === '130').caller).toEqual({ number: '130', display: 'Rob P. 130', internal: true });
+      expect(lines.find((line) => line.from.extensionNumber === '130').caller).toEqual({ number: '130', display: 'Rob P. 130', name: 'Rob Parkinson', internal: true });
     });
 
     test('the blocks are those of a plan for a call from the line', async () => {

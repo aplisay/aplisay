@@ -436,7 +436,7 @@ describe('phone system directory API', () => {
     test('one phone can call the other by extension number', async () => {
       const plan = await resolve({ kind: 'dialled', fromEndpoint: await usernameOf(lineOn(made.robDesk, '130')), digits: '131' });
       expect(plan.action).toBe('ring');
-      expect(plan.caller).toEqual({ number: '130', display: 'Rob P. 130', internal: true });
+      expect(plan.caller).toEqual({ number: '130', display: 'Rob P. 130', name: 'Rob Parkinson', internal: true });
       expect(plan.ring.steps[0].legs.map((leg) => [leg.phoneLabel, leg.key])).toEqual([['Priya desk', 1]]);
       expect(plan.from).toMatchObject({ phoneId: made.robDesk.id, extensionNumber: '130' });
     });

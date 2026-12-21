@@ -14,6 +14,7 @@ import os
 import secrets
 import socket
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Optional
 from urllib.parse import urlsplit, urlunsplit
 
@@ -51,6 +52,9 @@ class KeptCall:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     # The ids of the events call control has sent, so a repeat is dropped.
     events_seen: set = field(default_factory=set)
+    # When the call reaches its longest time (epoch seconds), from call
+    # control's endsAt: the same for every session of the call.
+    deadline: Optional[float] = None
 
 
 def callctl_configured() -> bool:
@@ -170,6 +174,18 @@ class KeptGatewaySession(GatewaySession):
     # {"keys", "gapMs"}, set by the call session before it transfers.
     handback: Optional[dict] = None
     consult: Optional[KeptConsult] = None
+    # Set once this session has left the call: its end then asks nothing.
+    left: bool = False
+
+    async def leave(self, reason: str) -> None:
+        """Ends this agent's part while the call goes on: call control rings
+        where the plan says when nobody answers, or ends the call."""
+        logger.bind(session_id=self.session_id, reason=reason).info("kept call: leaving the call")
+        try:
+            await self.actions.act(self.kept, "leave", reason=reason)
+            self.left = True
+        except CallctlActionError as e:
+            logger.bind(session_id=self.session_id, status=e.status, code=e.code).warning("kept call: leave not done")
 
     async def hangup(self, reason: str) -> None:
         logger.bind(session_id=self.session_id, reason=reason).info("kept call: asking call control to hang up")
@@ -199,6 +215,14 @@ class KeptGatewaySession(GatewaySession):
             raise
         consult.consult_id = answer.get("consultId")
         self.consult = consult
+        # The caller hears only call control's hold sound until the consult ends.
+        self.mute_output(True)
+
+    def mute_output(self, muted: bool) -> None:
+        params = getattr(self.transport, "_params", None)
+        serializer = getattr(params, "serializer", None)
+        if hasattr(serializer, "output_muted"):
+            serializer.output_muted = muted
 
     async def _complete(self) -> None:
         consult = self.consult
@@ -217,6 +241,8 @@ class KeptGatewaySession(GatewaySession):
     async def shutdown(self) -> None:
         # The end of this session ends the call, unless call control has
         # already ended it or taken this session off it: it then refuses.
+        if self.left:
+            return
         await self.hangup("session_end")
 
 
@@ -247,3 +273,14 @@ class KeptConsultGatewaySession(GatewaySession):
 
     async def transfer(self, req: TransferRequest) -> None:
         raise RuntimeError("the consult agent of a kept call cannot transfer")
+
+
+def deadline_from(ends_at: Any) -> Optional[float]:
+    """Call control's ``endsAt`` (ISO 8601, UTC) as epoch seconds, or None."""
+    if not isinstance(ends_at, str) or not ends_at:
+        return None
+    try:
+        return datetime.fromisoformat(ends_at.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        logger.warning(f"endsAt {ends_at!r} is not a time: the worker's own limit applies")
+        return None
