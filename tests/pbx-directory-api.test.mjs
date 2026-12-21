@@ -939,7 +939,7 @@ describe('phone system directory API', () => {
         // Call control's rows for a call to Sales that the first member answered.
         const callId = randomUUID();
         await ok(post('ownerA', '/agent-db/pbx/calls', { id: callId, organisationId: orgs.a, metadata: { direction: 'in', extensionId: sales } }), 201);
-        await ok(post('ownerA', '/agent-db/pbx/calls', { id: randomUUID(), organisationId: orgs.a, parentId: callId, metadata: { kind: 'line', entryId: before[0] } }), 201);
+        await ok(post('ownerA', '/agent-db/pbx/calls', { id: randomUUID(), organisationId: orgs.a, parentId: callId, metadata: { kind: 'line', entryId: before[0], extensionId: sales } }), 201);
         await ok(post('ownerA', `/agent-db/pbx/calls/${callId}/end`, { reason: 'caller_hangup', answered: true }));
 
         const after = await plan();
