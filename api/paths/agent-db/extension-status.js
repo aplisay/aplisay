@@ -1,7 +1,7 @@
 import { Call } from '../../../lib/database.js';
 import { loadIndex } from '../../../lib/pbx/directory-views.js';
 import { extensionStatus, findExtension } from '../../../lib/pbx/extension-status.js';
-import { liveBusy } from '../../../lib/pbx/live-busy.js';
+import { busyNow } from '../../../lib/pbx/live-busy.js';
 import { hasCapability } from '../../../lib/capabilities.js';
 import { busyStatusReleased } from '../../../lib/pbx/release.js';
 
@@ -22,7 +22,7 @@ export default function (logger) {
       if (!index || !hasCapability(index.organisation, 'phoneSystem')) return res.send({ status: 'unknown', reason: 'phone_system_disabled' });
       const found = findExtension(index, extension);
       if (!found.extension) return res.send(found);
-      const busy = await liveBusy(call.organisationId);
+      const busy = await busyNow(call.organisationId, index, [found.extension.id]);
       const { extensionId, ...status } = extensionStatus(index, found.extension.id, busy);
       return res.send(status);
     } catch (err) {
