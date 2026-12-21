@@ -33,6 +33,8 @@ describe('phoneSystemRelease', () => {
       destinationKinds: [],
       phoneKinds: ['deskphone', 'external'],
       openingHours: false,
+      phoneRules: false,
+      ringsFor: false,
     });
   });
 

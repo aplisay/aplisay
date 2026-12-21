@@ -33,7 +33,7 @@ export default function (logger) {
   });
   patch.apiDoc = {
     summary: 'Change a phone.',
-    description: 'Any phone: `label`. An outside number: `number`, `ringDelay`, `shows`, `keyToAnswer`. A desk phone: '
+    description: 'Any phone: `label`. An outside number: `number`, `ringDelay`, `shows`, `keyToAnswer`, `ringsFor`. A desk phone: '
       + '`model`, until the phone has reported its own model (`phone_model_reported`). A platform operator can also set '
       + '`lineLimit` on a desk phone.',
     operationId: 'updatePhone',

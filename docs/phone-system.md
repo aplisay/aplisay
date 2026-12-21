@@ -18,7 +18,7 @@ Not here yet: the service that carries the calls, phone provisioning, queues, ag
 | Switch | Where | What it does |
 |---|---|---|
 | The `phoneSystem` capability | `PUT /organisations/{id}/capabilities` with `{ "capabilities": ["phoneSystem"] }`. Needs `organisation:setCapabilities`: a platform operator for any organisation, or a brand's service key for the organisations of its brand. A new organisation starts with its brand's defaults (see below) | Switches the phone system on for one organisation. Without it every phone system request answers 403 with code `phone_system_disabled` |
-| `PBX_RELEASE` | An environment variable of the API server | Which extension types and phone kinds the deployment accepts. Unset means `1`: types `connection` and `ring_all`, phones `deskphone` and `external`. `1c` adds types `hunt` and `forward`, opening hours, and where a call goes (see [Hunt groups, forwards and opening hours](#hunt-groups-forwards-and-opening-hours)). `2` adds type `agent`, agents as destinations and whether people are free. `2b` adds phones of kind `browser` (see [Browser phones](#browser-phones)). `2c` adds phones of kind `app` (see [App phones](#app-phones)). `GET /me` gives what is accepted, in `phoneSystemRelease` |
+| `PBX_RELEASE` | An environment variable of the API server | Which extension types and phone kinds the deployment accepts. Unset means `1`: types `connection` and `ring_all`, phones `deskphone` and `external`. `1c` adds types `hunt` and `forward`, opening hours, and where a call goes (see [Hunt groups, forwards and opening hours](#hunt-groups-forwards-and-opening-hours)). `2` adds type `agent`, agents as destinations and whether people are free. `2b` adds phones of kind `browser` (see [Browser phones](#browser-phones)). `2c` adds phones of kind `app` (see [App phones](#app-phones)). `3` adds do-not-ring rules on phones (see [Do-not-ring rules](#do-not-ring-rules)), the choice of extensions an outside number rings for (see [What an outside number rings for](#what-an-outside-number-rings-for)), music on hold between people, and transfers from people's phones (see [a person's transfer](#a-persons-transfer)). `GET /me` gives what is accepted, in `phoneSystemRelease` |
 
 A second capability, `phoneRedirect`, lets an organisation's desk phones be bound in the vendor's redirect service (see [phone-provisioning.md](phone-provisioning.md)). Only a platform operator gives or takes it.
 
@@ -111,6 +111,62 @@ A write is refused when it changes where calls go and:
 | 400 `agent_required` | An extension of type `agent` names no agent |
 
 These checks apply only to the setting the write changes, so one held from before does not block another edit (an agent extension whose instance has since been deleted still takes other edits), and a loop already stored through other settings does not refuse a write that adds none. In a batch, each op is checked against the ops before it. The loop check counts every destination setting, whatever the hours: two extensions whose `outOfHours` name each other are refused even if their hours never overlap. With `PBX_HELD_NUMBERS_STAY_INSIDE` set, a number the platform holds for another organisation is not refused with `forward_not_allowed`: a call to it stays inside the platform.
+
+## Do-not-ring rules
+
+A rule stops one phone ringing for some or all of its extensions, always or at set days and hours. The phone still makes calls, and its keys do not change. A phone of any kind can have rules: a desk phone, a browser phone, or an outside number such as a home phone.
+
+| Route | What it does |
+|---|---|
+| `GET /phones/{phoneId}/rules` | The phone's rules, oldest first |
+| `POST /phones/{phoneId}/rules` | Adds a rule. Answers 201 with `{ rule }` |
+| `PATCH /phones/{phoneId}/rules/{ruleId}` | Changes the fields sent |
+| `DELETE /phones/{phoneId}/rules/{ruleId}` | Removes the rule. Answers `{ deleted }` with its id |
+
+The writes need `PBX_RELEASE=3` or later, and answer 409 `feature_not_available` before it. A phone takes at most 20 rules (409 `too_many_rules`).
+
+A rule has:
+
+- `appliesTo`: `all`; `owned`, the own extensions of the people the phone rings for; `shared`, every other extension it rings for; or `extensions`, the ones listed in `extensionIds`, which must be extensions of the organisation. A call on the overflow line counts as owned or shared by the extension it is for.
+- `schedule`: `{ "always": true }`, the default, or days and hours in a time zone, in the same form as opening hours: `{ "timezone": "Europe/London", "windows": [{ "days": [1, 2, 3, 4, 5], "from": "18:00", "to": "08:00" }] }`. Day 1 is Monday. A window whose `to` is not after its `from` runs past midnight and belongs to the day it starts on. `closed` dates are refused, since they would make the phone ring on those dates.
+- `enabled`: true or false. A rule switched off is kept and does nothing.
+
+A refusal is 400 `invalid_rule`, with `field` naming the field at fault.
+
+Each call works the rules out when it starts. A phone a rule stops is left out of the ring plan, with `do_not_ring` as the reason in its `skipped` list, and the call record says so. Whether people are free counts a person whose phones all have a rule in force as `do_not_disturb`.
+
+```shell
+# Rob's home phone does not ring for shared extensions on weekday evenings
+curl -X POST "$API/phones/$HOME_PHONE/rules" -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+  -d '{ "appliesTo": "shared", "schedule": { "timezone": "Europe/London", "windows": [{ "days": [1,2,3,4,5], "from": "18:00", "to": "08:00" }] } }'
+```
+
+## What an outside number rings for
+
+An outside number, such as a mobile or a home phone, rings for one person. `ringsFor` says for which of their extensions. Set it with `POST /phones` or `PATCH /phones/{phoneId}`:
+
+- `"owned"`, the default: the person's own extension.
+- A list of up to 50 extension ids: exactly those extensions. The person's own extension rings the phone only if it is in the list. Each must be one the person owns or is a member of, and of a type that rings phones.
+
+```shell
+# A mobile that rings for the person's own extension and for Sales
+curl -X PATCH "$API/phones/$MOBILE" -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+  -d "{ \"ringsFor\": [\"$OWN_EXTENSION_ID\", \"$SALES_EXTENSION_ID\"] }"
+```
+
+`ringDelay`, `shows` and `keyToAnswer` are settings of the phone, and apply to every extension it rings for. Do-not-ring rules apply after `ringsFor`. When `ringsFor` stops the phone ringing for a call, the plan's `skipped` list has the phone with the reason `mobile_not_for_shared`.
+
+When the person leaves an extension in the list, or the extension or the person is removed, the extension is taken off the list in the same write. It does not come back if the person joins the extension again. If that leaves the list empty, the phone rings for no calls until `ringsFor` is set again.
+
+A list needs `PBX_RELEASE=3` or later, and answers 409 `feature_not_available` before it. It also needs the schema 91 upgrade and then a restart of the API server. Until both are done a list is refused with 503 `rings_for_not_ready`, and every outside number shows `"owned"`.
+
+| Code | Why |
+|---|---|
+| 400 `invalid_rings_for` | Not `"owned"` or a list of 1 to 50 extension ids |
+| 400 `rings_for_extension_not_found` | An id is not an extension of the organisation |
+| 400 `rings_for_not_ringing` | An extension in the list does not ring phones, such as one through a connection |
+| 400 `rings_for_not_member` | The person does not own an extension in the list and is not a member of it |
+| 400 `rings_for_external_only` | The phone is not an outside number |
 
 ## Changing several things at once
 
@@ -366,7 +422,7 @@ These are under `/api/agent-db/pbx`. They take `x-callctl-token` only. The worke
 
 | Route | Use |
 |---|---|
-| `POST /agent-db/pbx/resolve` | What should this call do? The body is `{ callId, request }`. `request.kind` is `number` (a call in on a trunk: `calledNumber`, `trunkId`, `callerId`), `registration` (a call in from a registration: `registrationId`, `calledNumber`, `callerId`), `dialled` (digits from a line: `fromEndpoint`, or `fromLine` and `fromPhone` for a browser phone, and `digits`), `extension` or `line` (follow-ups about a call in progress), or `agentTarget` (where a transfer goes for an agent on a call that call control keeps: `organisationId`, `instanceId`, `target`, `callerId`, `calledNumber`, `hop`) |
+| `POST /agent-db/pbx/resolve` | What should this call do? The body is `{ callId, request }`. `request.kind` is `number` (a call in on a trunk: `calledNumber`, `trunkId`, `callerId`), `registration` (a call in from a registration: `registrationId`, `calledNumber`, `callerId`), `dialled` (digits from a line: `fromEndpoint`, or `fromLine` and `fromPhone` for a browser phone, and `digits`), `extension` or `line` (follow-ups about a call in progress), `agentTarget` (where a transfer goes for an agent on a call that call control keeps: `organisationId`, `instanceId`, `target`, `callerId`, `calledNumber`, `hop`), or `transfer` (where a person sends the call they are on, from their phone: see [a person's transfer](#a-persons-transfer)) |
 | `POST /agent-db/pbx/outbound-authorisation` | May this leg to an outside number be placed? The same policy the agent workers use. The caller must fail closed |
 | `POST /agent-db/pbx/calls` | Record a call, or an answered leg of one (`parentId`). The caller chooses the id, so a write sent twice is one row |
 | `POST /agent-db/pbx/calls/{callId}/events` | Things that happened on a call and are not rows of their own, such as a phone that rang and was not answered. An outside leg that was not answered or not dialled gives back its place in the organisation's calls in progress ([outbound call authorisation](outbound-call-authorisation.md#the-organisations-outbound-policy)) |
@@ -394,7 +450,9 @@ The routes under `/agent-db/pbx/app` are under the same path too, but take apped
 
 **An agent's transfer target (`agentTarget`).** `target` is the value the agent's transfer builtin worked out, from a static setting or from metadata, never from the model. `ext:<number>` rings that extension of the organisation, of any type. `line:<number>` rings that one line. Digits that are the number of a live extension (any type but `connection`) ring it too. Any other digits are an outside number, judged by the organisation's outbound policy and by the agent's own `outboundCallFilter`, which can only narrow it. 999, 112, the emergency stand-in and short codes are refused with `target_not_allowed`, whichever form they come in. Other refusals: `agent_not_available` (the instance is not the organisation's, or its agent is gone), `phone_system_disabled`, `extension_not_found`, `invalid_target`, `too_many_hops`, `target_held_inside` (a number the platform holds, with `PBX_HELD_NUMBERS_STAY_INSIDE` set: not yet followed for a transfer), and the outbound rules' own code, with their decision in `authorisation`.
 
-The plan applies what the directory knows: members, phones, lines, do-not-ring rules, and that an outside number rings only for its own person's own extension. It does not know whether a phone is busy or connected. Call control filters the legs by that.
+From `PBX_RELEASE=3`, a plan with `action` `ring`, `forward` or `outside` also says what call control does on the call it makes: `holdMusic: true`, the other party hears music while one party holds, and `phoneTransfers: true`, a person may transfer the call from their phone. Neither is on an emergency call, a call to an agent, or a refusal.
+
+The plan applies what the directory knows: members, phones, lines, do-not-ring rules, and the extensions an outside number rings for. It does not know whether a phone is busy or connected. Call control filters the legs by that.
 
 An outside leg of a ring step, such as a person's mobile, has two numbers. `presentNumber` is the number to show: the caller's for a call in from outside, unless the phone is set to show the extension's. `fallbackPresentNumber` is the extension's own number: call control asks the outbound authorisation about that one, and shows it if the carrier refuses the caller's. An extension with no number to show has no number of its own. For a call that came in on a number (`kind: "number"`), the plan then gives the number the call came in on, in both places where it would give the extension's. For any other call to such an extension, `fallbackPresentNumber` is null.
 
@@ -478,6 +536,22 @@ The four refusals below carry no `organisationId`. Call control records a refuse
 | `registration_not_routed` | No agent listens on the registration, or on the number called on it |
 
 A phone system call is one `calls` row with no agent, model name `telephony:pbx-call` and platform `pbx`. Every call and answered leg writes usage when it ends: a leg out to an outside number is charged, and the rest is written at nothing. Each extension but a `connection` has a monthly charge. See [billing](billing-calls-from-usage.md#the-phone-system).
+
+### A person's transfer
+
+`request.kind = "transfer"` asks where a person sends the call they are on: a desk phone's transfer, or a browser phone's. The request names the line the call is on, by its SIP username (`fromEndpoint`) or by the ids of the line and its phone (`fromLine` and `fromPhone`), which are used when the username is not given or not known. Unlike `dialled`, the ids are taken for a phone of any kind: call control reads them from the leg it holds, not from a client. The request also gives `target`, the digits the person gave, `ext:<number>`, or `person:<id>` for a directory entry they picked, with `callerId`, the number of the party being transferred, `calledNumber` when the call came in on one of the organisation's numbers, and `hop`. The organisation is the line's.
+
+| Target | Plan |
+|---|---|
+| A live extension of the organisation | The plan for a call to that extension, with the transferred party as the caller. The phone that transfers does not ring (`caller_phone` in `skipped`). Do-not-ring rules apply as for any call |
+| An agent extension | The agent plan |
+| An outside number | `action: "outside"`, as for digits dialled on that line: `outside.number`, `outside.presentNumber` the transferred party's number (the line's own when there is none), and `outside.fallbackPresentNumber` the line's own number. Call control must still ask `outbound-authorisation` from that line |
+
+With `consult: true` the person speaks to the target before the transfer. The target is then called by the line, as if its digits had been dialled there: an extension's phones show the person, and an outside number is shown the line's own number.
+
+Every plan for a transfer carries `transfer.by`: the line, the phone, the line's extension and its label, so the call record can say who sent the call on.
+
+Refusals: `feature_not_available` before `PBX_RELEASE=3`; `line_not_found`; `target_not_allowed` for 999, 112, the emergency stand-in and short codes; `invalid_target` for a form it does not take, `line:` among them; `extension_not_found` for `ext:` digits that are no extension, and for a `person:` with none; and the refusals of a call dialled on the line (`invalid_number`, `no_caller_id`, `phone_system_disabled`).
 
 ### A call to a number the platform holds
 
@@ -597,9 +671,9 @@ The seconds transcribed are charged from `transcribedMs` on the end of the call 
 
 ### A call's events
 
-`GET /calls/{callId}/events` gives what happened on a call, oldest first, as `{ events: [{ id, type, at, data }] }`. Call control sends the events (`POST /agent-db/pbx/calls/{callId}/events`), on the call's own id. Its `RECORDS.md` lists the types and their meaning. They include each phone or number that rang (`leg_rang`), which one answered (`leg_answered`), each that rang and did not take the call and why (`leg_not_answered`), a leg the plan left out and why (`leg_skipped`), a refusal (`refused`), hold, and the recording.
+`GET /calls/{callId}/events` gives what happened on a call, oldest first, as `{ events: [{ id, type, at, data }] }`. Call control sends the events (`POST /agent-db/pbx/calls/{callId}/events`), on the call's own id. Its `RECORDS.md` lists the types and their meaning. They include each phone or number that rang (`leg_rang`), which one answered (`leg_answered`), each that rang and did not take the call and why (`leg_not_answered`), a leg the plan left out and why (`leg_skipped`), a refusal (`refused`), hold, a transfer from a person's phone (`transferred`, or `transfer_failed` and why), a person speaking to a colleague before one (`consult_started`, and `consult_ended` when they went back), and the recording. A person's attended transfer joins the other parties of the phone's two calls: one call goes on, the other ends, and both have the event, each naming the other by its call id.
 
-`data` shows only these keys, each when call control sent it: `party`, `kind`, `entryId`, `phoneId`, `phoneLabel`, `lineId`, `lineNumber`, `key`, `number`, `presentNumber`, `reason`, `code`, `action`, `tracks` and `try`. Anything else stored there is not shown: the engine's ids for its legs, call control's id for the plan's leg, and the engine's error text.
+`data` shows only these keys, each when call control sent it: `party`, `kind`, `entryId`, `phoneId`, `phoneLabel`, `lineId`, `lineNumber`, `key`, `number`, `presentNumber`, `reason`, `code`, `action`, `tracks`, `try`, `target` (the digits a transfer went to), and `from` and `joined` (the id of a transferring phone's other call). Anything else stored there is not shown: the engine's ids for its legs, call control's id for the plan's leg, and the engine's error text.
 
 The events show to whoever sees the call ([who sees calls](#who-sees-calls)). The route answers 404 for a call its caller may not see and for a deleted call, as for a call that does not exist. An agent call, a leg, and a call on a database without the phone system schema steps, have no events.
 
@@ -638,6 +712,7 @@ Call control sends these facts with the call's writes (`POST /agent-db/pbx/calls
 | `shortCode` | A call out to a short code, and its leg | The code, such as `101`, when it was a call to one of the [short codes](#short-codes) |
 | `kind` | A leg | `line`, `external` (a mobile), `outside` (the leg of a call out), `emergency` |
 | `keyToAnswer`, `keyPressedAt` | A mobile leg | It had to wait for the key, and when the key came |
+| `joinedFrom` | A leg | The id of the call its party was on before, when a person's attended transfer joined the two. The leg has no trunk and is not charged: an outside party's own leg stays on that call, open until it hangs up |
 | `entryId`, `phoneId`, `phoneLabel`, `lineId`, `lineNumber`, `key`, `number` | A leg | The person, phone, line and number it rang |
 | `endReason` | Both | How it ended. On the call: `caller_hangup`, `callee_hangup`, `caller_cancel`, `no_answer`, `busy`, `engine_lost`, `refused:<reason>` or `failed:<what>`. On a leg: `hangup`, or why it did not take the call |
 | `answered` | Both | On the call, true when it was joined to a leg. On a leg, true for the leg that took the call |

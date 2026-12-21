@@ -4069,6 +4069,15 @@ components:
         ringDelay: { type: integer, nullable: true }
         shows: { type: string, nullable: true, enum: [caller, extension] }
         keyToAnswer: { type: boolean, nullable: true }
+        ringsFor:
+          nullable: true
+          description: >-
+            Outside number only, else null. `"owned"`: it rings for its person's own extension. Otherwise the
+            list of extension ids it rings for, leaving out any its person no longer owns or is a member of. An
+            empty list rings for no extension.
+          oneOf:
+            - { type: string, enum: [owned] }
+            - { type: array, items: { type: string, format: uuid } }
         addedBy: { type: string, nullable: true }
         createdAt: { type: string, format: date-time }
     AppDevice:
@@ -4092,11 +4101,65 @@ components:
         ringDelay: { type: integer, minimum: 0, maximum: 60, description: "Outside number. Seconds before it starts to ring." }
         shows: { type: string, enum: [caller, extension], description: "Outside number. Which number it sees for a call." }
         keyToAnswer: { type: boolean, description: "Outside number. Whether a key press is needed to take the call." }
+        ringsFor:
+          description: >-
+            Outside number. `"owned"`, the default: it rings for its person's own extension. Or a list of 1 to 50
+            extension ids: it rings for exactly those, and the person's own only if it is listed. Each must be an
+            extension that rings phones and that the person owns or is a member of. A bad value is refused with 400,
+            naming `ringsFor` in `field`: `invalid_rings_for`, `rings_for_extension_not_found`, `rings_for_not_ringing`,
+            `rings_for_not_member`, or `rings_for_external_only` on another kind of phone. A list needs `PBX_RELEASE=3`
+            (409 `feature_not_available`) and the schema 91 upgrade (503 `rings_for_not_ready`).
         lineLimit: { type: integer, minimum: 1, nullable: true, description: "Desk phone, on update, platform operators only. Fewer lines than the model takes. Null removes the limit." }
         people:
           type: array
           items: { type: string, format: uuid }
           description: On create. The people the phone rings for, in order.
+    PhoneRule:
+      type: object
+      description: >-
+        A do-not-ring rule on one phone. While it is in force, the phone does not ring for the
+        extensions it applies to. It still makes calls, and its keys do not change.
+      properties:
+        id: { type: string, format: uuid }
+        phoneId: { type: string, format: uuid }
+        appliesTo:
+          type: string
+          enum: [all, owned, shared, extensions]
+          description: >-
+            `owned`: the own extensions of the people the phone rings for. `shared`: every other
+            extension it rings for. `extensions`: the ones in `extensionIds`.
+        extensionIds: { type: array, items: { type: string, format: uuid }, description: "Empty unless `appliesTo` is `extensions`." }
+        schedule: { $ref: '#/components/schemas/PhoneRuleSchedule' }
+        enabled: { type: boolean }
+        action: { type: string, enum: [do_not_ring] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    PhoneRuleInput:
+      type: object
+      description: The server checks each field and refuses a bad one with 400 `invalid_rule`, naming it in `field`.
+      properties:
+        appliesTo: { type: string, description: "`all`, `owned`, `shared` or `extensions`. Needed on create." }
+        extensionIds: { type: array, items: { type: string }, description: "With `extensions` only: up to 50 extension ids of the organisation." }
+        schedule: { type: object, description: "As `PhoneRuleSchedule`. Defaults to `{ \"always\": true }`." }
+        enabled: { type: boolean, description: "Defaults to true." }
+    PhoneRuleSchedule:
+      type: object
+      description: >-
+        When the rule is in force: `{ "always": true }`, the default, or days and hours in a time zone,
+        `{ "timezone": "Europe/London", "windows": [{ "days": [1, 2, 3, 4, 5], "from": "18:00", "to": "08:00" }] }`.
+        Day 1 is Monday. A window whose `to` is not after its `from` runs past midnight, and its days
+        name the day it starts on. `closed` dates are refused: they would make the phone ring on those dates.
+      properties:
+        always: { type: boolean }
+        timezone: { type: string }
+        windows:
+          type: array
+          items:
+            type: object
+            properties:
+              days: { type: array, items: { type: integer, minimum: 1, maximum: 7 } }
+              from: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' }
+              to: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' }
     DirectoryBatch:
       type: object
       required: [ops]
@@ -4437,6 +4500,8 @@ components:
               description: "The kinds a `before`, `noAnswer` or `outOfHours` destination may have. Empty when none may be set."
             phoneKinds: { type: array, items: { type: string } }
             openingHours: { type: boolean, description: "Whether `params.openingHours` may be set." }
+            phoneRules: { type: boolean, description: "Whether phones take do-not-ring rules." }
+            ringsFor: { type: boolean, description: "Whether an outside number may ring for a list of extensions." }
         role: { type: string, nullable: true }
         status: { type: string, nullable: true }
         permissions: { type: object, additionalProperties: { type: array, items: { type: string } } }

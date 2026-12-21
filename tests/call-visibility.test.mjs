@@ -345,6 +345,7 @@ describe('who sees calls', () => {
         event('leg_rang', 1, { legId: 'plan-leg-2', kind: 'line', phoneLabel: 'Bob desk', lineNumber: 1 }),
         event('leg_not_answered', 6, { legId: 'plan-leg-1', kind: 'line', phoneLabel: 'Alice desk', reason: 'answered_elsewhere' }),
         event('hold', 10, { party: 'caller', leg: 'engine-leg-9' }),
+        event('transferred', 15, { party: 'callee', kind: 'blind', target: '101', action: 'ring', leg: 'engine-leg-9' }),
         event('recording_notice_failed', 3, { error: 'the engine said no', try: 1 }),
         event('recording_stopped', 20, { tracks: 2, omittedLegs: ['engine-leg-9'] }),
       ]);
@@ -358,6 +359,7 @@ describe('who sees calls', () => {
         { type: 'leg_answered', data: { kind: 'line', phoneLabel: 'Bob desk', lineNumber: 1 } },
         { type: 'leg_not_answered', data: { kind: 'line', phoneLabel: 'Alice desk', reason: 'answered_elsewhere' } },
         { type: 'hold', data: { party: 'caller' } },
+        { type: 'transferred', data: { party: 'callee', kind: 'blind', target: '101', action: 'ring' } },
         { type: 'recording_stopped', data: { tracks: 2 } },
       ];
       for (const user of ['owner', 'bob']) {

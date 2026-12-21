@@ -30,7 +30,7 @@ export default function (logger) {
   create.apiDoc = {
     summary: 'Add a phone.',
     description: 'A desk phone (`deskphone`) is named by its MAC address and model. An outside number such as a mobile '
-      + '(`external`) rings for one person, for their own extension only. A browser phone (`browser`) is a web page, '
+      + '(`external`) rings for one person: for their own extension, or for the extensions in `ringsFor`. A browser phone (`browser`) is a web page, '
       + 'from `PBX_RELEASE=2b`. An app phone (`app`) rings handsets paired to it, from `PBX_RELEASE=2c`. The lines of a '
       + 'desk phone, a browser phone or an app phone are worked out from the people it rings for and are never set by '
       + 'hand. The lines of a browser or app phone have no SIP account. With `dryRun=true` the answer is the '
