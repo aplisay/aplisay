@@ -1669,7 +1669,7 @@ components:
             example: rest
           platform:
             type: string
-            enum: ["hangup", "transfer", "transfer_status", "transfer_summary", "send_dtmf", "metadata", "transfer_agent", "subagent", "delegate", "result", "create_agent_set", "update_agent_set", "patch_agent_set", "list_voices", "ask_user", "test_agent", "request_review"]
+            enum: ["hangup", "transfer", "transfer_status", "transfer_summary", "send_dtmf", "metadata", "transfer_agent", "subagent", "delegate", "result", "create_agent_set", "update_agent_set", "patch_agent_set", "list_voices", "ask_user", "test_agent", "request_review", "list_directory", "list_phones", "upsert_extension", "remove_extension", "upsert_person", "remove_person", "route_number"]
             description: >
                 For `builtin` functions, this is the name of a platform function as defined in the platform. The following platform functions are currently available:
                   * `delegate` names the backend of a two-layer voice model (models flagged `hasDelegation` in
@@ -1727,6 +1727,13 @@ components:
                     frame whose result becomes this function's tool result. Outside a chat session the set-CRUD
                     builtins (`create_agent_set`/`update_agent_set`/`patch_agent_set`) fail closed with an error, and
                     `ask_user`/`test_agent`/`request_review` yield empty results.
+                  * `list_directory`, `list_phones`, `upsert_extension`, `remove_extension`, `upsert_person`,
+                    `remove_person`, `route_number` (text agents only) read and change the phone system in a **chat
+                    session**. The client answers them, as the person signed in to it: the turn pauses and the session
+                    emits `{ "type": "client_tools", "id", "calls": [{ "id", "name", "input" }] }`, and the client
+                    answers with `{ "type": "client_tools_result", "id", "results": [{ "id", "result" }] }`, each
+                    `result` a string. The agent's definition gives their `input_schema`. Outside a chat session they
+                    fail with an error.
                   * `hangup` takes no parameters and will hang up the call
                   * `send_dtmf` plays a string of DTMF digits to the remote party as
                     **out-of-band** (RFC 4733 telephone-event) tones over a SIP telephone
@@ -3929,7 +3936,8 @@ components:
         type: { type: string, enum: [connection, ring_all, hunt, queue, agent, forward] }
         entryId: { type: string, format: uuid, nullable: true }
         connectionId: { type: string, nullable: true, description: "Type `connection`. Null means the connection the call is on." }
-        instanceId: { type: string, nullable: true, description: "Type `agent`: the agent instance calls go to, of the same organisation and on the Pipecat runtime. Required for that type." }
+        instanceId: { type: string, nullable: true, description: "Type `agent`: the agent instance calls go to, of the same organisation and on the Pipecat runtime. Required for that type, unless `agentId` is given." }
+        agentId: { type: string, description: "Type `agent`: the agent itself, in place of `instanceId`. Its deployment is found, or one with no number is made. The answer gives `instanceId`." }
         forwardTo: { type: string, nullable: true, description: "Type `forward`: the outside number calls go to. A full number, stored in E.164." }
         params:
           type: object
@@ -4001,6 +4009,7 @@ components:
         extensionId: { type: string, format: uuid, description: "Kind `extension`." }
         number: { type: string, description: "Kind `external`: a number in E.164." }
         instanceId: { type: string, format: uuid, description: "Kind `agent`: an agent instance of the same organisation, on the Pipecat runtime. Accepted when `GET /me` lists `agent` in `phoneSystemRelease.destinationKinds`." }
+        agentId: { type: string, format: uuid, description: "Kind `agent`, on a write only: the agent itself, in place of `instanceId`. Its deployment is found, or one with no number is made." }
     DirectoryExtensionMember:
       type: object
       properties:
@@ -4179,18 +4188,21 @@ components:
             properties:
               op:
                 type: string
-                enum: [entry.create, entry.update, entry.delete, entry.restore, extension.create, extension.update, extension.delete, extension.restore, member.add, member.remove, keyOrder.set, huntOrder.set]
+                enum: [entry.create, entry.update, entry.delete, entry.restore, extension.create, extension.update, extension.delete, extension.restore, member.add, member.remove, keyOrder.set, huntOrder.set, number.route]
               ref: { type: string, description: "A name for the row this op creates. A later op uses \"$name\" for its id." }
               id: { type: string, description: "The entry or extension of an update, delete or restore." }
               entry: { type: object, description: "For `entry.create`: the fields of DirectoryEntryInput." }
               extension: { type: object, description: "For `extension.create`: the fields of DirectoryExtensionInput. `entryId` may be \"$name\"." }
               fields: { type: object, description: "The fields an update changes, as the PATCH route takes them." }
-              extensionId: { type: string }
+              extensionId: { type: string, nullable: true, description: "Null only for `number.route`." }
               entryId: { type: string }
               huntPosition: { type: integer }
               keyPosition: { type: integer }
               extensionIds: { type: array, items: { type: string } }
               entryIds: { type: array, items: { type: string } }
+              number: { type: string, description: "For `number.route`: one of the organisation's numbers, in E.164. With `extensionId` it rings that extension (null: nothing), with `agentId` that agent." }
+              agentId: { type: string, description: "For `number.route`: the agent the number rings, on the Pipecat or LiveKit runtime. A new deployment is made for it." }
+              replace: { type: boolean, description: "For `number.route`: take the number off the agent it is attached to. Without it such a number is refused with `number_in_use`." }
     DirectoryBatchResult:
       type: object
       properties:
@@ -4502,6 +4514,7 @@ components:
             openingHours: { type: boolean, description: "Whether `params.openingHours` may be set." }
             phoneRules: { type: boolean, description: "Whether phones take do-not-ring rules." }
             ringsFor: { type: boolean, description: "Whether an outside number may ring for a list of extensions." }
+            builderTools: { type: boolean, description: "Whether this server takes the phone system builtins of a text agent, `agentId` in place of `instanceId`, and the batch op `number.route`." }
         role: { type: string, nullable: true }
         status: { type: string, nullable: true }
         permissions: { type: object, additionalProperties: { type: array, items: { type: string } } }
