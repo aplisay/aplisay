@@ -306,7 +306,7 @@ describe("a person's status", () => {
       await store.close();
     });
 
-    test('do not disturb is told to colleagues and agents, stops no ring, and is not the status', async () => {
+    test('do not disturb is told to colleagues and agents, stops no call to the person, and is not the status', async () => {
       expect(await listed()).toEqual({ id: made.priya.entry.id, name: 'Priya Nair', extension: '231', status: 'available' });
       expect(await extensionStatus()).toMatchObject({ status: 'free' });
       store.handsets(orgs.a, { dnd: { [priyaDevice]: soon() } });
@@ -334,6 +334,81 @@ describe("a person's status", () => {
       await ok(del('priya', `/phones/${made.priyaApp.id}/devices/${second}`), 204);
       store.handsets(orgs.a, { dnd: { [priyaDevice]: soon() } });
       expect(await listed()).toMatchObject({ mobileDnd: true });
+    });
+
+    test('another call shows to colleagues in place of available only', async () => {
+      store.handsets(orgs.a, { call: { [priyaDevice]: soon() } });
+      expect(await listed()).toEqual({ id: made.priya.entry.id, name: 'Priya Nair', extension: '231', status: 'on_another_call' });
+      expect((await ok(profile(priyaDevice))).status).toEqual({ set: 'available' });
+      expect(legsOf(await ringExtension(made.priya.extension))).toHaveLength(2);
+      for (const set of ['away', 'dnd']) {
+        await ok(status(priyaDevice, { set }));
+        expect(await listed()).toMatchObject({ status: set });
+      }
+      await ok(status(priyaDevice, { set: 'available' }));
+      await Organisation.update({ busyStatusVisible: false }, { where: { id: orgs.a } });
+      try {
+        expect(await listed()).toMatchObject({ status: 'available' });
+      } finally {
+        await Organisation.update({ busyStatusVisible: true }, { where: { id: orgs.a } });
+      }
+      store.handsets(orgs.a, { call: { [priyaDevice]: Date.now() - 1 } });
+      expect(await listed()).toMatchObject({ status: 'available' });
+    });
+
+    describe('in a hunt group', () => {
+      const sales = () => `/directory/extensions/${made.salesExtension.id}`;
+      const rung = async () => (await ringExtension(made.salesExtension)).ring.steps
+        .map((step) => [step.memberEntryIds[0] === made.priya.entry.id ? 'priya' : 'rob', step.legs.length]);
+      const type = async (extension, value) => ok(call('patch')('ownerA', `/directory/extensions/${extension.id}`, { type: value }));
+
+      beforeAll(() => type(made.salesExtension, 'hunt'));
+      afterAll(() => type(made.salesExtension, 'ring_all'));
+
+      test('a member whose mobile is on do not disturb is rung on no phone', async () => {
+        expect(await rung()).toEqual([['priya', 2], ['rob', 2]]);
+        store.handsets(orgs.a, { dnd: { [priyaDevice]: soon() } });
+        const plan = await ringExtension(made.salesExtension);
+        expect(await rung()).toEqual([['rob', 2], ['priya', 0]]);
+        expect(plan.skipped.map(({ phoneId, reason }) => [phoneId, reason]).sort()).toEqual([
+          [made.priyaApp.id, 'mobile_do_not_disturb'], [made.priyaBrowser.id, 'mobile_do_not_disturb'],
+        ].sort());
+        expect((await extensionStatus(made.salesExtension)).members).toMatchObject({ free: 1, doNotDisturb: 1 });
+        const now = await ok(get('ownerA', `${sales()}/rings-now`));
+        expect(now.rings.filter((row) => row.state === 'mobile_do_not_disturb').map((row) => row.name)).toEqual(['Priya Nair', 'Priya Nair']);
+        expect(now.summary).toContain('does not ring: their mobile is on do not disturb.');
+        const later = await ok(get('ownerA', `${sales()}/rings-now?at=${encodeURIComponent(new Date().toISOString())}`));
+        expect(later.rings.map((row) => row.state)).not.toContain('mobile_do_not_disturb');
+      });
+
+      test('nobody is rung when it is so of every member', async () => {
+        store.handsets(orgs.a, { dnd: { [priyaDevice]: soon(), [robDevice]: soon() } });
+        expect(await rung()).toEqual([['priya', 0], ['rob', 0]]);
+      });
+
+      test('every member is rung when it has run out or is not known, and on another call', async () => {
+        const everyone = [['priya', 2], ['rob', 2]];
+        store.handsets(orgs.a, { dnd: { [priyaDevice]: Date.now() - 1 }, call: { [priyaDevice]: soon() } });
+        expect(await rung()).toEqual(everyone);
+        store.handsets(orgs.a, { dnd: { [priyaDevice]: soon() } });
+        expect(await rung()).not.toEqual(everyone);
+        delete store.store.data['pres:ready'];
+        expect(await rung()).toEqual(everyone);
+        store.fill(orgs.a);
+        delete process.env.PRESENCE_STORE_URL;
+        expect(await rung()).toEqual(everyone);
+      });
+
+      test('a person\'s own extension still rings, also when it hunts', async () => {
+        store.handsets(orgs.a, { dnd: { [priyaDevice]: soon() } });
+        expect(legsOf(await ringExtension(made.priya.extension))).toHaveLength(2);
+        await type(made.priya.extension, 'hunt');
+        try {
+          expect(legsOf(await ringExtension(made.priya.extension))).toHaveLength(2);
+        } finally {
+          await type(made.priya.extension, 'ring_all');
+        }
+      });
     });
 
     test('is left out when it has run out, is not known or is hidden', async () => {
