@@ -293,6 +293,14 @@ describe('do-not-ring rules on a phone', () => {
       expect(plan.transfer.by).toMatchObject({ phoneId: made.robDesk.id, extensionNumber: '200' });
     });
 
+    test('a desk phone line is found by its id and its phone when its SIP username is not known', async () => {
+      const line = made.robDesk.lines.find((l) => l.number === '130');
+      const byId = { fromLine: line.id, fromPhone: made.robDesk.id, target: '131', callerId: '+447700900123' };
+      expect(ringing(await asked(byId))).toEqual(['Priya desk']);
+      expect(ringing(await asked({ ...byId, fromEndpoint: 'gone' }))).toEqual(['Priya desk']);
+      expect(await asked({ ...byId, fromPhone: made.priyaDesk.id })).toMatchObject({ action: 'refuse', reason: 'line_not_found' });
+    });
+
     test('to an outside number is an outside plan from that line', async () => {
       const plan = await asked({ fromEndpoint: await usernameOf(made.robDesk, '130'), target: '07700900456', callerId: '+447700900123' });
       expect(plan).toMatchObject({ action: 'outside', outside: { number: '+447700900456', presentNumber: '+447700900123' } });

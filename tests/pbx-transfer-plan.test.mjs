@@ -180,6 +180,39 @@ describe("a person's transfer", () => {
   });
 });
 
+describe('what call control does on a call between people', () => {
+  const saved = process.env.PBX_RELEASE;
+  afterEach(() => {
+    if (saved === undefined) delete process.env.PBX_RELEASE;
+    else process.env.PBX_RELEASE = saved;
+  });
+  const dialled = (digits) => buildRingPlan(build(snapshot()), { kind: 'dialled', lineId: ROB_OWN, digits }, { now: NOON, planId: 'p-1' });
+  const flags = (plan) => ({ holdMusic: plan.holdMusic, phoneTransfers: plan.phoneTransfers });
+  const both = { holdMusic: true, phoneTransfers: true };
+  const neither = { holdMusic: undefined, phoneTransfers: undefined };
+
+  test('from release 3, a call to phones, a forward and a call out say so', () => {
+    process.env.PBX_RELEASE = '3';
+    expect(flags(dialled('101'))).toEqual(both);
+    expect(flags(dialled('260'))).toEqual(both);
+    expect(flags(dialled('07700900456'))).toEqual(both);
+    expect(flags(transfer('101'))).toEqual(both);
+  });
+
+  test('an emergency call, a call to an agent and a refusal do not', () => {
+    process.env.PBX_RELEASE = '3';
+    expect(flags(dialled('999'))).toEqual(neither);
+    expect(flags(dialled('400'))).toEqual(neither);
+    expect(flags(dialled('12'))).toEqual(neither);
+  });
+
+  test('before release 3 nothing says so', () => {
+    process.env.PBX_RELEASE = '2c';
+    expect(flags(dialled('101'))).toEqual(neither);
+    expect(flags(dialled('07700900456'))).toEqual(neither);
+  });
+});
+
 describe('release', () => {
   test('phone transfers come with release 3', () => {
     expect(phoneTransfersReleased('2b')).toBe(false);
