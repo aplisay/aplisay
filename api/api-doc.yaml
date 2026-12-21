@@ -3958,7 +3958,7 @@ components:
         order:
           type: string
           enum: [fixed, round_robin, longest_idle]
-          description: "Type `hunt` only. `fixed`: always in the members' order. `round_robin`: start after the member who last answered a call to this extension. `longest_idle`: start with the member whose last call ended longest ago; a member on a call goes last. Both are read from the call records of the last 14 days, at most the organisation's 500 newest. Default `fixed`."
+          description: "Type `hunt` only. `fixed`: always in the members' order. `round_robin`: start after the member who last answered a call to this extension. `longest_idle`: start with the member whose last call ended longest ago; a member on a call goes last. Both are read from the call records of the last 14 days. Default `fixed`."
         openingHours:
           type: object
           nullable: true
@@ -4108,7 +4108,7 @@ components:
             extension that rings phones and that the person owns or is a member of. A bad value is refused with 400,
             naming `ringsFor` in `field`: `invalid_rings_for`, `rings_for_extension_not_found`, `rings_for_not_ringing`,
             `rings_for_not_member`, or `rings_for_external_only` on another kind of phone. A list needs `PBX_RELEASE=3`
-            (409 `feature_not_available`) and the schema 90 upgrade (503 `rings_for_not_ready`).
+            (409 `feature_not_available`) and the schema 91 upgrade (503 `rings_for_not_ready`).
         lineLimit: { type: integer, minimum: 1, nullable: true, description: "Desk phone, on update, platform operators only. Fewer lines than the model takes. Null removes the limit." }
         people:
           type: array

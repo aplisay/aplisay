@@ -79,7 +79,7 @@ From `PBX_RELEASE=1c`.
 | `hunt` | The members are rung one after another, in their order (`huntOrder.set`). Each member's phones ring together, for `params.stepSeconds` (5 to 120, default 20). `params.order` is `fixed` (default), `round_robin` (start after the member who last answered a call to this extension) or `longest_idle` (start with the member whose last call ended longest ago) |
 | `forward` | No phone rings. The call goes to the outside number `forwardTo`. A forward extension has no members and takes no key on any phone |
 
-Both orders are worked out when the call comes in, from the phone system's own call records of the last 14 days (at most the 500 newest rows of the organisation, so in a busy organisation a group whose last answered call is older than those rows starts at its first member). Round robin counts a member who took a call to this extension; a mobile that answered and got no key press did not. Longest idle takes the end of each member's last call, in or out, on any of their phones. A member on a call now goes last, a member with no call in that time goes first, and members level with each other keep their order. If the records cannot be read, the members ring in their order.
+Both orders are worked out when the call comes in, from the phone system's own call records of the last 14 days, however many calls the rest of the organisation makes. They need the schema 90 database upgrade: until it has run, the members ring in their order. Round robin counts a member who took a call to this extension; a mobile that answered and got no key press did not. Longest idle takes the end of each member's last call, in or out, on any of their phones. A member on a call now goes last, a member with no call in that time goes first, and members level with each other keep their order. If the records cannot be read, the members ring in their order.
 
 Three settings say where a call goes in place of ringing. Each is a destination: another extension of the organisation (`{ "kind": "extension", "extensionId": "…" }`) or an outside number (`{ "kind": "external", "number": "+44…" }`). From `PBX_RELEASE=2` it can also be an agent (`{ "kind": "agent", "instanceId": "…" }`); before that an agent is refused with `destination_not_available`.
 
@@ -158,7 +158,7 @@ curl -X PATCH "$API/phones/$MOBILE" -H "Authorization: Bearer $KEY" -H 'Content-
 
 When the person leaves an extension in the list, or the extension or the person is removed, the extension is taken off the list in the same write. It does not come back if the person joins the extension again. If that leaves the list empty, the phone rings for no calls until `ringsFor` is set again.
 
-A list needs `PBX_RELEASE=3` or later, and answers 409 `feature_not_available` before it. It also needs the schema 90 upgrade and then a restart of the API server. Until both are done a list is refused with 503 `rings_for_not_ready`, and every outside number shows `"owned"`.
+A list needs `PBX_RELEASE=3` or later, and answers 409 `feature_not_available` before it. It also needs the schema 91 upgrade and then a restart of the API server. Until both are done a list is refused with 503 `rings_for_not_ready`, and every outside number shows `"owned"`.
 
 | Code | Why |
 |---|---|
@@ -267,10 +267,23 @@ After an upgrade from a version that stored line passwords, `tools/agent-admin.j
 | `PBX_SHORT_CODES` | The UK short codes a desk phone may call, such as `101,111`. See [Short codes](#short-codes). Unset means off |
 | `PBX_SHORT_CODE_TRUNK` | The trunk every short code goes out on. Unset means the trunk of the number the line shows |
 | `PBX_EMERGENCY_STAND_IN` | Digits that get the plan for 999. See [The emergency stand-in](#the-emergency-stand-in). Unset means off |
+| `PRESENCE_STORE_URL` | Where call control writes who is on a call. See [The presence store](#the-presence-store). Unset means the call records are read |
 | `SIPEDGE_LOCKOUT_TOKEN` | The token the SIP edge sends as `x-sipedge-token`. See [Line alarms](#line-alarms). Unset means the route is closed |
 | `PBX_LOCKOUT_KEEP_DAYS` | Days an alarm row is kept. Default 90 |
 | `APPEDGE_PUBLIC_URL` | The https address browser phones connect to. See [Browser phones](#browser-phones). Unset means no browser phone token is given |
 | `BROWSER_PHONE_TOKEN_SECRET` | The key browser phone tokens are signed with, at least 32 bytes. Unset means no browser phone token is given or accepted |
+
+## The presence store
+
+Busy status and the order of a hunt group (`round_robin`, `longest_idle`) are read from the call records. That needs nothing more than the database, and is right for most installs.
+
+With many phones, call control can write who is on a call to a Valkey or Redis server beside it, and the API server reads that. Set `PRESENCE_STORE_URL` on the API server to turn it on. The server must be reachable from the API server, and call control must be set to write to it.
+
+- **It is then the only source.** No call record is read for these two things.
+- **`unknown` when it cannot say.** Call control marks the store as ready while it keeps it in step. If the mark is missing, or there is no answer in 100 ms, `status` is `unknown` with `reason` `presence_not_known`, a directory lookup leaves `availability` out, and a hunt group rings its members in their order. A store that has just started is empty, and is never read as everyone being free.
+- **Who is on a call** differs in one way: a mobile that must press a key to answer counts from the key, not from when the network answers.
+- **The history is short.** When a new store starts, `longest_idle` and `round_robin` begin again with no calls.
+- The API server only reads it. Give it a user that may do no more. It needs `MULTI`, `EXEC`, `GET`, `HGET`, `SMISMEMBER`, `ZMSCORE` and `CLIENT SETNAME`.
 
 ## Line alarms
 

@@ -2,6 +2,8 @@
  * The directory, phones, worked-out lines and number routing of the phone
  * system, through the real routes and the test database.
  */
+import { presenceStandIn } from './setup/presence-stand-in.js';
+import { closePresenceStore } from '../lib/pbx/presence-store.js';
 import { randomUUID, createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -939,7 +941,7 @@ describe('phone system directory API', () => {
         // Call control's rows for a call to Sales that the first member answered.
         const callId = randomUUID();
         await ok(post('ownerA', '/agent-db/pbx/calls', { id: callId, organisationId: orgs.a, metadata: { direction: 'in', extensionId: sales } }), 201);
-        await ok(post('ownerA', '/agent-db/pbx/calls', { id: randomUUID(), organisationId: orgs.a, parentId: callId, metadata: { kind: 'line', entryId: before[0] } }), 201);
+        await ok(post('ownerA', '/agent-db/pbx/calls', { id: randomUUID(), organisationId: orgs.a, parentId: callId, metadata: { kind: 'line', entryId: before[0], extensionId: sales } }), 201);
         await ok(post('ownerA', `/agent-db/pbx/calls/${callId}/end`, { reason: 'caller_hangup', answered: true }));
 
         const after = await plan();
@@ -949,6 +951,38 @@ describe('phone system directory API', () => {
         await ok(patch('ownerA', `/directory/extensions/${sales}`, { type: 'ring_all', params: { order: null } }));
         if (saved === undefined) delete process.env.PBX_RELEASE;
         else process.env.PBX_RELEASE = saved;
+      }
+    });
+
+    test('with a presence store, the order comes from it, and is the members\' own when it cannot say', async () => {
+      const saved = { release: process.env.PBX_RELEASE, store: process.env.PRESENCE_STORE_URL };
+      const standIn = await presenceStandIn();
+      process.env.PBX_RELEASE = '2';
+      const sales = made.sales.extension.id;
+      const order = async () => (await resolve({ kind: 'extension', organisationId: orgs.a, extensionId: sales, callerId: '+447700900123' }))
+        .ring.steps.map((step) => step.memberEntryIds[0]);
+      try {
+        await ok(patch('ownerA', `/directory/extensions/${sales}`, { type: 'hunt', params: { order: 'fixed' } }));
+        const own = await order();
+        expect(own.length).toBeGreaterThan(1);
+        await ok(patch('ownerA', `/directory/extensions/${sales}`, { params: { order: 'round_robin' } }));
+        process.env.PRESENCE_STORE_URL = standIn.url;
+        expect(await order()).toEqual(own);
+        expect((await ok(get('ownerA', `/directory/extensions/${sales}/status`)))).toMatchObject({ status: 'unknown', reason: 'presence_not_known' });
+
+        standIn.fill(orgs.a, { busy: [`e:${own[1]}`], took: { [sales]: `${Date.now()} ${own[0]}` } });
+        expect(await order()).toEqual([...own.slice(1), own[0]]);
+        expect((await ok(get('ownerA', `/directory/extensions/${sales}/status`))).members.busy).toBe(1);
+        await ok(patch('ownerA', `/directory/extensions/${sales}`, { params: { order: 'longest_idle' } }));
+        expect((await order()).at(-1)).toBe(own[1]);
+      } finally {
+        await ok(patch('ownerA', `/directory/extensions/${sales}`, { type: 'ring_all', params: { order: null } }));
+        for (const [name, value] of [['PBX_RELEASE', saved.release], ['PRESENCE_STORE_URL', saved.store]]) {
+          if (value === undefined) delete process.env[name];
+          else process.env[name] = value;
+        }
+        closePresenceStore();
+        await standIn.close();
       }
     });
 

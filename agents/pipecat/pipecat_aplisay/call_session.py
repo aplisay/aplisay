@@ -2563,6 +2563,9 @@ class CallSession:
         legacy_bridged = (op == "bridged")
         if op == "bridged":
             op = "blind"
+        if op == "consultative":
+            # Set on every consult, so a later one does not keep an earlier value.
+            self._consult_feedback = _parse_bool_flag(args.get("consultFeedback"))
 
         # WebRTC origin: a browser caller has no SIP leg, so there's nothing for
         # a gateway to REFER or bridge natively. Both blind and consultative
@@ -3170,14 +3173,6 @@ class CallSession:
         if not args.get("number"):
             return self._transfer_failed("transfer requires a destination number")
 
-        # Preconfigured on B's transfer tool (eval: from=__EVAL_CONSULT_FEEDBACK__).
-        # Controls whether a rejected consult shares the target's detailed reason
-        # with the parent agent (see _builtin_consult_reject). May arrive as a
-        # bool or a string, so normalise (bool("false") would be truthy).
-        _cf = args.get("consultFeedback")
-        self._consult_feedback = _cf is True or (
-            isinstance(_cf, str) and _cf.strip().lower() == "true"
-        )
         logger.info(f"webrtc consult initiated (consultFeedback={self._consult_feedback})")
 
         self.transfer_state = TransferState("dialling", "Dialling transfer target...")
@@ -3526,11 +3521,11 @@ def _builtin_consult_reject(consult_session: CallSession):
 
     When fired by the consult bot, this:
 
-      1. Closes the consult leg via the standard ``shutdown`` path
+      1. Sets the parent CallSession's transfer_state to ``rejected``
+         with the supplied reason (matches LiveKit's
+         ``rejectConsultativeTransfer``).
+      2. Closes the consult leg via the standard ``shutdown`` path
          (gateway-specific BYE / DELETE / room cleanup).
-      2. Sets the parent CallSession's transfer_state to ``rejected``
-         with the supplied reason (matches LiveKit
-         transfer-handler.ts:1183).
 
     The reason text becomes the description that ``transfer_status``
     returns to the parent agent — must be informative per the
@@ -3547,20 +3542,22 @@ def _builtin_consult_reject(consult_session: CallSession):
         reason = args.get("reason") or "Transfer declined"
         if parent is None:
             return {"error": "consult session has no parent", "status": "FAILED"}
-        try:
-            await consult_session.gateway_session.shutdown()
-        except Exception as e:  # noqa: BLE001
-            logger.warning(f"consult reject: shutdown raised (continuing): {e}")
         # Only share the target's detailed reason with the parent agent when
         # consultFeedback was set on the transfer; otherwise a generic failure.
         # Mirrors livekit transfer-handler.ts:1181-1185.
         share_feedback = bool(getattr(parent, "_consult_feedback", False))
         description = reason if share_feedback else "Transfer failed"
+        # Before the shutdown: once the leg ends, the worker's clean-up gives a
+        # consult with no outcome a general one, and a second consult may start.
         parent.transfer_state = TransferState("rejected", description)
         logger.info(
             f"consult reject_transfer fired; parent state=rejected "
             f"(consultFeedback={share_feedback}, shared={description!r})"
         )
+        try:
+            await consult_session.gateway_session.shutdown()
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"consult reject: shutdown raised (continuing): {e}")
         return {
             "success": True,
             "status": "OK",

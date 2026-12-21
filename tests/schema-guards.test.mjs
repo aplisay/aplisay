@@ -2,24 +2,34 @@
  * The schema steps that wait for upgrade-db, and what the boot decides from
  * the tables and columns it finds. lib/database.js applies it.
  */
-import { GUARDED_STEPS, guardedTables, missingParts, stepOff, stepReady, presentAttributes } from '../lib/schema-guards.js';
+import { GUARDED_STEPS, guardedIndexes, guardedTables, missingParts, stepOff, stepReady, presentAttributes } from '../lib/schema-guards.js';
 
-/** The rows an upgraded database gives for every guarded table and column. */
+/** The rows an upgraded database gives for every guarded table, column and index. */
 function upgradedRows() {
   return Object.values(GUARDED_STEPS).flatMap((step) => [
     ...step.tables.map((table) => ({ table_name: table, column_name: 'id' })),
     ...Object.entries(step.columns).flatMap(([table, names]) => names.map((name) => ({ table_name: table, column_name: name }))),
     ...Object.entries(step.nullable || {}).flatMap(([table, names]) => names.map((name) => ({ table_name: table, column_name: name, not_null: false }))),
+    ...(step.indexes || []).map((name) => ({ index_name: name })),
   ]);
 }
 
 describe('guarded schema steps', () => {
-  test('registrar HA1, the phone system, brands, phone provisioning, the outbound policy, call redaction, the extension charge, phone resync, emergency records, transcript speakers, edit versions, phone line alarms, trunk owners, app phones, person status, the change feed and what an outside number rings for, in version order', () => {
+  test('registrar HA1, the phone system, brands, phone provisioning, the outbound policy, call redaction, the extension charge, phone resync, emergency records, transcript speakers, edit versions, phone line alarms, trunk owners, app phones, person status, the change feed, the hunt order facts and what an outside number rings for, in version order', () => {
     expect(Object.entries(GUARDED_STEPS).map(([name, step]) => [name, step.version]))
-      .toEqual([['registrarHA1', 72], ['phoneSystem', 73], ['brands', 74], ['phoneProvisioning', 76], ['outboundPolicy', 77], ['callRedaction', 78], ['extensionCharge', 79], ['phoneResync', 80], ['emergencyRecords', 81], ['transcriptSpeaker', 82], ['editVersions', 84], ['pbxLockouts', 85], ['trunkOwner', 86], ['appDevices', 87], ['personStatus', 88], ['appChanges', 89], ['phoneRingsFor', 90]]);
+      .toEqual([['registrarHA1', 72], ['phoneSystem', 73], ['brands', 74], ['phoneProvisioning', 76], ['outboundPolicy', 77], ['callRedaction', 78], ['extensionCharge', 79], ['phoneResync', 80], ['emergencyRecords', 81], ['transcriptSpeaker', 82], ['editVersions', 84], ['pbxLockouts', 85], ['trunkOwner', 86], ['appDevices', 87], ['personStatus', 88], ['appChanges', 89], ['huntFacts', 90], ['phoneRingsFor', 91]]);
   });
 
-  test('a schema 89 database lacks only what an outside number rings for', () => {
+  test('a schema 89 database, or one whose index build was cut short, lacks only the hunt order facts step', () => {
+    const others = Object.keys(GUARDED_STEPS).filter((name) => name !== 'huntFacts');
+    const none = upgradedRows().filter((row) => !row.index_name);
+    for (const step of others) expect(missingParts(step, none)).toEqual([]);
+    expect(missingParts('huntFacts', none)).toEqual(guardedIndexes());
+    const oneShort = upgradedRows().filter((row) => row.index_name !== 'calls_open');
+    expect(missingParts('huntFacts', oneShort)).toEqual(['calls_open']);
+  });
+
+  test('a schema 90 database lacks only what an outside number rings for', () => {
     const rows = upgradedRows().filter((row) => !(row.table_name === 'phones' && row.column_name === 'rings_for'));
     for (const step of Object.keys(GUARDED_STEPS).filter((name) => name !== 'phoneRingsFor')) expect(missingParts(step, rows)).toEqual([]);
     expect(missingParts('phoneRingsFor', rows)).toEqual(['phones.rings_for']);
