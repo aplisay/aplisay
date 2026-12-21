@@ -392,7 +392,7 @@ The app on a handset says when the phone's own do not disturb would keep our rin
 - **An agent** is told by `mobileDoNotDisturb` and `mobileOnAnotherCall` ([Whether people are free](#whether-people-are-free)).
 - **Colleagues** are told by `mobileDnd` in the people list of a phone client.
 - **Do not disturb needs every handset** paired for the person to say so, as any other one still rings aloud. A handset that cannot tell counts as one that does not say so. Another call needs one.
-- **It runs out.** Do not disturb is believed for 2 hours and another call for 10 minutes, unless the handset says it again. With the app closed nothing is said between rings.
+- **It runs out.** Do not disturb is believed for 2 hours and another call for 10 minutes, unless the handset says it again. The app repeats it while it is so, but a phone may hold that back while the app is closed, so what is known between rings can be old.
 - **It needs the presence store** ([The presence store](#the-presence-store)). Without one, or when the store cannot say, the fields are left out. They are left out too when the organisation hides busy status.
 - **Shared extensions do not count it.** `members` and the order of a hunt group are the same with it.
 
