@@ -426,7 +426,7 @@ appedge holds a request open to `POST /agent-db/pbx/app/changes` for what it mus
 | Change | Written when |
 |---|---|
 | `{ "kind": "device_removed", "device" }` | A handset is removed, or stops for good after a directory write. Also a browser phone, by its phone id, when it is removed or rings first for someone else |
-| `{ "kind": "person_removed", "person" }` | The person's entry loses its login; their login is no longer active or moves to another organisation; their organisation loses the phone system or is deactivated. Only people a browser or app phone rings for first, but for a login that stops |
+| `{ "kind": "person_removed", "person" }` | The person's entry loses its login, or is linked to another login (a first login is not a removal); their login is no longer active or moves to another organisation; their organisation loses the phone system or is deactivated. Only people a browser or app phone rings for first, but for a login that stops |
 | `{ "kind": "lines", "person" }` | After any directory write that changes something: for each person a browser or app phone rings for first. appedge then asks for their profile again |
 | `{ "kind": "status", "person", "status" }` | The person sets their status. `status` is the one in force |
 
