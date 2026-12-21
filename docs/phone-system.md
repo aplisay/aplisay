@@ -18,7 +18,7 @@ Not here yet: the service that carries the calls, phone provisioning, queues, ag
 | Switch | Where | What it does |
 |---|---|---|
 | The `phoneSystem` capability | `PUT /organisations/{id}/capabilities` with `{ "capabilities": ["phoneSystem"] }`. Needs `organisation:setCapabilities`: a platform operator for any organisation, or a brand's service key for the organisations of its brand. A new organisation starts with its brand's defaults (see below) | Switches the phone system on for one organisation. Without it every phone system request answers 403 with code `phone_system_disabled` |
-| `PBX_RELEASE` | An environment variable of the API server | Which extension types and phone kinds the deployment accepts. Unset means `1`: types `connection` and `ring_all`, phones `deskphone` and `external`. `1c` adds types `hunt` and `forward`, opening hours, and where a call goes (see [Hunt groups, forwards and opening hours](#hunt-groups-forwards-and-opening-hours)). `2` adds type `agent`, agents as destinations and whether people are free. `2b` adds phones of kind `browser` (see [Browser phones](#browser-phones)). `2c` adds phones of kind `app` (see [App phones](#app-phones)). `3` adds do-not-ring rules on phones (see [Do-not-ring rules](#do-not-ring-rules)). `GET /me` gives what is accepted, in `phoneSystemRelease` |
+| `PBX_RELEASE` | An environment variable of the API server | Which extension types and phone kinds the deployment accepts. Unset means `1`: types `connection` and `ring_all`, phones `deskphone` and `external`. `1c` adds types `hunt` and `forward`, opening hours, and where a call goes (see [Hunt groups, forwards and opening hours](#hunt-groups-forwards-and-opening-hours)). `2` adds type `agent`, agents as destinations and whether people are free. `2b` adds phones of kind `browser` (see [Browser phones](#browser-phones)). `2c` adds phones of kind `app` (see [App phones](#app-phones)). `3` adds do-not-ring rules on phones (see [Do-not-ring rules](#do-not-ring-rules)) and the choice of extensions an outside number rings for (see [What an outside number rings for](#what-an-outside-number-rings-for)). `GET /me` gives what is accepted, in `phoneSystemRelease` |
 
 A second capability, `phoneRedirect`, lets an organisation's desk phones be bound in the vendor's redirect service (see [phone-provisioning.md](phone-provisioning.md)). Only a platform operator gives or takes it.
 
@@ -140,6 +140,33 @@ Each call works the rules out when it starts. A phone a rule stops is left out o
 curl -X POST "$API/phones/$HOME_PHONE/rules" -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
   -d '{ "appliesTo": "shared", "schedule": { "timezone": "Europe/London", "windows": [{ "days": [1,2,3,4,5], "from": "18:00", "to": "08:00" }] } }'
 ```
+
+## What an outside number rings for
+
+An outside number, such as a mobile or a home phone, rings for one person. `ringsFor` says for which of their extensions. Set it with `POST /phones` or `PATCH /phones/{phoneId}`:
+
+- `"owned"`, the default: the person's own extension.
+- A list of up to 50 extension ids: exactly those extensions. The person's own extension rings the phone only if it is in the list. Each must be one the person owns or is a member of, and of a type that rings phones.
+
+```shell
+# A mobile that rings for the person's own extension and for Sales
+curl -X PATCH "$API/phones/$MOBILE" -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+  -d "{ \"ringsFor\": [\"$OWN_EXTENSION_ID\", \"$SALES_EXTENSION_ID\"] }"
+```
+
+`ringDelay`, `shows` and `keyToAnswer` are settings of the phone, and apply to every extension it rings for. Do-not-ring rules apply after `ringsFor`. When `ringsFor` stops the phone ringing for a call, the plan's `skipped` list has the phone with the reason `mobile_not_for_shared`.
+
+When the person leaves an extension in the list, or the extension or the person is removed, the extension is taken off the list in the same write. It does not come back if the person joins the extension again. If that leaves the list empty, the phone rings for no calls until `ringsFor` is set again.
+
+A list needs `PBX_RELEASE=3` or later, and answers 409 `feature_not_available` before it. It also needs the schema 90 upgrade and then a restart of the API server. Until both are done a list is refused with 503 `rings_for_not_ready`, and every outside number shows `"owned"`.
+
+| Code | Why |
+|---|---|
+| 400 `invalid_rings_for` | Not `"owned"` or a list of 1 to 50 extension ids |
+| 400 `rings_for_extension_not_found` | An id is not an extension of the organisation |
+| 400 `rings_for_not_ringing` | An extension in the list does not ring phones, such as one through a connection |
+| 400 `rings_for_not_member` | The person does not own an extension in the list and is not a member of it |
+| 400 `rings_for_external_only` | The phone is not an outside number |
 
 ## Changing several things at once
 
@@ -410,7 +437,7 @@ The routes under `/agent-db/pbx/app` are under the same path too, but take apped
 
 **An agent's transfer target (`agentTarget`).** `target` is the value the agent's transfer builtin worked out, from a static setting or from metadata, never from the model. `ext:<number>` rings that extension of the organisation, of any type. `line:<number>` rings that one line. Digits that are the number of a live extension (any type but `connection`) ring it too. Any other digits are an outside number, judged by the organisation's outbound policy and by the agent's own `outboundCallFilter`, which can only narrow it. 999, 112, the emergency stand-in and short codes are refused with `target_not_allowed`, whichever form they come in. Other refusals: `agent_not_available` (the instance is not the organisation's, or its agent is gone), `phone_system_disabled`, `extension_not_found`, `invalid_target`, `too_many_hops`, `target_held_inside` (a number the platform holds, with `PBX_HELD_NUMBERS_STAY_INSIDE` set: not yet followed for a transfer), and the outbound rules' own code, with their decision in `authorisation`.
 
-The plan applies what the directory knows: members, phones, lines, do-not-ring rules, and that an outside number rings only for its own person's own extension. It does not know whether a phone is busy or connected. Call control filters the legs by that.
+The plan applies what the directory knows: members, phones, lines, do-not-ring rules, and the extensions an outside number rings for. It does not know whether a phone is busy or connected. Call control filters the legs by that.
 
 An outside leg of a ring step, such as a person's mobile, has two numbers. `presentNumber` is the number to show: the caller's for a call in from outside, unless the phone is set to show the extension's. `fallbackPresentNumber` is the extension's own number: call control asks the outbound authorisation about that one, and shows it if the carrier refuses the caller's. An extension with no number to show has no number of its own. For a call that came in on a number (`kind: "number"`), the plan then gives the number the call came in on, in both places where it would give the extension's. For any other call to such an extension, `fallbackPresentNumber` is null.
 

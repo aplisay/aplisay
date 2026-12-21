@@ -34,6 +34,7 @@ describe('phoneSystemRelease', () => {
       phoneKinds: ['deskphone', 'external'],
       openingHours: false,
       phoneRules: false,
+      ringsFor: false,
     });
   });
 

@@ -14,12 +14,18 @@ function upgradedRows() {
 }
 
 describe('guarded schema steps', () => {
-  test('registrar HA1, the phone system, brands, phone provisioning, the outbound policy, call redaction, the extension charge, phone resync, emergency records, transcript speakers, edit versions, phone line alarms, trunk owners, app phones, person status and the change feed, in version order', () => {
+  test('registrar HA1, the phone system, brands, phone provisioning, the outbound policy, call redaction, the extension charge, phone resync, emergency records, transcript speakers, edit versions, phone line alarms, trunk owners, app phones, person status, the change feed and what an outside number rings for, in version order', () => {
     expect(Object.entries(GUARDED_STEPS).map(([name, step]) => [name, step.version]))
-      .toEqual([['registrarHA1', 72], ['phoneSystem', 73], ['brands', 74], ['phoneProvisioning', 76], ['outboundPolicy', 77], ['callRedaction', 78], ['extensionCharge', 79], ['phoneResync', 80], ['emergencyRecords', 81], ['transcriptSpeaker', 82], ['editVersions', 84], ['pbxLockouts', 85], ['trunkOwner', 86], ['appDevices', 87], ['personStatus', 88], ['appChanges', 89]]);
+      .toEqual([['registrarHA1', 72], ['phoneSystem', 73], ['brands', 74], ['phoneProvisioning', 76], ['outboundPolicy', 77], ['callRedaction', 78], ['extensionCharge', 79], ['phoneResync', 80], ['emergencyRecords', 81], ['transcriptSpeaker', 82], ['editVersions', 84], ['pbxLockouts', 85], ['trunkOwner', 86], ['appDevices', 87], ['personStatus', 88], ['appChanges', 89], ['phoneRingsFor', 90]]);
   });
 
-  test('a schema 88 database lacks only the change feed step', () => {
+  test('a schema 89 database lacks only what an outside number rings for', () => {
+    const rows = upgradedRows().filter((row) => !(row.table_name === 'phones' && row.column_name === 'rings_for'));
+    for (const step of Object.keys(GUARDED_STEPS).filter((name) => name !== 'phoneRingsFor')) expect(missingParts(step, rows)).toEqual([]);
+    expect(missingParts('phoneRingsFor', rows)).toEqual(['phones.rings_for']);
+  });
+
+  test('a schema 88 database lacks the change feed step', () => {
     const rows = upgradedRows().filter((row) => row.table_name !== 'app_changes');
     for (const step of Object.keys(GUARDED_STEPS).filter((name) => name !== 'appChanges')) expect(missingParts(step, rows)).toEqual([]);
     expect(missingParts('appChanges', rows)).toEqual(['app_changes']);

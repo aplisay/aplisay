@@ -7,14 +7,15 @@
  */
 import { buildRingPlan, agentStep, MAX_HOPS } from '../lib/pbx/ring-plan.js';
 import { extensionStatus, findExtension } from '../lib/pbx/extension-status.js';
-import { indexSnapshot, linesInput, shownNumber } from '../lib/pbx/snapshot.js';
+import { ringsNow } from '../lib/pbx/rings-now.js';
+import { indexSnapshot, linesInput, shownNumber, externalRingsFor } from '../lib/pbx/snapshot.js';
 import { workOutLines } from '../lib/pbx/lines.js';
 import { scheduleInForce, localDayAndMinute, localDate, dayBefore } from '../lib/pbx/schedule.js';
 import { displayNumber, canonicalDialled, plusE164 } from '../lib/pbx/numbers.js';
 import { validateExtensionParams, effectiveParams, MAX_CLOSED_DATES } from '../lib/pbx/extension-params.js';
 import {
   pbxRelease, releasedExtensionTypes, releasedDestinationKinds, releasedPhoneKinds,
-  openingHoursReleased, huntSettingsReleased, phoneRulesReleased, queueSettingsReleased, busyStatusReleased, agentsKept,
+  openingHoursReleased, huntSettingsReleased, phoneRulesReleased, ringsForReleased, queueSettingsReleased, busyStatusReleased, agentsKept,
 } from '../lib/pbx/release.js';
 import { hasCapability, validateCapabilities } from '../lib/capabilities.js';
 import { stepOff } from '../lib/schema-guards.js';
@@ -365,6 +366,94 @@ describe('mobiles', () => {
     expect(skippedFor(result, 'p-priya-mobile')).toEqual([{ entryId: 'e-priya', phoneId: 'p-priya-mobile', reason: 'mobile_not_for_shared' }]);
     // It still rings for her own extension.
     expect(legFor(plan(s, toExtension('x-101')), 'p-priya-mobile')).toMatchObject({ kind: 'external', delaySeconds: 0 });
+  });
+});
+
+describe('an outside number that rings for chosen extensions', () => {
+  const ringingFor = (ringsFor, edit = () => {}) => {
+    const s = baseSnapshot();
+    s.phones.find((p) => p.id === 'p-rob-mobile').ringsFor = ringsFor;
+    edit(s);
+    return s;
+  };
+
+  test('it rings for a shared extension it lists, with its own delay and key setting', () => {
+    const result = plan(ringingFor(['x-200']), toExtension('x-200'));
+    expect(legFor(result, 'p-rob-mobile')).toMatchObject({
+      kind: 'external', entryId: 'e-rob', number: '+447700900310', delaySeconds: 15, keyToAnswer: true,
+      presentNumber: CALLER, fallbackPresentNumber: '+442079460810', outside: true,
+    });
+    expect(skippedFor(result, 'p-rob-mobile')).toEqual([]);
+  });
+
+  test('set to show the extension, it shows the shared extension\'s number', () => {
+    const s = ringingFor(['x-200'], (snap) => { snap.phones.find((p) => p.id === 'p-rob-mobile').shows = 'extension'; });
+    expect(legFor(plan(s, toExtension('x-200')), 'p-rob-mobile').presentNumber).toBe('+442079460810');
+  });
+
+  test('its person\'s own extension rings it only when listed', () => {
+    const own = plan(ringingFor(['x-200']), toExtension('x-100'));
+    expect(legFor(own, 'p-rob-mobile')).toBeUndefined();
+    expect(skippedFor(own, 'p-rob-mobile')).toEqual([{ entryId: 'e-rob', phoneId: 'p-rob-mobile', reason: 'mobile_not_for_shared' }]);
+    const both = ringingFor(['x-100', 'x-200']);
+    expect(legFor(plan(both, toExtension('x-100')), 'p-rob-mobile')).toMatchObject({ kind: 'external', delaySeconds: 15 });
+    expect(legFor(plan(both, toExtension('x-200')), 'p-rob-mobile')).toMatchObject({ kind: 'external', delaySeconds: 15 });
+  });
+
+  test('a listed extension the person has left, that is gone, or that does not ring phones is left out', () => {
+    // Rob is not a member of Support 210; 260 is a forward; x-gone is not in the snapshot.
+    const s = ringingFor(['x-210', 'x-260', 'x-gone', 'x-200']);
+    const index = build(s);
+    expect(externalRingsFor(index, index.phones.get('p-rob-mobile'))).toEqual(['x-200']);
+    expect(legFor(plan(s, toExtension('x-210')), 'p-rob-mobile')).toBeUndefined();
+    expect(plan(s, toExtension('x-260')).action).toBe('forward');
+    // Taken off Sales, the phone no longer rings for it.
+    const left = ringingFor(['x-200'], (snap) => { snap.members = snap.members.filter((m) => !(m.extensionId === 'x-200' && m.entryId === 'e-rob')); });
+    const leftIndex = build(left);
+    expect(externalRingsFor(leftIndex, leftIndex.phones.get('p-rob-mobile'))).toEqual([]);
+    expect(legFor(plan(left, toExtension('x-200')), 'p-rob-mobile')).toBeUndefined();
+  });
+
+  test('without a list it is "owned", and a phone with no live person rings for nothing', () => {
+    const index = build(baseSnapshot());
+    expect(externalRingsFor(index, index.phones.get('p-rob-mobile'))).toBe('owned');
+    const orphan = build(ringingFor(['x-200'], (snap) => { snap.phonePeople = snap.phonePeople.filter((p) => p.phoneId !== 'p-rob-mobile'); }));
+    expect(externalRingsFor(orphan, orphan.phones.get('p-rob-mobile'))).toEqual([]);
+  });
+
+  test('a do-not-ring rule still applies after it', () => {
+    const s = ringingFor(['x-100', 'x-200'], (snap) => {
+      snap.rules = [{ phoneId: 'p-rob-mobile', appliesTo: 'shared', extensionIds: null, schedule: { always: true }, action: 'do_not_ring', enabled: true }];
+    });
+    const sales = plan(s, toExtension('x-200'));
+    expect(legFor(sales, 'p-rob-mobile')).toBeUndefined();
+    expect(skippedFor(sales, 'p-rob-mobile')).toEqual([{ entryId: 'e-rob', phoneId: 'p-rob-mobile', reason: 'do_not_ring' }]);
+    expect(legFor(plan(s, toExtension('x-100')), 'p-rob-mobile')).toBeDefined();
+  });
+
+  test('in a hunt group it rings in its person\'s step', () => {
+    const s = ringingFor(['x-200'], (snap) => { ext(snap, 'x-200').type = 'hunt'; });
+    const result = plan(s, toExtension('x-200'));
+    const step = result.ring.steps.find((x) => x.memberEntryIds.includes('e-rob'));
+    expect(step.legs.map((leg) => leg.phoneId)).toEqual(expect.arrayContaining(['p-rob-desk', 'p-rob-mobile']));
+    expect(result.ring.steps.filter((x) => x !== step).flatMap((x) => x.legs).map((leg) => leg.phoneId)).not.toContain('p-rob-mobile');
+  });
+
+  test('what rings now says so, and whether people are free counts it', () => {
+    const own = ringsNow(build(ringingFor(['x-200'])), 'x-100', { at: WED_1930 });
+    expect(own.rings.find((row) => row.phoneId === 'p-rob-mobile')).toMatchObject({ state: 'mobile_not_for_shared' });
+    expect(own.summary).toContain("Rob Parkinson's Rob mobile is not set to ring for this extension.");
+    expect(ringsNow(build(baseSnapshot()), 'x-200', { at: WED_1930 }).summary).toContain("Rob Parkinson's Rob mobile rings only for their own extension.");
+    const sales = ringsNow(build(ringingFor(['x-200'])), 'x-200', { at: WED_1930 });
+    expect(sales.rings.find((row) => row.phoneId === 'p-rob-mobile')).toMatchObject({ state: 'rings', number: '+447700900310', afterSeconds: 15 });
+
+    // Ellie's one desk phone is not registered. Her mobile, set to ring for Sales, makes her free for Sales only.
+    const ellie = baseSnapshot();
+    ellie.phones.push({ id: 'p-ellie-mobile', kind: 'external', label: 'Ellie mobile', capacity: 0, number: '+447700900312', ringDelay: 0, shows: 'caller', keyToAnswer: true, ringsFor: ['x-200'] });
+    ellie.phonePeople.push({ phoneId: 'p-ellie-mobile', entryId: 'e-ellie', position: 1 });
+    const index = build(ellie);
+    expect(extensionStatus(index, 'x-200', { phones: new Set(['p-priya-desk']) }).members).toEqual({ free: 2, ringing: 0, busy: 1, doNotDisturb: 0, unreachable: 0 });
+    expect(extensionStatus(index, 'x-102').status).toBe('unreachable');
   });
 });
 
@@ -1225,6 +1314,10 @@ describe('releases', () => {
     expect(sorted(releasedExtensionTypes(release))).toEqual(sorted(types));
     expect(sorted(releasedDestinationKinds(release))).toEqual(sorted(destinations));
     expect(sorted(releasedPhoneKinds(release))).toEqual(sorted(phoneKinds));
+  });
+
+  test('an outside number rings for chosen extensions from release 3', () => {
+    expect(['1', '1c', '2', '2b', '2c', '3', '4'].map((release) => ringsForReleased(release))).toEqual([false, false, false, false, false, true, true]);
   });
 
   test('2b is 2 with browser phones', () => {

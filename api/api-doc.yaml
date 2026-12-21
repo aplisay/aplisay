@@ -4069,6 +4069,15 @@ components:
         ringDelay: { type: integer, nullable: true }
         shows: { type: string, nullable: true, enum: [caller, extension] }
         keyToAnswer: { type: boolean, nullable: true }
+        ringsFor:
+          nullable: true
+          description: >-
+            Outside number only, else null. `"owned"`: it rings for its person's own extension. Otherwise the
+            list of extension ids it rings for, leaving out any its person no longer owns or is a member of. An
+            empty list rings for no extension.
+          oneOf:
+            - { type: string, enum: [owned] }
+            - { type: array, items: { type: string, format: uuid } }
         addedBy: { type: string, nullable: true }
         createdAt: { type: string, format: date-time }
     AppDevice:
@@ -4092,6 +4101,14 @@ components:
         ringDelay: { type: integer, minimum: 0, maximum: 60, description: "Outside number. Seconds before it starts to ring." }
         shows: { type: string, enum: [caller, extension], description: "Outside number. Which number it sees for a call." }
         keyToAnswer: { type: boolean, description: "Outside number. Whether a key press is needed to take the call." }
+        ringsFor:
+          description: >-
+            Outside number. `"owned"`, the default: it rings for its person's own extension. Or a list of 1 to 50
+            extension ids: it rings for exactly those, and the person's own only if it is listed. Each must be an
+            extension that rings phones and that the person owns or is a member of. A bad value is refused with 400,
+            naming `ringsFor` in `field`: `invalid_rings_for`, `rings_for_extension_not_found`, `rings_for_not_ringing`,
+            `rings_for_not_member`, or `rings_for_external_only` on another kind of phone. A list needs `PBX_RELEASE=3`
+            (409 `feature_not_available`) and the schema 90 upgrade (503 `rings_for_not_ready`).
         lineLimit: { type: integer, minimum: 1, nullable: true, description: "Desk phone, on update, platform operators only. Fewer lines than the model takes. Null removes the limit." }
         people:
           type: array
@@ -4483,6 +4500,8 @@ components:
               description: "The kinds a `before`, `noAnswer` or `outOfHours` destination may have. Empty when none may be set."
             phoneKinds: { type: array, items: { type: string } }
             openingHours: { type: boolean, description: "Whether `params.openingHours` may be set." }
+            phoneRules: { type: boolean, description: "Whether phones take do-not-ring rules." }
+            ringsFor: { type: boolean, description: "Whether an outside number may ring for a list of extensions." }
         role: { type: string, nullable: true }
         status: { type: string, nullable: true }
         permissions: { type: object, additionalProperties: { type: array, items: { type: string } } }
