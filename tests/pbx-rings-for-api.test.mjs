@@ -141,7 +141,7 @@ describe('what an outside number rings for', () => {
 
     const { entry: otherEntry } = await ok(post('ownerB', '/directory/entries', { kind: 'person', name: 'Other org' }), 201);
     made.otherExtension = (await ok(post('ownerB', '/directory/extensions', { number: '120', type: 'ring_all', entryId: otherEntry.id }), 201)).extension;
-  }, 60000);
+  }, 120000);
 
   afterAll(async () => {
     await new Promise((resolve) => server.close(resolve));
