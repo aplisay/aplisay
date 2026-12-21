@@ -301,6 +301,15 @@ describe('do-not-ring rules on a phone', () => {
       expect(await asked({ ...byId, fromPhone: made.priyaDesk.id })).toMatchObject({ action: 'refuse', reason: 'line_not_found' });
     });
 
+    test('to a person by id, and to speak to them first', async () => {
+      const from = { fromEndpoint: await usernameOf(made.robDesk, '130'), callerId: '+447700900123' };
+      const plan = await asked({ ...from, target: `person:${made.priya.entry.id.toUpperCase()}` });
+      expect(ringing(plan)).toEqual(['Priya desk']);
+      expect(plan.caller.number).toBe('+447700900123');
+      expect((await asked({ ...from, target: `person:${made.priya.entry.id}`, consult: true })).caller).toMatchObject({ number: '130', internal: true });
+      expect(await asked({ ...from, target: 'person:priya' })).toMatchObject({ action: 'refuse', reason: 'invalid_target' });
+    });
+
     test('to an outside number is an outside plan from that line', async () => {
       const plan = await asked({ fromEndpoint: await usernameOf(made.robDesk, '130'), target: '07700900456', callerId: '+447700900123' });
       expect(plan).toMatchObject({ action: 'outside', outside: { number: '+447700900456', presentNumber: '+447700900123' } });

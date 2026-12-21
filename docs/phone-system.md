@@ -524,7 +524,7 @@ A phone system call is one `calls` row with no agent, model name `telephony:pbx-
 
 ### A person's transfer
 
-`request.kind = "transfer"` asks where a person sends the call they are on: a desk phone's transfer, or a browser phone's. The request names the line the call is on, by its SIP username (`fromEndpoint`) or by the ids of the line and its phone (`fromLine` and `fromPhone`), which are used when the username is not given or not known. Unlike `dialled`, the ids are taken for a phone of any kind: call control reads them from the leg it holds, not from a client. The request also gives `target`, the digits the person gave or `ext:<number>`, with `callerId`, the number of the party being transferred, `calledNumber` when the call came in on one of the organisation's numbers, and `hop`. The organisation is the line's.
+`request.kind = "transfer"` asks where a person sends the call they are on: a desk phone's transfer, or a browser phone's. The request names the line the call is on, by its SIP username (`fromEndpoint`) or by the ids of the line and its phone (`fromLine` and `fromPhone`), which are used when the username is not given or not known. Unlike `dialled`, the ids are taken for a phone of any kind: call control reads them from the leg it holds, not from a client. The request also gives `target`, the digits the person gave, `ext:<number>`, or `person:<id>` for a directory entry they picked, with `callerId`, the number of the party being transferred, `calledNumber` when the call came in on one of the organisation's numbers, and `hop`. The organisation is the line's.
 
 | Target | Plan |
 |---|---|
@@ -532,9 +532,11 @@ A phone system call is one `calls` row with no agent, model name `telephony:pbx-
 | An agent extension | The agent plan |
 | An outside number | `action: "outside"`, as for digits dialled on that line: `outside.number`, `outside.presentNumber` the transferred party's number (the line's own when there is none), and `outside.fallbackPresentNumber` the line's own number. Call control must still ask `outbound-authorisation` from that line |
 
+With `consult: true` the person speaks to the target before the transfer. The target is then called by the line, as if its digits had been dialled there: an extension's phones show the person, and an outside number is shown the line's own number.
+
 Every plan for a transfer carries `transfer.by`: the line, the phone, the line's extension and its label, so the call record can say who sent the call on.
 
-Refusals: `feature_not_available` before `PBX_RELEASE=3`; `line_not_found`; `target_not_allowed` for 999, 112, the emergency stand-in and short codes; `invalid_target` for a form it does not take, `line:` among them; `extension_not_found` for `ext:` digits that are no extension; and the refusals of a call dialled on the line (`invalid_number`, `no_caller_id`, `phone_system_disabled`).
+Refusals: `feature_not_available` before `PBX_RELEASE=3`; `line_not_found`; `target_not_allowed` for 999, 112, the emergency stand-in and short codes; `invalid_target` for a form it does not take, `line:` among them; `extension_not_found` for `ext:` digits that are no extension, and for a `person:` with none; and the refusals of a call dialled on the line (`invalid_number`, `no_caller_id`, `phone_system_disabled`).
 
 ### A call to a number the platform holds
 
@@ -654,7 +656,7 @@ The seconds transcribed are charged from `transcribedMs` on the end of the call 
 
 ### A call's events
 
-`GET /calls/{callId}/events` gives what happened on a call, oldest first, as `{ events: [{ id, type, at, data }] }`. Call control sends the events (`POST /agent-db/pbx/calls/{callId}/events`), on the call's own id. Its `RECORDS.md` lists the types and their meaning. They include each phone or number that rang (`leg_rang`), which one answered (`leg_answered`), each that rang and did not take the call and why (`leg_not_answered`), a leg the plan left out and why (`leg_skipped`), a refusal (`refused`), hold, a transfer from a person's phone (`transferred`, or `transfer_failed` and why), and the recording. A person's attended transfer joins the other parties of the phone's two calls: one call goes on, the other ends, and both have the event, each naming the other by its call id.
+`GET /calls/{callId}/events` gives what happened on a call, oldest first, as `{ events: [{ id, type, at, data }] }`. Call control sends the events (`POST /agent-db/pbx/calls/{callId}/events`), on the call's own id. Its `RECORDS.md` lists the types and their meaning. They include each phone or number that rang (`leg_rang`), which one answered (`leg_answered`), each that rang and did not take the call and why (`leg_not_answered`), a leg the plan left out and why (`leg_skipped`), a refusal (`refused`), hold, a transfer from a person's phone (`transferred`, or `transfer_failed` and why), a person speaking to a colleague before one (`consult_started`, and `consult_ended` when they went back), and the recording. A person's attended transfer joins the other parties of the phone's two calls: one call goes on, the other ends, and both have the event, each naming the other by its call id.
 
 `data` shows only these keys, each when call control sent it: `party`, `kind`, `entryId`, `phoneId`, `phoneLabel`, `lineId`, `lineNumber`, `key`, `number`, `presentNumber`, `reason`, `code`, `action`, `tracks`, `try`, `target` (the digits a transfer went to), and `from` and `joined` (the id of a transferring phone's other call). Anything else stored there is not shown: the engine's ids for its legs, call control's id for the plan's leg, and the engine's error text.
 
@@ -695,6 +697,7 @@ Call control sends these facts with the call's writes (`POST /agent-db/pbx/calls
 | `shortCode` | A call out to a short code, and its leg | The code, such as `101`, when it was a call to one of the [short codes](#short-codes) |
 | `kind` | A leg | `line`, `external` (a mobile), `outside` (the leg of a call out), `emergency` |
 | `keyToAnswer`, `keyPressedAt` | A mobile leg | It had to wait for the key, and when the key came |
+| `joinedFrom` | A leg | The id of the call its party was on before, when a person's attended transfer joined the two. The leg has no trunk and is not charged: an outside party's own leg stays on that call, open until it hangs up |
 | `entryId`, `phoneId`, `phoneLabel`, `lineId`, `lineNumber`, `key`, `number` | A leg | The person, phone, line and number it rang |
 | `endReason` | Both | How it ended. On the call: `caller_hangup`, `callee_hangup`, `caller_cancel`, `no_answer`, `busy`, `engine_lost`, `refused:<reason>` or `failed:<what>`. On a leg: `hangup`, or why it did not take the call |
 | `answered` | Both | On the call, true when it was joined to a leg. On a leg, true for the leg that took the call |

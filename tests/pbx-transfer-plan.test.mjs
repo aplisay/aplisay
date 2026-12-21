@@ -109,6 +109,25 @@ describe("a person's transfer", () => {
     expect(transfer('0207946', { form: 'ext' })).toMatchObject({ action: 'refuse', reason: 'extension_not_found' });
   });
 
+  test('to a person picked from the directory rings their extension', () => {
+    expect(legs(transfer('e-priya', { form: 'person' })).map((leg) => leg.phoneId)).toEqual(['p-priya-desk']);
+    expect(transfer('e-sales', { form: 'person' }).target).toMatchObject({ number: '200' });
+    expect(transfer('e-nobody', { form: 'person' })).toMatchObject({ action: 'refuse', reason: 'extension_not_found' });
+    // The digits of an extension are not a person, nor a person's id digits.
+    expect(transfer('101', { form: 'person' })).toMatchObject({ action: 'refuse', reason: 'extension_not_found' });
+  });
+
+  test('to speak first, the target is called by the person, and shown their number', () => {
+    const plan = transfer('101', { consult: true });
+    expect(plan.caller).toMatchObject({ number: '100', internal: true });
+    expect(legs(plan).map((leg) => leg.phoneId)).toEqual(['p-priya-desk']);
+    expect(legs(transfer('200', { consult: true })).map((leg) => leg.phoneId)).toEqual(['p-priya-desk']);
+    expect(transfer('07700900456', { consult: true }).outside).toEqual({
+      number: '+447700900456', presentNumber: '+442079460820', fallbackPresentNumber: '+442079460820',
+    });
+    expect(transfer('999', { consult: true })).toMatchObject({ action: 'refuse', reason: 'target_not_allowed' });
+  });
+
   test('to an agent extension gives the agent plan', () => {
     const plan = transfer('400');
     expect(plan).toMatchObject({ action: 'agent', agent: { instanceId: 'i-pipe', runtime: 'pipecat' } });
