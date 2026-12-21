@@ -161,7 +161,7 @@ From `PBX_RELEASE=2`, with the organisation's `busyStatusVisible` on (`PUT /orga
 - The directory lookup adds `availability` to a match whose entry has an extension of the phone system: `{ status }` for a person, `{ members: { free, busy, unreachable } }` for a team or service. It is left out if it is not worked out within 500 ms.
 - The agent builtin `extension_status` (Pipecat agents) asks `POST /agent-db/extension-status` with its call's id and an extension number or name. The organisation is the call's. A name that fits more than one extension answers `ambiguous` with up to five `candidates`; none, `not_found`.
 
-Busy is a phone or a person on a live phone system call, from the rows call control writes. Ringing is not known, since call control writes a leg's row only when it answers, so `ringing` is always 0. The answer names no caller and no number but the extension's own.
+Busy is a phone or a person on a live phone system call, from the rows call control writes. A ringing phone is not busy: its person may still answer, or someone else may take the call, so free means only that nobody is known to be busy. The answer names no caller and no number but the extension's own.
 
 ## Dry runs
 

@@ -1416,7 +1416,7 @@ describe("whether an extension's people are free", () => {
     const result = extensionStatus(build(baseSnapshot()), 'x-200', { phones: new Set(['p-priya-desk']) });
     expect(result).toEqual({
       extensionId: 'x-200', number: '200', name: 'Sales', kind: 'shared', queue: null,
-      members: { free: 1, ringing: 0, busy: 1, doNotDisturb: 0, unreachable: 1 },
+      members: { free: 1, busy: 1, doNotDisturb: 0, unreachable: 1 },
     });
   });
 

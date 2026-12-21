@@ -568,3 +568,111 @@ def test_the_extension_status_builtin_asks_for_its_own_calls_organisation(monkey
 
     monkeypatch.setattr(api_client, "extension_status", down)
     assert asyncio.run(session._on_extension_status({"extension": "100"})) == {"status": "unknown", "reason": "not_reachable"}
+
+
+def test_a_prepare_carries_call_controls_end_time(monkeypatch):
+    from datetime import datetime, timezone
+
+    rig = _Rig(monkeypatch)
+    body = rig.post(_prepare(endsAt="2026-12-20T14:00:00.000Z")).json()
+    want = datetime(2026, 12, 20, 14, 0, tzinfo=timezone.utc).timestamp()
+    assert rig.gateway.pending_attaches[body["sessionId"]].kept.deadline == want
+    body = rig.post(_prepare(prepareId="pr-2")).json()
+    assert rig.gateway.pending_attaches[body["sessionId"]].kept.deadline is None
+
+
+def test_an_end_time_that_is_not_a_time_leaves_the_workers_own_limit():
+    from pipecat_aplisay.sip_gateway.kept_session import deadline_from
+
+    assert deadline_from("soon") is None
+    assert deadline_from("") is None and deadline_from(None) is None
+
+
+def test_a_kept_session_takes_call_controls_end_time_as_its_deadline():
+    from types import SimpleNamespace
+
+    from pipecat_aplisay.call_session import CallSession
+
+    gateway_session = SimpleNamespace(kept=KeptCall(call_id="cc-1", session_id="vb-1", deadline=1234.5), call_deadline=None)
+    session = SimpleNamespace(call_deadline=None, parent_session=None, gateway_session=gateway_session)
+    CallSession._start_call_clock(session)
+    assert session.call_deadline == 1234.5 and gateway_session.call_deadline == 1234.5
+
+
+def test_the_first_agent_is_silent_for_the_whole_consult(monkeypatch):
+    from types import SimpleNamespace
+
+    from pipecat.frames.frames import OutputAudioRawFrame, OutputTransportMessageFrame
+
+    from pipecat_aplisay.serializers import DtmfProtobufFrameSerializer
+
+    serializer = DtmfProtobufFrameSerializer()
+    transport = SimpleNamespace(_params=SimpleNamespace(serializer=serializer))
+    cc = _Callctl(monkeypatch, [(None, 202, {"accepted": True, "consultId": "co-1"})])
+    gateway = VoiceblenderSipGateway()
+    session = KeptGatewaySession(
+        transport=transport, session_id="vb-1", leg_id="leg-1",
+        kept=KeptCall(call_id="cc-1", session_id="vb-1"), actions=cc.actions, gateway=gateway,
+    )
+    audio = OutputAudioRawFrame(audio=b"\x00\x01" * 160, sample_rate=16000, num_channels=1)
+
+    async def run():
+        assert await serializer.serialize(audio)
+        await session.transfer(TransferRequest(destination="ext:200", operation="consultative"))
+        assert serializer.output_muted
+        assert await serializer.serialize(audio) == []
+        # Only audio is held back.
+        assert await serializer.serialize(OutputTransportMessageFrame(message={"type": "x"})) != []
+
+    asyncio.run(run())
+
+    # The consult's end, as call control says it, lets the agent talk again.
+    worker._unmute(SimpleNamespace(gateway_session=session))
+    assert not serializer.output_muted
+
+
+def test_a_failed_or_cancelled_consult_unmutes_the_first_agent(monkeypatch):
+    rig = _Rig(monkeypatch)
+    session = _kept_call_session()
+    muted = []
+    session.gateway_session.mute_output = muted.append
+    worker.app.state.live_calls[session.call.id] = session
+
+    def send(events):
+        async def run():
+            transport = httpx.ASGITransport(app=worker.app, client=("127.0.0.1", 5555))
+            async with httpx.AsyncClient(transport=transport, base_url="http://worker") as http:
+                return await http.post("/callctl/v1/events", json={"sessionId": "vb-7", "events": events}, headers=AUTH)
+
+        return asyncio.run(run())
+
+    send([{"id": "c1", "type": "consult.failed", "reason": "no_answer"}])
+    send([{"id": "c2", "type": "consult.cancelled", "reason": "cancelled"}])
+    assert muted == [False, False]
+    del rig
+
+
+def test_a_kept_session_that_cannot_run_leaves_the_call(monkeypatch):
+    cc = _Callctl(monkeypatch, [(None, 200, {"done": True})])
+    kept = KeptCall(call_id="cc-1", session_id="vb-1")
+    session = KeptGatewaySession(transport=object(), session_id="vb-1", leg_id="leg-1", kept=kept, actions=cc.actions)
+
+    class _Failing:
+        gateway_session = session
+        agent = {"prompt": ""}
+        call = api_client.CallRecord(id="call-1", userId="u", organisationId="org-1", instanceId="inst-1", agentId="agent-1", persisted=False)
+
+        async def run(self, *, system_prompt):
+            raise RuntimeError("the model would not start")
+
+    async def no_end(*_a, **_k):
+        return None
+
+    monkeypatch.setattr(api_client, "end_call", no_end)
+    monkeypatch.setattr(worker.app.state, "live_calls", {}, raising=False)
+    asyncio.run(worker._run_session(worker.app, _Failing(), "k"))
+    assert [body["action"] for _, _, _, body in cc.seen] == ["leave"]
+    assert cc.seen[0][3]["reason"] == "start_failed"
+    # Its end then asks call control for nothing more.
+    asyncio.run(session.shutdown())
+    assert len(cc.seen) == 1
