@@ -211,10 +211,23 @@ After an upgrade from a version that stored line passwords, `tools/agent-admin.j
 | `PBX_SHORT_CODES` | The UK short codes a desk phone may call, such as `101,111`. See [Short codes](#short-codes). Unset means off |
 | `PBX_SHORT_CODE_TRUNK` | The trunk every short code goes out on. Unset means the trunk of the number the line shows |
 | `PBX_EMERGENCY_STAND_IN` | Digits that get the plan for 999. See [The emergency stand-in](#the-emergency-stand-in). Unset means off |
+| `PRESENCE_STORE_URL` | Where call control writes who is on a call. See [The presence store](#the-presence-store). Unset means the call records are read |
 | `SIPEDGE_LOCKOUT_TOKEN` | The token the SIP edge sends as `x-sipedge-token`. See [Line alarms](#line-alarms). Unset means the route is closed |
 | `PBX_LOCKOUT_KEEP_DAYS` | Days an alarm row is kept. Default 90 |
 | `APPEDGE_PUBLIC_URL` | The https address browser phones connect to. See [Browser phones](#browser-phones). Unset means no browser phone token is given |
 | `BROWSER_PHONE_TOKEN_SECRET` | The key browser phone tokens are signed with, at least 32 bytes. Unset means no browser phone token is given or accepted |
+
+## The presence store
+
+Busy status and the order of a hunt group (`round_robin`, `longest_idle`) are read from the call records. That needs nothing more than the database, and is right for most installs.
+
+With many phones, call control can write who is on a call to a Valkey or Redis server beside it, and the API server reads that. Set `PRESENCE_STORE_URL` on the API server to turn it on. The server must be reachable from the API server, and call control must be set to write to it.
+
+- **It is then the only source.** No call record is read for these two things.
+- **`unknown` when it cannot say.** Call control marks the store as ready while it keeps it in step. If the mark is missing, or there is no answer in 100 ms, `status` is `unknown` with `reason` `presence_not_known`, a directory lookup leaves `availability` out, and a hunt group rings its members in their order. A store that has just started is empty, and is never read as everyone being free.
+- **Who is on a call** differs in one way: a mobile that must press a key to answer counts from the key, not from when the network answers.
+- **The history is short.** When a new store starts, `longest_idle` and `round_robin` begin again with no calls.
+- The API server only reads it. Give it a user that may do no more. It needs `MULTI`, `EXEC`, `GET`, `HGET`, `SMISMEMBER`, `ZMSCORE` and `CLIENT SETNAME`.
 
 ## Line alarms
 

@@ -1,7 +1,7 @@
 import { lookupDirectory, kindOf } from '../../../lib/directory/agent-views.js';
 import { loadIndex } from '../../../lib/pbx/directory-views.js';
 import { extensionStatus } from '../../../lib/pbx/extension-status.js';
-import { liveBusy } from '../../../lib/pbx/live-busy.js';
+import { busyNow } from '../../../lib/pbx/live-busy.js';
 import { hasCapability } from '../../../lib/capabilities.js';
 import { busyStatusReleased } from '../../../lib/pbx/release.js';
 
@@ -13,7 +13,8 @@ async function withAvailability(organisationId, matches) {
   if (!busyStatusReleased()) return matches;
   const index = await loadIndex(organisationId, { statuses: true });
   if (!index || !hasCapability(index.organisation, 'phoneSystem') || index.organisation.busyStatusVisible === false) return matches;
-  const busy = await liveBusy(organisationId);
+  const extensionIds = matches.map((match) => index.extensionByEntry.get(match.id)?.id).filter(Boolean);
+  const busy = await busyNow(organisationId, index, extensionIds);
   return matches.map((match) => {
     const extension = index.extensionByEntry.get(match.id);
     if (!extension || extension.type === 'connection') return match;
