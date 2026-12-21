@@ -35,6 +35,7 @@ describe('phoneSystemRelease', () => {
       openingHours: false,
       phoneRules: false,
       ringsFor: false,
+      builderTools: true,
     });
   });
 

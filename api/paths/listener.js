@@ -2,6 +2,8 @@ import { Agent, Instance, PhoneNumber, PhoneRegistration, Op } from '../../lib/d
 import { scopeWhereForUser } from '../../lib/scope.js';
 import { HANDLER_NAMES } from '../../lib/handlers/index.js';
 import { requirePermission } from '../../lib/auth/permissions.js';
+import { phoneSystemReady } from '../../lib/capabilities.js';
+import { deploymentsOfExtensions } from '../../lib/pbx/agent-deployment.js';
 
 /**
  * Flat list of active listener instances with parent agent name, for dashboards.
@@ -24,7 +26,7 @@ const listenerDeploymentsList = async (req, res) => {
   try {
     const agents = await Agent.findAll({
       where: agentWhere,
-      attributes: ['id', 'name'],
+      attributes: ['id', 'name', 'organisationId'],
       include: [
         {
           model: Instance,
@@ -49,6 +51,12 @@ const listenerDeploymentsList = async (req, res) => {
       order: [['name', 'ASC']],
     });
 
+    // A deployment with no number may be the one an extension sends calls to.
+    const bare = agents.filter((agent) => (agent.listeners || []).some((l) => !l.number && !l.registration));
+    const ofExtensions = phoneSystemReady()
+      ? await deploymentsOfExtensions([...new Set(bare.map((agent) => agent.organisationId).filter(Boolean))])
+      : new Set();
+
     const items = [];
     for (const agent of agents) {
       const agentName = agent.name || 'Unnamed';
@@ -63,6 +71,8 @@ const listenerDeploymentsList = async (req, res) => {
           kind = 'phone';
         } else if (registrationId) {
           kind = 'registration';
+        } else if (ofExtensions.has(l.id)) {
+          kind = 'extension';
         }
 
         items.push({
@@ -116,7 +126,11 @@ listenerDeploymentsList.apiDoc = {
                     agentName: { type: 'string' },
                     listenerId: { type: 'string', format: 'uuid' },
                     type: { type: 'string', enum: HANDLER_NAMES },
-                    kind: { type: 'string', enum: ['phone', 'registration', 'webrtc'] },
+                    kind: {
+                      type: 'string',
+                      enum: ['phone', 'registration', 'extension', 'webrtc'],
+                      description: 'How calls reach it. `extension`: it has no number, and an extension of the phone system sends calls to it.',
+                    },
                     phoneNumber: { type: 'string', nullable: true },
                     registrationId: { type: 'string', nullable: true },
                     registrationName: { type: 'string', nullable: true },

@@ -83,6 +83,8 @@ Both orders are worked out when the call comes in, from the phone system's own c
 
 Three settings say where a call goes in place of ringing. Each is a destination: another extension of the organisation (`{ "kind": "extension", "extensionId": "…" }`) or an outside number (`{ "kind": "external", "number": "+44…" }`). From `PBX_RELEASE=2` it can also be an agent (`{ "kind": "agent", "instanceId": "…" }`); before that an agent is refused with `destination_not_available`.
 
+A write may name the agent itself, `{ "kind": "agent", "agentId": "…" }`, in place of one of its instances. The server uses an instance of the agent that an extension names already, else one with a number or a registration, else it makes one with neither, and stores that instance's id. An extension of type `agent` takes `agentId` in place of `instanceId` in the same way. `GET /listener` gives such an instance the kind `extension`. An instance made for a browser call is not used, because it goes when the call's test ends.
+
 | Setting | When |
 |---|---|
 | `params.outOfHours` | Outside `params.openingHours`. Applied first |
@@ -170,7 +172,7 @@ A list needs `PBX_RELEASE=3` or later, and answers 409 `feature_not_available` b
 
 ## Changing several things at once
 
-`POST /directory/batch` applies a list of changes in one go: all of them, or none. Each op is one of `entry.create`, `entry.update`, `entry.delete`, `entry.restore`, `extension.create`, `extension.update`, `extension.delete`, `extension.restore`, `member.add`, `member.remove`, `keyOrder.set` and `huntOrder.set`. An op may name the row it creates with `ref`, and a later op may use `"$name"` in place of that row's id:
+`POST /directory/batch` applies a list of changes in one go: all of them, or none. Each op is one of `entry.create`, `entry.update`, `entry.delete`, `entry.restore`, `extension.create`, `extension.update`, `extension.delete`, `extension.restore`, `member.add`, `member.remove`, `keyOrder.set`, `huntOrder.set` and `number.route`. An op may name the row it creates with `ref`, and a later op may use `"$name"` in place of that row's id:
 
 ```json
 {
@@ -182,6 +184,8 @@ A list needs `PBX_RELEASE=3` or later, and answers 409 `feature_not_available` b
   ]
 }
 ```
+
+`{ "op": "number.route", "number": "+442079460810", "extensionId": "…" }` points one of the organisation's numbers at an extension, or at nothing with `extensionId: null`. With `agentId` in place of `extensionId` the number rings that agent, on the Pipecat or LiveKit runtime, through an instance made for it. A number attached to an agent is refused with `number_in_use` unless the op has `"replace": true`. The op also needs the permission to change numbers, and for an agent the permission to deploy it.
 
 A batch holds at most 500 ops. When one is refused nothing is changed, and the answer is 400 `batch_failed` with a result for each op up to and including the refused one. A batch takes `?dryRun=true` like any other write.
 

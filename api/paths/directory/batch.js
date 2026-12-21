@@ -2,6 +2,7 @@ import { applyBatch } from '../../../lib/pbx/directory.js';
 import { listEntries } from '../../../lib/pbx/directory-views.js';
 import { BATCH_ACTORS, MAX_BATCH_OPS } from '../../../lib/pbx/batch.js';
 import { directoryContext, attempt, isKnowledgeService, mayActAsCrawl } from '../../../lib/pbx/route-helpers.js';
+import { requirePermission } from '../../../lib/auth/permissions.js';
 import { DIRECTORY_TAG, organisationIdQuery, dryRunQuery, errorResponses, ok, body, ref } from '../../../lib/pbx/api-docs.js';
 
 export default function (logger) {
@@ -19,6 +20,10 @@ export default function (logger) {
     if (actor !== 'crawl' && isKnowledgeService(user)) {
       return res.status(403).send({ error: 'This key writes as the crawl only.', code: 'crawl_only', field: 'actor' });
     }
+    // As the route of a number, and of an agent's deployment, asks for.
+    const routes = (Array.isArray(req.body?.ops) ? req.body.ops : []).filter((op) => op?.op === 'number.route');
+    if (routes.length && !requirePermission(res, 'phoneEndpoint', 'update')) return;
+    if (routes.some((op) => op.agentId) && !requirePermission(res, 'agent', 'deploy')) return;
     ctx.actor = { kind: BATCH_ACTORS[actor], userId: ctx.actor.userId };
     const result = await applyBatch(ctx, { ops: req.body?.ops });
     // Read after the commit, so the list holds what the batch wrote.
@@ -32,6 +37,7 @@ export default function (logger) {
       + 'When an op is refused nothing is changed, and the answer is 400 `batch_failed` with a result for each op up to and including the refused one. '
       + 'Each op meets the checks of its own route, against the ops before it: `extension.update` and `extension.create` can be refused with '
       + '`destination_loop`, `destination_is_ours` or `forward_not_allowed`, as on the extension routes. '
+      + '`number.route` points one of the organisation\'s numbers at an extension or an agent, and also needs the permission to change numbers. '
       + '`actor: "crawl"` is accepted only from the knowledge service, and only for `entry.create`, `entry.update` and `extension.create` of type `connection`.',
     operationId: 'applyDirectoryBatch',
     tags: [DIRECTORY_TAG],
