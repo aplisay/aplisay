@@ -738,6 +738,7 @@ def _apply_callctl_event(session: Optional[CallSession], session_id: str, event:
     if event.get("id") in kept.events_seen:
         return
     kept.events_seen.add(event.get("id"))
+    before = session.transfer_state
     if kind == "transfer.ringing":
         session.transfer_state = TransferState("dialling", "Dialling transfer target...")
     elif kind == "transfer.answered":
@@ -752,6 +753,9 @@ def _apply_callctl_event(session: Optional[CallSession], session_id: str, event:
         session.transfer_state = TransferState("failed", "The person hung up before the transfer")
     elif kind == "consult.completed":
         session.transfer_state = TransferState("talking", "Transfer connected")
+    if before.state == "rejected" and kind in ("consult.failed", "consult.cancelled"):
+        # The target had already refused: keep what the refusal said.
+        session.transfer_state = before
     log.info("call control event")
 
 
