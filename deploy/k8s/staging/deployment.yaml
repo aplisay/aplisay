@@ -46,7 +46,7 @@ spec:
             # As on the Cloud Run service, where it is set outside the bundle.
             # Change both together.
             - name: PBX_RELEASE
-              value: "2c"
+              value: "3"
             # The Cloud Run server does the schema work of the database they share.
             - name: DB_SKIP_SCHEMA_WORK
               value: "true"
