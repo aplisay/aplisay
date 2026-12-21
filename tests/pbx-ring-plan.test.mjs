@@ -726,6 +726,26 @@ describe('dialled digits', () => {
     });
   });
 
+  test('a leg has the caller\'s whole name apart from the label', () => {
+    const callFrom = (s, digits) => {
+      const result = dial(s, digits);
+      return [result.caller, legFor(result, 'p-ellie-desk').display];
+    };
+    const rob = { number: '100', display: 'Rob P. 100', name: 'Rob Parkinson', internal: true };
+    expect(callFrom(baseSnapshot(), '200')).toEqual([rob, { name: 'Sales', number: '200', caller: 'Rob P. 100', callerName: 'Rob Parkinson' }]);
+
+    // A label with room for the number only.
+    const short = baseSnapshot();
+    short.phones.find((p) => p.id === 'p-rob-desk').labelChars = 4;
+    expect(callFrom(short, '200')).toEqual([{ ...rob, display: '100' }, { name: 'Sales', number: '200', caller: '100', callerName: 'Rob Parkinson' }]);
+  });
+
+  test('a call from an overflow line has the name of the person it calls as', () => {
+    const result = buildRingPlan(build(withSmallEllieDesk()), { kind: 'dialled', lineId: 'ln-p-ellie-desk-2', digits: '100' }, { now: WED_NOON });
+    expect(result.caller).toEqual({ number: '102', display: 'Other', name: 'Ellie', internal: true });
+    expect(legFor(result, 'p-rob-desk').display).toMatchObject({ caller: 'Other', callerName: 'Ellie' });
+  });
+
   test('every plan for a call from a line names the number the line shows', () => {
     // An internal call, a call out, an emergency call, and a call that is refused.
     for (const digits of ['200', '02079460999', '999', '12ab']) {
