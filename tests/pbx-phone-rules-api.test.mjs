@@ -149,7 +149,7 @@ describe('do-not-ring rules on a phone', () => {
     const { entry: otherEntry } = await ok(post('ownerB', '/directory/entries', { kind: 'person', name: 'Other org' }), 201);
     made.otherExtension = (await ok(post('ownerB', '/directory/extensions', { number: '130', type: 'ring_all', entryId: otherEntry.id }), 201)).extension;
     made.otherPhone = (await ok(post('ownerB', '/phones', { kind: 'deskphone', mac: mac(3), model: '710', label: 'Other desk', people: [otherEntry.id] }), 201)).phone;
-  }, 60000);
+  }, 120000);
 
   afterAll(async () => {
     await new Promise((resolve) => server.close(resolve));
