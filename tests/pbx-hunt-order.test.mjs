@@ -2,7 +2,7 @@
  * The order of a hunt group's steps in round robin and longest idle order. No
  * database: the facts are read in tests/pbx-live-call-reads.test.mjs.
  */
-import { orderHuntSteps } from '../lib/pbx/hunt-order.js';
+import { orderHuntSteps, leaveOutQuiet } from '../lib/pbx/hunt-order.js';
 
 const NOW = new Date('2026-12-20T12:00:00Z');
 const at = (minutesAgo) => new Date(NOW.valueOf() - minutesAgo * 60 * 1000);
@@ -49,5 +49,46 @@ describe('orderHuntSteps', () => {
     expect(orderHuntSteps(ringAll, {})).toBe(ringAll);
     const refused = { action: 'refuse', reason: 'too_many_hops' };
     expect(orderHuntSteps(refused, {})).toBe(refused);
+  });
+});
+
+describe('leaveOutQuiet', () => {
+  const plan = (over = {}) => ({
+    action: 'ring',
+    target: { extensionId: 'x-200', personal: false },
+    skipped: [{ entryId: 'rob', phoneId: 'rob-home', reason: 'do_not_ring' }],
+    ring: {
+      strategy: 'hunt',
+      steps: [['rob', ['rob-app', 'shared']], ['priya', ['shared', 'priya-desk']], ['ellie', []], ['sam', ['sam-desk']]]
+        .map(([entryId, phones], i) => ({ step: i + 1, seconds: 20, memberEntryIds: [entryId], legs: phones.map((phoneId) => ({ entryId, phoneId })) })),
+    },
+    ...over,
+  });
+
+  test('rings no phone of a member, not even one they share, and lists each as skipped', () => {
+    const { ring, skipped } = leaveOutQuiet(plan(), new Set(['rob']));
+    expect(ring.steps.map((step) => [step.step, step.memberEntryIds[0], step.legs.map((leg) => leg.phoneId)])).toEqual([
+      [1, 'priya', ['shared', 'priya-desk']], [2, 'sam', ['sam-desk']], [3, 'rob', []], [4, 'ellie', []],
+    ]);
+    expect(skipped).toEqual([
+      { entryId: 'rob', phoneId: 'rob-home', reason: 'do_not_ring' },
+      { entryId: 'rob', phoneId: 'rob-app', reason: 'mobile_do_not_disturb' },
+      { entryId: 'rob', phoneId: 'shared', reason: 'mobile_do_not_disturb' },
+    ]);
+  });
+
+  test('with nobody to leave out, only puts a step with no phones last', () => {
+    const { ring, skipped } = leaveOutQuiet(plan());
+    expect(order({ ring })).toEqual(['rob', 'priya', 'sam', 'ellie']);
+    expect(skipped).toEqual(plan().skipped);
+  });
+
+  test('gives back as they came a person\'s own extension, a ring-all plan and a refusal', () => {
+    const quiet = new Set(['rob']);
+    for (const other of [
+      plan({ target: { extensionId: 'x-100', personal: true } }),
+      plan({ ring: { strategy: 'ring_all', steps: [{ step: 1, memberEntryIds: ['rob'], legs: [{ entryId: 'rob', phoneId: 'rob-app' }] }] } }),
+      { action: 'refuse', reason: 'too_many_hops' },
+    ]) expect(leaveOutQuiet(other, quiet)).toBe(other);
   });
 });

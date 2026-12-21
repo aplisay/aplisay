@@ -4290,7 +4290,7 @@ components:
               key: { type: integer }
               lineNumber: { type: integer }
               number: { type: string, description: "An outside number." }
-              state: { type: string, enum: [rings, not_connected, do_not_ring, do_not_disturb, mobile_not_for_shared, no_line] }
+              state: { type: string, enum: [rings, not_connected, do_not_ring, do_not_disturb, mobile_do_not_disturb, mobile_not_for_shared, no_line] }
               afterSeconds: { type: integer }
               since: { type: string, format: date-time, description: "When an offline line was last seen." }
         summary: { type: string }
