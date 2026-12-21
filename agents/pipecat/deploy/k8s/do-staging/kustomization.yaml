@@ -38,7 +38,7 @@ components:
 images:
   - name: vpbx/voiceblender
     newName: europe-west1-docker.pkg.dev/llm-voice/containers/aplisay-b2bua/voiceblender
-    newTag: fb9d81e7df3448223c201e00c63dbdb5bfeddcc9-pc6f95a9fcb89
+    newTag: fb9d81e7df3448223c201e00c63dbdb5bfeddcc9-p9362be7851ee
 
 patches:
   - target:
