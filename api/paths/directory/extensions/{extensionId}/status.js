@@ -21,6 +21,8 @@ export default function (logger) {
   get.apiDoc = {
     summary: 'Whether the people of an extension are free now.',
     description: 'For a personal extension, `status` is `free`, `busy`, `do_not_disturb` or `unreachable` (no phone of the owner is connected). '
+      + '`mobileDoNotDisturb: true` when their mobile is on its own do not disturb, and `mobileOnAnotherCall: true` when it is on another call: '
+      + 'the app on it says so, and it still rings. '
       + 'For a shared one, `members` counts them. Busy is a phone or person on a live phone system call. A ringing phone is not busy. '
       + '`unknown` with a `reason` for an extension through a connection, one that does not ring phones, or an organisation that hides busy status.',
     operationId: 'getExtensionStatus',

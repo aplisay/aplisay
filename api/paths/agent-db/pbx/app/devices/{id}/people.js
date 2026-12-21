@@ -15,7 +15,8 @@ export default function (logger) {
   list.apiDoc = {
     summary: "List the directory of the device's organisation, with each person's status (internal).",
     description: `Takes \`x-appedge-token\` only. The people and teams that have an extension, by name, at most ${MAX_PEOPLE}. `
-      + 'A person has the status they set: `available`, `away` or `dnd`. Whether someone is in a call is not here.',
+      + 'A person has the status they set: `available`, `away` or `dnd`, and `mobileDnd` when their mobile is on its own do not disturb. '
+      + 'Whether someone is in a call is not here.',
     operationId: 'listAppDevicePeople',
     tags: ['agent-db'],
     parameters: [
@@ -39,6 +40,11 @@ export default function (logger) {
                       name: { type: 'string' },
                       extension: { type: 'string' },
                       status: { type: 'string', enum: ['available', 'away', 'dnd'], description: 'For a person only.' },
+                      mobileDnd: {
+                        type: 'boolean',
+                        description: 'True when every handset paired for the person says it is on do not disturb. It still rings. Left out otherwise, '
+                          + 'with no presence store, and when the organisation hides busy status.',
+                      },
                     },
                   },
                 },
