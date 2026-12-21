@@ -48,6 +48,13 @@ data:
   # range on the same host) or 32768-60999 (the kernel's own ports).
   RTP_PORT_MIN: "22000"
   RTP_PORT_MAX: "23999"
+  # A range of their own for browser (WebRTC) legs, which are encrypted and
+  # come from any address: open this one to everyone, and the range above
+  # only to where SIP calls' audio comes from. Empty: both kinds of leg share
+  # the range above. Set both, and only with an engine that has the setting:
+  # one that does not ignores it (../../README.md, "voiceblender").
+  WEBRTC_PORT_MIN: ""
+  WEBRTC_PORT_MAX: ""
   # The engine's own STUN server for its WebRTC legs, in place of its
   # default. A browser phone that needs a relay gets its own credentials
   # from the service it signs in through; the engine needs none.
