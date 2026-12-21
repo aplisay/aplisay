@@ -323,6 +323,20 @@ describe('do-not-ring rules on a phone', () => {
     });
   });
 
+  test('a rule that names a removed extension can still be switched off, and its extensions changed', async () => {
+    const { entry } = await ok(post('ownerA', '/directory/entries', { kind: 'team', name: 'Gone' }), 201);
+    const gone = (await ok(post('ownerA', '/directory/extensions', { number: '290', type: 'ring_all', entryId: entry.id }), 201)).extension;
+    const rule = await addRule(made.robDesk, { appliesTo: 'extensions', extensionIds: [made.sales.id, gone.id] });
+    await ok(del('ownerA', `/directory/extensions/${gone.id}`));
+    const off = (await ok(patch('ownerA', `${rulesPath(made.robDesk)}/${rule.id}`, { enabled: false }))).rule;
+    expect(off).toMatchObject({ enabled: false, extensionIds: [made.sales.id, gone.id] });
+    const res = await patch('ownerA', `${rulesPath(made.robDesk)}/${rule.id}`, { extensionIds: [made.sales.id, gone.id] });
+    expect(res.status).toBe(400);
+    expect(res.body.field).toBe('extensionIds');
+    const fixed = (await ok(patch('ownerA', `${rulesPath(made.robDesk)}/${rule.id}`, { extensionIds: [made.sales.id] }))).rule;
+    expect(fixed.extensionIds).toEqual([made.sales.id]);
+  });
+
   test('a rule changes no key on the phone', async () => {
     const before = (await ok(get('ownerA', `/phones/${made.robDesk.id}/lines`))).lines.map((line) => line.id);
     await addRule(made.robDesk, { appliesTo: 'all' });
