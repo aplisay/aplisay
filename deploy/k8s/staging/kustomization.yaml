@@ -1,0 +1,25 @@
+# A copy of the staging API server inside the staging cluster (ams3), for the
+# services that run there. README.md says why it is here and how to use it.
+#
+#     kubectl --context=do-ams3-… apply -k deploy/k8s/staging
+#
+# The staging API server that everyone else uses is on Cloud Run
+# (deploy/gcp/cloudrun/cloudbuild-staging.yaml). Both use one database, so
+# both must run the same build. After each staging build, roll this one:
+#
+#     kubectl --context=do-ams3-… -n llm-agent rollout restart deployment/llm-agent
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: llm-agent
+
+resources:
+  - namespace.yaml
+  - deployment.yaml
+  - service.yaml
+
+labels:
+  - includeSelectors: false
+    pairs:
+      app.kubernetes.io/part-of: aplisay
+      app.kubernetes.io/managed-by: kustomize

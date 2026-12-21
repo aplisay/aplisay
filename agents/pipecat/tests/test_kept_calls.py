@@ -456,6 +456,67 @@ def test_a_kept_consult_makes_its_session_and_completes_or_cancels_through_call_
     assert actions == [("consult", None), ("complete", "co-1"), ("consult", None), ("cancel", "co-2")]
 
 
+@pytest.mark.parametrize(
+    "transfer_caller_id, call_caller, record_caller",
+    [
+        (None, "+441234", "+441234"),
+        # Call control's consult action takes no caller number, so an
+        # override is not what the consult leg shows.
+        ("+449999", "+441234", "+441234"),
+        (None, None, "unknown"),
+    ],
+)
+def test_a_kept_consults_call_record_has_the_calls_caller(monkeypatch, transfer_caller_id, call_caller, record_caller):
+    from pipecat_aplisay.call_session import CallSession, setup_consult_call
+
+    cc = _Callctl(monkeypatch, [(None, 202, {"accepted": True, "consultId": "co-1"})])
+    gateway = VoiceblenderSipGateway()
+    kept = KeptCall(call_id="cc-1", session_id="vb-7")
+    parent = CallSession(
+        session_id="vb-7", agent={**INSTANCE["Agent"], "options": {}}, instance=INSTANCE, sip_gateway=gateway,
+        gateway_session=KeptGatewaySession(
+            transport=object(), session_id="vb-7", leg_id="leg-1", kept=kept, actions=cc.actions, gateway=gateway,
+        ),
+        call=api_client.CallRecord(
+            id="call-1", userId="u", organisationId="org-1", instanceId="inst-1", agentId="agent-1", persisted=False,
+        ),
+        origin_caller_id=call_caller,
+    )
+    posted: dict = {}
+
+    async def create_call(payload):
+        posted.update(payload)
+        return api_client.CallRecord(
+            id="call-2", userId="u", organisationId="org-1", instanceId="inst-1", agentId="agent-1", persisted=False,
+        )
+
+    async def start_call(call):
+        return None
+
+    monkeypatch.setattr(api_client, "create_call", create_call)
+    monkeypatch.setattr(api_client, "start_call", start_call)
+
+    async def run():
+        args = {"number": "ext:200", "operation": "consultative"}
+        if transfer_caller_id:
+            args["callerId"] = transfer_caller_id
+        assert (await parent._on_transfer(args))["status"] == "OK"
+        socket_session = cc.seen[0][3]["socketUrl"].rsplit("/", 1)[1]
+        pending = gateway.pending_attaches[socket_session]
+        # The socket's handler adds the transport before the consult agent's set-up.
+        pending.inbound_ctx.raw["transport"] = object()
+        await setup_consult_call(
+            gateway, pending.inbound_ctx, instance=INSTANCE, transfer_agent={**INSTANCE["Agent"], "options": {}},
+            parent=parent,
+        )
+
+    asyncio.run(run())
+    assert posted["callerId"] == record_caller
+    assert posted["metadata"]["aplisay"]["callerId"] == record_caller
+    assert posted["calledId"] == "ext:200"
+    assert posted["parentId"] == "call-1"
+
+
 def test_a_hand_back_prepare_brings_the_agent_the_key_names(monkeypatch):
     from pipecat_aplisay import bridged_transfer
     from pipecat_aplisay.bridged_transfer import BtaContext, BtaTarget

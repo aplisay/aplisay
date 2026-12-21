@@ -1888,7 +1888,9 @@ class VoiceblenderSipGateway(ConsultStateMixin, SipGateway):
             inbound_ctx=InboundCallContext(
                 session_id=consult_session_id,
                 called_id=req.destination,
-                caller_id=req.caller_id_override,
+                # The call's caller, as call control's row for this leg has it: its
+                # consult action takes no caller number. The API refuses a null.
+                caller_id=req.origin_caller_id or "unknown",
                 aplisay_id=None,
                 raw={"leg_id": "", "consult_of": parent.session_id, "kept_consult": consult},
             ),

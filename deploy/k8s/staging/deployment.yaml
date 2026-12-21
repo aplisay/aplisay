@@ -1,0 +1,81 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: llm-agent
+  namespace: llm-agent
+  labels:
+    app.kubernetes.io/name: llm-agent
+spec:
+  replicas: 1
+  # The new copy answers before the old one stops: call control asks this
+  # server what to do with every call.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: llm-agent
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: llm-agent
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: llm-agent
+          # The image Cloud Run runs, by the tag its build moves.
+          image: europe-west1-docker.pkg.dev/llm-voice/containers/llm-agent/llm-agent-staging:staging
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: LOGLEVEL
+              value: info
+            - name: PORT
+              value: "8080"
+            # The Cloud Run server does the schema work of the database they share.
+            - name: DB_SKIP_SCHEMA_WORK
+              value: "true"
+            # Its own Secret, and never in the staging bundle: the Cloud Run
+            # server reads that bundle too, and cannot reach the store.
+            - name: PRESENCE_STORE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: presence-store
+                  key: url
+          envFrom:
+            # SECRETENV_KEY and SECRETENV_BUNDLE: the same .env.staging that
+            # Cloud Run gets. A value in it replaces one of the same name above.
+            - secretRef:
+                name: llm-agent-secretenv
+          startupProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 3
+            timeoutSeconds: 3
+            failureThreshold: 80
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: 2000m
+              memory: 1536Mi

@@ -1,0 +1,321 @@
+/**
+ * A person's status through the real routes and the test database: set from a
+ * phone client, shown in the profile and the people list, and do not disturb
+ * in the ring plan. A plan is an answer from this server: no test places a call.
+ */
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import express from 'express';
+import openapi from 'express-openapi';
+import request from 'supertest';
+import yaml from 'js-yaml';
+import {
+  setupRealDatabase, teardownRealDatabase, Organisation, User,
+} from './setup/database-test-wrapper.js';
+
+const log = { info() {}, warn() {}, error() {}, debug() {}, child() { return this; } };
+const SERVER = 'https://phone.example.test';
+const SECRET = `app-browser-secret-${randomUUID()}`;
+
+const listen = async (app) => {
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  return server;
+};
+
+describe("a person's status", () => {
+  let server;
+  let db;
+  let savedEnv;
+  const users = {};
+  const orgs = {};
+  const made = {};
+  const stamp = String(Date.now()).slice(-6);
+
+  const call = (method) => (user, path, body) => {
+    const req = request(server)[method](`/api${path}`).set('x-test-user', user);
+    return body === undefined ? req : req.send(body);
+  };
+  const get = call('get');
+  const post = call('post');
+  const put = call('put');
+  const del = call('delete');
+  const ok = async (pending, status = 200) => {
+    const res = await pending;
+    if (res.status !== status) throw new Error(`expected ${status}, got ${res.status}: ${JSON.stringify(res.body)}`);
+    return res.body;
+  };
+  const refused = async (pending) => {
+    const res = await pending;
+    return { status: res.status, code: res.body?.code };
+  };
+  async function withEnv(changes, fn) {
+    const before = Object.fromEntries(Object.keys(changes).map((name) => [name, process.env[name]]));
+    const set = (values) => {
+      for (const [name, value] of Object.entries(values)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    };
+    set(changes);
+    try {
+      return await fn();
+    } finally {
+      set(before);
+    }
+  }
+
+  const login = async (key, organisationId, role) => {
+    const id = `app-${key}-${stamp}-${randomUUID().slice(0, 8)}`;
+    await User.create({ id, organisationId, name: key, email: `${id}@app.example.com`, role, status: 'active' });
+    users[key] = { id, organisationId, role };
+    return id;
+  };
+  const person = async (owner, name, number, loginUserId) => {
+    const { entry } = await ok(post(owner, '/directory/entries', { kind: 'person', name, ...(loginUserId ? { loginUserId } : {}) }), 201);
+    const { extension } = await ok(post(owner, '/directory/extensions', { number, type: 'ring_all', entryId: entry.id }), 201);
+    return { entry, extension };
+  };
+  const appPhone = async (owner, label, people) => (await ok(post(owner, '/phones', { kind: 'app', label, people }), 201)).phone;
+  const codeFor = (user, phoneId) => post(user, `/phones/${phoneId}/pairing-code`);
+  const pair = (code, extra = {}) => post('appedge', '/agent-db/pbx/app/pair', { code, name: 'Test phone', platform: 'ios', address: '192.0.2.1', ...extra });
+  const pairNew = async (user = 'priya', phoneId = made.priyaApp.id, extra = {}) => ok(pair((await ok(codeFor(user, phoneId))).code, extra));
+  const checkDevice = (token) => post('appedge', '/agent-db/pbx/app/check-device', { token });
+  const checkHint = (token) => post('appedge', '/agent-db/pbx/app/check-hint', { token });
+  const profile = (id) => get('appedge', `/agent-db/pbx/app/devices/${id}/profile`);
+  const pushDevices = async (phoneId = made.priyaApp.id) => (await ok(get('appedge', `/agent-db/pbx/app/phones/${phoneId}/devices`))).devices;
+  const recent = (id, before) => get('appedge', `/agent-db/pbx/app/devices/${id}/recent${before ? `?before=${before}` : ''}`);
+
+  beforeAll(async () => {
+    savedEnv = { ...process.env };
+    process.env.PBX_RELEASE = '2c';
+    process.env.APPEDGE_PUBLIC_URL = SERVER;
+    process.env.BROWSER_PHONE_TOKEN_SECRET = SECRET;
+    await setupRealDatabase();
+    db = await import('../lib/database.js');
+
+    const newOrg = async (name) => {
+      const id = randomUUID();
+      await Organisation.create({ id, name, capabilities: ['phoneSystem'], brand: null });
+      return id;
+    };
+    orgs.a = await newOrg('Status test A');
+    orgs.b = await newOrg('Status test B');
+    users.ownerA = { id: `owner-a-${stamp}`, organisationId: orgs.a, role: 'owner' };
+    users.ownerB = { id: `owner-b-${stamp}`, organisationId: orgs.b, role: 'owner' };
+    users.appedge = { id: 'appedge', isAppEdge: true };
+    users.system = { id: 'system', isSystem: true };
+    await login('priya', orgs.a, 'member');
+    await login('rob', orgs.a, 'member');
+    await login('adminA', orgs.a, 'orgAdmin');
+    await login('bea', orgs.b, 'member');
+
+    const app = express();
+    app.use(express.json());
+    app.use((req, res, next) => {
+      req.log = log;
+      res.locals.user = users[req.headers['x-test-user']];
+      next();
+    });
+    const routeFiles = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((item) => {
+      const path = `${dir}/${item.name}`;
+      if (item.isDirectory()) return routeFiles(path);
+      return item.name.endsWith('.js') ? [path] : [];
+    });
+    for (const top of ['directory', 'phones', 'agent-db/pbx']) {
+      const files = [...(fs.existsSync(`./api/paths/${top}.js`) ? [`./api/paths/${top}.js`] : []), ...routeFiles(`./api/paths/${top}`)];
+      for (const file of files) await import(`.${file}`);
+    }
+    await openapi.initialize({
+      app,
+      apiDoc: yaml.load(fs.readFileSync('./api/api-doc.yaml', 'utf8')),
+      dependencies: { logger: log, voices: {}, wsServer: {} },
+      paths: './api/paths',
+      routesGlob: '{directory,phones,agent-db/pbx}{.js,/**/*.js}',
+      promiseMode: true,
+      errorMiddleware: (err, req, res, next) => res.status(err.status || 500).json(err),
+    });
+    server = await listen(app);
+
+    made.priya = await person('ownerA', 'Priya Nair', '231', users.priya.id);
+    made.rob = await person('ownerA', 'Rob Parkinson', '230', users.rob.id);
+    made.sales = (await ok(post('ownerA', '/directory/entries', { kind: 'team', name: 'Sales' }), 201)).entry;
+    made.salesExtension = (await ok(post('ownerA', '/directory/extensions', {
+      number: '250', type: 'ring_all', entryId: made.sales.id, members: [made.priya.entry.id],
+    }), 201)).extension;
+    made.priyaApp = await appPhone('ownerA', 'Priya mobile', [made.priya.entry.id]);
+    made.robApp = await appPhone('ownerA', 'Rob mobile', [made.rob.entry.id]);
+    made.priyaBrowser = (await ok(post('ownerA', '/phones', { kind: 'browser', label: 'Priya browser', people: [made.priya.entry.id] }), 201)).phone;
+    made.bea = await person('ownerB', 'Bea Okafor', '330', users.bea.id);
+    made.beaApp = await appPhone('ownerB', 'Bea mobile', [made.bea.entry.id]);
+  }, 120000);
+
+  afterAll(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    const ids = Object.values(orgs);
+    const where = { organisationId: ids };
+    await db.Call.destroy({ where });
+    await db.PersonStatus.destroy({ where });
+    for (const model of ['AppDevice', 'AppPairingCode', 'Line', 'PhoneChange', 'PhonePerson', 'PhoneRule', 'Phone', 'ExtensionMember']) {
+      await db[model].destroy({ where });
+    }
+    await db.Extension.destroy({ where });
+    await db.DirectoryEntry.destroy({ where });
+    await User.destroy({ where });
+    await Organisation.destroy({ where: { id: ids } });
+    process.env = savedEnv;
+    await teardownRealDatabase();
+  }, 60000);
+
+  const status = (id, value) => put('appedge', `/agent-db/pbx/app/devices/${id}/status`, { status: value });
+  const people = (id, q) => get('appedge', `/agent-db/pbx/app/devices/${id}/people${q !== undefined ? `?q=${encodeURIComponent(q)}` : ''}`);
+  const resolve = (body) => ok(post('system', '/agent-db/pbx/resolve', { callId: randomUUID(), request: body }));
+  const ringExtension = (extension) => resolve({ kind: 'extension', extensionId: extension.id, organisationId: orgs.a, callerId: '+447700900123' });
+  const legsOf = (plan) => plan.ring.steps.flatMap((step) => step.legs);
+  let priyaDevice;
+  let robDevice;
+
+  beforeAll(async () => {
+    priyaDevice = (await pairNew()).device.device;
+    robDevice = (await pairNew('rob', made.robApp.id)).device.device;
+    made.robDesk = (await ok(post('ownerA', '/phones', { kind: 'browser', label: 'Rob browser', people: [made.rob.entry.id] }), 201)).phone;
+    await ok(post('ownerA', `/directory/extensions/${made.salesExtension.id}/members`, { entryId: made.rob.entry.id }), 201);
+  });
+  afterEach(async () => {
+    await db.PersonStatus.destroy({ where: { organisationId: orgs.a } });
+  });
+
+  test('is available until it is set', async () => {
+    expect((await ok(profile(priyaDevice))).status).toEqual({ set: 'available' });
+  });
+
+  test('is set from a device, and shown in the profile of every device of the person', async () => {
+    const until = Date.now() + 3600000;
+    expect(await ok(status(priyaDevice, { set: 'dnd', until }))).toEqual({ status: { set: 'dnd', until } });
+    expect((await ok(profile(priyaDevice))).status).toEqual({ set: 'dnd', until });
+    expect((await ok(profile(made.priyaBrowser.id))).status).toEqual({ set: 'dnd', until });
+    expect((await ok(profile(robDevice))).status).toEqual({ set: 'available' });
+    const row = await db.PersonStatus.findByPk(made.priya.entry.id);
+    expect(row.setBy).toBe(`device:${priyaDevice}`);
+    expect(await ok(status(made.priyaBrowser.id, { set: 'away' }))).toEqual({ status: { set: 'away' } });
+    expect(await ok(status(priyaDevice, { set: 'available', until }))).toEqual({ status: { set: 'available' } });
+  });
+
+  test('refuses a status it does not know, and an end that has passed or is too far', async () => {
+    const now = Date.now();
+    expect({
+      kind: await refused(status(priyaDevice, { set: 'busy' })),
+      past: await refused(status(priyaDevice, { set: 'dnd', until: now - 1000 })),
+      far: await refused(status(priyaDevice, { set: 'away', until: now + 500 * 86400000 })),
+      fraction: await refused(status(priyaDevice, { set: 'away', until: now + 1000.5 })),
+      none: await refused(status(priyaDevice, undefined)),
+    }).toEqual({
+      kind: { status: 400, code: 'bad_request' },
+      past: { status: 400, code: 'bad_request' },
+      far: { status: 400, code: 'bad_request' },
+      fraction: { status: 400, code: 'bad_request' },
+      none: { status: 400, code: undefined },
+    });
+  });
+
+  test('is available once its end has passed', async () => {
+    await ok(status(priyaDevice, { set: 'dnd', until: Date.now() + 60000 }));
+    await db.PersonStatus.update({ until: new Date(Date.now() - 1000) }, { where: { entryId: made.priya.entry.id } });
+    expect((await ok(profile(priyaDevice))).status).toEqual({ set: 'available' });
+    expect(legsOf(await ringExtension(made.priya.extension)).some((leg) => leg.phoneId === made.priyaApp.id)).toBe(true);
+  });
+
+  test('is refused for a removed device', async () => {
+    const { device } = await pairNew();
+    await ok(del('priya', `/phones/${made.priyaApp.id}/devices/${device.device}`), 204);
+    expect(await refused(status(device.device, { set: 'away' }))).toEqual({ status: 403, code: 'removed' });
+  });
+
+  describe('do not disturb', () => {
+    test('stops every phone of the person, and lists each as skipped', async () => {
+      const before = await ringExtension(made.priya.extension);
+      const phones = legsOf(before).map((leg) => leg.phoneId).sort();
+      expect(phones).toEqual([made.priyaApp.id, made.priyaBrowser.id].sort());
+      await ok(status(priyaDevice, { set: 'dnd' }));
+      const plan = await ringExtension(made.priya.extension);
+      expect(legsOf(plan)).toEqual([]);
+      expect(plan.skipped.filter((row) => row.reason === 'do_not_disturb').map((row) => row.phoneId).sort()).toEqual(phones);
+    });
+
+    test('leaves the other members of a team ringing', async () => {
+      await ok(status(priyaDevice, { set: 'dnd' }));
+      const plan = await ringExtension(made.salesExtension);
+      expect([...new Set(legsOf(plan).map((leg) => leg.entryId))]).toEqual([made.rob.entry.id]);
+      expect(plan.skipped.some((row) => row.entryId === made.priya.entry.id && row.reason === 'do_not_disturb')).toBe(true);
+    });
+
+    test('away stops nothing', async () => {
+      await ok(status(priyaDevice, { set: 'away' }));
+      expect(legsOf(await ringExtension(made.priya.extension))).toHaveLength(2);
+    });
+
+    test('shows in what an extension rings now, and in whether its person is free', async () => {
+      process.env.PBX_RELEASE = '2c';
+      await Organisation.update({ busyStatusVisible: true }, { where: { id: orgs.a } });
+      const free = await ok(get('ownerA', `/directory/extensions/${made.priya.extension.id}/status`));
+      expect(free.status).toBe('free');
+      await ok(status(priyaDevice, { set: 'dnd' }));
+      const now = await ok(get('ownerA', `/directory/extensions/${made.priya.extension.id}/rings-now`));
+      expect(now.rings.map((row) => row.state)).toEqual(['do_not_disturb', 'do_not_disturb']);
+      expect(now.summary).toContain('Priya Nair is on do not disturb');
+      expect((await ok(get('ownerA', `/directory/extensions/${made.priya.extension.id}/status`))).status).toBe('do_not_disturb');
+    });
+
+    test('does not touch what the list of lines is worked out from', async () => {
+      const { listLines, forgetLines } = await import('../lib/pbx/line-list.js');
+      const { loadSnapshot } = await import('../lib/pbx/store.js');
+      forgetLines();
+      let reads = 0;
+      const counting = (id) => { reads += 1; return loadSnapshot(id); };
+      const all = async () => {
+        let after = '';
+        do after = (await listLines({ after, limit: 100 }, { loadSnapshot: counting })).next; while (after);
+      };
+      await all();
+      const first = reads;
+      await ok(status(priyaDevice, { set: 'dnd' }));
+      await all();
+      expect(reads).toBe(first);
+    });
+  });
+
+  describe('the people list', () => {
+    test('has the people and teams with an extension, each person with their status', async () => {
+      await ok(status(robDevice, { set: 'away' }));
+      const { people: listed } = await ok(people(priyaDevice));
+      expect(listed).toEqual([
+        { id: made.priya.entry.id, name: 'Priya Nair', extension: '231', status: 'available' },
+        { id: made.rob.entry.id, name: 'Rob Parkinson', extension: '230', status: 'away' },
+        { id: made.sales.id, name: 'Sales', extension: '250' },
+      ]);
+    });
+
+    test('finds by name or by the start of an extension', async () => {
+      expect((await ok(people(priyaDevice, 'rob'))).people.map((row) => row.name)).toEqual(['Rob Parkinson']);
+      expect((await ok(people(priyaDevice, '25'))).people.map((row) => row.name)).toEqual(['Sales']);
+      expect((await ok(people(priyaDevice, 'nobody'))).people).toEqual([]);
+      expect(await refused(people(priyaDevice, 'x'.repeat(101)))).toEqual({ status: 400, code: 'bad_request' });
+    });
+
+    test('is the organisation\'s own', async () => {
+      const { device } = await pairNew('bea', made.beaApp.id);
+      expect((await ok(people(device.device))).people.map((row) => row.name)).toEqual(['Bea Okafor']);
+    });
+  });
+
+  describe('before the database upgrade', () => {
+    test('every person is available, and a status cannot be set', async () => {
+      await ok(status(priyaDevice, { set: 'dnd' }));
+      const { stepOff } = await import('../lib/schema-guards.js');
+      stepOff('personStatus');
+      expect(await refused(status(priyaDevice, { set: 'away' }))).toEqual({ status: 503, code: 'person_status_not_ready' });
+      expect((await ok(profile(priyaDevice))).status).toEqual({ set: 'available' });
+      expect(legsOf(await ringExtension(made.priya.extension))).toHaveLength(2);
+    });
+  });
+});
