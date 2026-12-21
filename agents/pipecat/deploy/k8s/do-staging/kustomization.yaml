@@ -38,7 +38,7 @@ components:
 images:
   - name: vpbx/voiceblender
     newName: europe-west1-docker.pkg.dev/llm-voice/containers/aplisay-b2bua/voiceblender
-    newTag: fb9d81e7df3448223c201e00c63dbdb5bfeddcc9-p4fca35ecebfe
+    newTag: fb9d81e7df3448223c201e00c63dbdb5bfeddcc9-pb3aff522a66a
 
 patches:
   - target:
@@ -88,14 +88,21 @@ patches:
         path: /data/SIP_ALLOWED_IPS
         value: "10.110.0.6"
       # Not 10000-20000 or 32768-60999: both are open to every address on
-      # this cluster's nodes. This range is open only to private addresses
-      # until a firewall rule admits the SBC's media.
+      # this cluster's nodes. This range is for SIP calls' audio, so a
+      # firewall rule for it names where that comes from, never everyone.
       - op: replace
         path: /data/RTP_PORT_MIN
         value: "22000"
       - op: replace
         path: /data/RTP_PORT_MAX
         value: "23999"
+      # Browser legs' own range, the one to open to everyone.
+      - op: replace
+        path: /data/WEBRTC_PORT_MIN
+        value: "24000"
+      - op: replace
+        path: /data/WEBRTC_PORT_MAX
+        value: "27999"
       # Needs the ConfigMap sbc-ca (key ca.crt), made by hand: without it every
       # call out fails. start.sh refuses "true" here together with it.
       - op: add

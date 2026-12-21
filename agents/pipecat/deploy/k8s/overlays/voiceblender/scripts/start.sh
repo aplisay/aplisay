@@ -50,16 +50,32 @@ port_number() {
   n="$(printf '%s' "$2" | "$bb" sed 's/^0*//')"
   echo "${n:-0}"
 }
+# port_range <name> <first> <last> <a range to stay clear of>...
+port_range() {
+  [ "$2" -ge 1024 ] && [ "$3" -le 65535 ] && [ "$2" -le "$3" ] ||
+    fail "$1_MIN-$1_MAX ($2-$3) is not a range of ports above 1023"
+  range="$1_MIN-$1_MAX ($2-$3)" first="$2" last="$3"
+  shift 3
+  for reserved in "$@"; do
+    if [ "$first" -le "${reserved#*-}" ] && [ "$last" -ge "${reserved%-*}" ]; then
+      fail "$range overlaps $reserved"
+    fi
+  done
+}
 rtp_min="$(port_number RTP_PORT_MIN "${RTP_PORT_MIN:-}")" || exit 1
 rtp_max="$(port_number RTP_PORT_MAX "${RTP_PORT_MAX:-}")" || exit 1
-[ "$rtp_min" -ge 1024 ] && [ "$rtp_max" -le 65535 ] && [ "$rtp_min" -le "$rtp_max" ] ||
-  fail "RTP_PORT_MIN-RTP_PORT_MAX ($rtp_min-$rtp_max) is not a range of ports above 1023"
-for reserved in "10000 20000" "32768 60999"; do
-  set -- $reserved
-  if [ "$rtp_min" -le "$2" ] && [ "$rtp_max" -ge "$1" ]; then
-    fail "RTP_PORT_MIN-RTP_PORT_MAX ($rtp_min-$rtp_max) overlaps $1-$2"
-  fi
-done
+port_range RTP_PORT "$rtp_min" "$rtp_max" 10000-20000 32768-60999
+
+# Browser legs' own range, when it is set. A port in both ranges would open a
+# SIP leg's plain RTP to everyone.
+webrtc="with RTP"
+if [ -n "${WEBRTC_PORT_MIN:-}${WEBRTC_PORT_MAX:-}" ]; then
+  webrtc_min="$(port_number WEBRTC_PORT_MIN "${WEBRTC_PORT_MIN:-}")" || exit 1
+  webrtc_max="$(port_number WEBRTC_PORT_MAX "${WEBRTC_PORT_MAX:-}")" || exit 1
+  port_range WEBRTC_PORT "$webrtc_min" "$webrtc_max" "$rtp_min-$rtp_max" 10000-20000 32768-60999
+  export WEBRTC_PORT_MIN="$webrtc_min" WEBRTC_PORT_MAX="$webrtc_max"
+  webrtc="$webrtc_min-$webrtc_max"
+fi
 
 [ -n "${HOST_IP:-}" ] || fail "HOST_IP is not set"
 ext_file="${EXT_IP_FILE:-/etc/node-meta/ext-ip}"
@@ -126,6 +142,6 @@ fi
 
 export INSTANCE_ID="${NODE_NAME:-$HOST_IP}"
 
-echo "start: voiceblender on $HOST_IP (public $ext), SIP ${SIP_PORT:-5060}, TLS ${SIP_TLS_PORT:-off} (${SIP_TLS_CERT:-no certificate}), RTP ${RTP_PORT_MIN:-?}-${RTP_PORT_MAX:-?}, Deepgram $DEEPGRAM_BASE_URL (mip_opt_out $DEEPGRAM_MIP_OPT_OUT)"
+echo "start: voiceblender on $HOST_IP (public $ext), SIP ${SIP_PORT:-5060}, TLS ${SIP_TLS_PORT:-off} (${SIP_TLS_CERT:-no certificate}), RTP ${RTP_PORT_MIN:-?}-${RTP_PORT_MAX:-?}, WebRTC $webrtc, Deepgram $DEEPGRAM_BASE_URL (mip_opt_out $DEEPGRAM_MIP_OPT_OUT)"
 # exec: voiceblender must be process 1 to get the pod's signals.
 exec voiceblender

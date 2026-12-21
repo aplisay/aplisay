@@ -422,6 +422,14 @@ voiceblender's own variable names.
   for outgoing connections), so a firewall rule for one never opens the
   other. On a plain RTP leg voiceblender sends its audio to whoever last
   sent that port a packet. Open the range only to where audio comes from.
+- **Browser legs.** They are encrypted, and their audio comes from any
+  address. `WEBRTC_PORT_MIN` and `WEBRTC_PORT_MAX` give them a range of their
+  own, so that you can open that range to everyone and the one above only to
+  known senders. Set both, clear of the range above: `start.sh` and the engine
+  refuse an overlap. A leg takes one port for each IPv4 address of the node,
+  and one more for STUN. Empty, browser legs share the range above. An engine
+  without the setting ignores it, so look for `WebRTC port range configured`
+  in its log before you close the range above to browsers.
 - **Stopping.** The engine's preStop hook (`scripts/drain.sh`) asks for a
   drain (`POST /v1/drain`), then holds the pod until `/health/live` says
   `drained`, for at most `ENGINE_DRAIN_SECONDS`. While it drains the engine
