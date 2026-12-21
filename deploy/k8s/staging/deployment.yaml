@@ -28,17 +28,25 @@ spec:
           # The image Cloud Run runs, by the tag its build moves.
           image: europe-west1-docker.pkg.dev/llm-voice/containers/llm-agent/llm-agent-staging:staging
           imagePullPolicy: Always
+          # Not the image's own command: `yarn start` sets NODE_ENV to
+          # production, and the storage paths of recordings and fallback
+          # messages are made from it. Cloud Run starts with `yarn stage`.
+          command: ["node", "index.mjs"]
           ports:
             - name: http
               containerPort: 8080
               protocol: TCP
           env:
             - name: NODE_ENV
-              value: production
+              value: staging
             - name: LOGLEVEL
               value: info
             - name: PORT
               value: "8080"
+            # As on the Cloud Run service, where it is set outside the bundle.
+            # Change both together.
+            - name: PBX_RELEASE
+              value: "2c"
             # The Cloud Run server does the schema work of the database they share.
             - name: DB_SKIP_SCHEMA_WORK
               value: "true"
@@ -54,6 +62,12 @@ spec:
             # Cloud Run gets. A value in it replaces one of the same name above.
             - secretRef:
                 name: llm-agent-secretenv
+          # A new connection can still come here for a moment after the stop
+          # begins, and the server exits at once.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
           startupProbe:
             httpGet:
               path: /api/health

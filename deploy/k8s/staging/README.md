@@ -17,6 +17,8 @@ Both answers come from call control, so they agree but for the moment it takes t
 kubectl --context=<ams3 context> -n llm-agent rollout restart deployment/llm-agent
 ```
 
+It takes about 25 seconds, and the old copy answers until the new one does. Call control logs one `no answer to the phone resync claim: will ask again`. That is expected: the restart ends a request it keeps open.
+
 ## Before the first apply
 
 1. The presence store runs in the cluster (`deploy/k8s/base-presence` in the aplisay-b2bua repo).
@@ -39,11 +41,11 @@ kubectl --context=<ams3 context> -n llm-agent rollout restart deployment/llm-age
    ```
 
    The file holds `redis://api:<password>@presence.b2bua.svc.cluster.local:6379` and no line end.
-5. Any setting the Cloud Run service has outside the bundle, such as `PBX_RELEASE`. Compare them first: a copy with another release answers calls differently.
+5. The settings the Cloud Run service has outside the bundle. `NODE_ENV` and `PBX_RELEASE` are in `deployment.yaml`. Compare them first: a copy with another release answers calls differently, and one with another `NODE_ENV` keeps recordings and fallback messages in another place. Cloud Run's `NODE_ENV` is the one in its start command (`yarn stage`), not the one in this list.
 
    ```shell
    gcloud run services describe llm-agent-staging --region=europe-west1 \
-     --format='value(spec.template.spec.containers[0].env.list().extract(name))'
+     --format='yaml(spec.template.spec.containers[0].env, spec.template.spec.containers[0].args)'
    ```
 
 6. The database lets the cluster's nodes in, as it does for the provisioning service.
