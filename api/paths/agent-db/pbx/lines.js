@@ -74,7 +74,8 @@ export default function (logger) {
                         type: 'object',
                         properties: {
                           number: nullable('string'),
-                          display: { type: 'string' },
+                          display: { type: 'string', description: "The label of the line's key, cut to the length of the phone's keys. A person's own line has the number in it." },
+                          name: { type: 'string', description: 'The whole name, with no number. Left out when the extension has none.' },
                           internal: { type: 'boolean' },
                         },
                       },
