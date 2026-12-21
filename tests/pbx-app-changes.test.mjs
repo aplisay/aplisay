@@ -249,6 +249,28 @@ describe('the change feed', () => {
     expect(await refused(checkDevice(paired.deviceToken))).toEqual({ status: 403, code: 'removed' });
   });
 
+  test('a person who gets a first login is not removed in the feed', async () => {
+    const lee = await person('ownerA', 'Lee Park', '242', null);
+    const browser = (await ok(post('ownerA', '/phones', { kind: 'browser', label: 'Lee browser', people: [lee.entry.id] }), 201)).phone;
+    const spare = await login('lee', orgs.a, 'member');
+    const cursor = await now();
+    await ok(patch('ownerA', `/directory/entries/${lee.entry.id}`, { loginUserId: spare }));
+    const changes = await since(cursor);
+    expect(changes.filter((c) => c.kind !== 'lines')).toEqual([]);
+    expect(changes).toEqual(expect.arrayContaining([{ kind: 'lines', person: lee.entry.id }]));
+    await ok(del('ownerA', `/phones/${browser.id}`));
+  });
+
+  test('only a login taken away or replaced removes the person', async () => {
+    const { changesOfWrite } = await import('../lib/pbx/app-changes.js');
+    const rows = (loginUserId) => new Map([['phone-1', { kind: 'browser', entryId: 'entry-1', entryKind: 'person', loginUserId }]]);
+    const removed = (was, now) => changesOfWrite('org-1', { before: rows(was), after: rows(now) }).filter((c) => c.kind === 'person_removed');
+    expect(removed(null, 'user-1')).toEqual([]);
+    expect(removed('user-1', 'user-1')).toEqual([]);
+    expect(removed('user-1', null)).toEqual([{ organisationId: 'org-1', kind: 'person_removed', entryId: 'entry-1' }]);
+    expect(removed('user-1', 'user-2')).toEqual([{ organisationId: 'org-1', kind: 'person_removed', entryId: 'entry-1' }]);
+  });
+
   test('a handset paired by one login stops when its entry is linked to another', async () => {
     const first = await login('kim', orgs.a, 'member');
     const kim = await person('ownerA', 'Kim Lee', '241', first);
