@@ -986,6 +986,33 @@ describe('phone system directory API', () => {
       }
     });
 
+    test('a hunt step is 5 to 90 seconds, and one saved with more must be lowered at its next change', async () => {
+      const saved = process.env.PBX_RELEASE;
+      process.env.PBX_RELEASE = '1c';
+      const sales = made.sales.extension.id;
+      const step = (stepSeconds, more = {}) => patch('ownerA', `/directory/extensions/${sales}`, { params: { stepSeconds, ...more } });
+      try {
+        await ok(patch('ownerA', `/directory/extensions/${sales}`, { type: 'hunt', params: { stepSeconds: 90 } }));
+        for (const seconds of [91, 120]) {
+          const refused = await step(seconds);
+          expect([seconds, refused.status, refused.body.code, refused.body.field]).toEqual([seconds, 400, 'invalid_params', 'params.stepSeconds']);
+        }
+        // Saved before the limit came down: it is kept, and still used.
+        await db.Extension.update({ params: { stepSeconds: 120 } }, { where: { id: sales }, validate: false });
+        const plan = await resolve({ kind: 'extension', extensionId: sales, organisationId: orgs.a, callerId: '+447700900123' });
+        expect(plan.ring.steps.length).toBeGreaterThan(0);
+        expect(plan.ring.steps.map((row) => row.seconds)).toEqual(plan.ring.steps.map(() => 120));
+        const other = await patch('ownerA', `/directory/extensions/${sales}`, { params: { order: 'round_robin' } });
+        expect([other.status, other.body.field]).toEqual([400, 'params.stepSeconds']);
+        expect((await ok(step(60, { order: 'round_robin' }))).extension.params).toMatchObject({ stepSeconds: 60, order: 'round_robin' });
+      } finally {
+        await db.Extension.update({ params: {} }, { where: { id: sales }, validate: false });
+        await ok(patch('ownerA', `/directory/extensions/${sales}`, { type: 'ring_all' }));
+        if (saved === undefined) delete process.env.PBX_RELEASE;
+        else process.env.PBX_RELEASE = saved;
+      }
+    });
+
     test('a hunt group changed to another type loses the settings only a hunt group takes', async () => {
       const saved = process.env.PBX_RELEASE;
       process.env.PBX_RELEASE = '1c';
