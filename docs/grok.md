@@ -20,7 +20,9 @@ Without the key on the API server, `GET /models` lists none of the rows.
 | Row | What it is |
 |---|---|
 | `pipecat:xai/grok-voice-think-fast-2.0` | The Grok voice model, realtime, on the Pipecat worker. Billed per minute. |
-| `text:xai/grok-4.6` | The largest Grok text model, reasoning. |
+| `text:xai/grok-4.7` | The newest and largest Grok text model, reasoning, 500K context. |
+| `text:xai/grok-4.6` | The release before it, reasoning, 500K context. |
+| `text:xai/grok-4.5` | An earlier large model, reasoning, 500K context. |
 | `text:xai/grok-4.3` | Reasoning, 1M context, the fast choice for tool use. |
 | `text:xai/grok-4.20-0309-reasoning` | Reasoning, 1M context. |
 | `text:xai/grok-4.20-0309-non-reasoning` | No reasoning, 1M context, the lowest latency. |
@@ -154,8 +156,9 @@ streaming, MCP servers through the client-side bridge, and automatic prompt
 caching, whose cached tokens are metered as `cache_read_tokens`.
 
 - `options.effort` maps to `reasoning_effort`. `grok-4.3` takes `none`,
-  `low`, `medium`, `high` and `xhigh`; `grok-4.6` takes `low` to `xhigh`, so
-  `none` is sent as `low`; the two `grok-4.20-0309` models take no effort
+  `low`, `medium`, `high` and `xhigh`; `grok-4.5`, `grok-4.6` and `grok-4.7`
+  take `low` to `xhigh` (`grok-4.5` runs `xhigh` as `high`), so `none` is
+  sent as `low`; the two `grok-4.20-0309` models take no effort
   parameter, so it is omitted. The platform's `max` is sent as `xhigh`.
 - `options.temperature` is forwarded on `grok-4.20-0309-non-reasoning` only.
 - `options.maxTokens` is the output cap.
