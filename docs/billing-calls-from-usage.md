@@ -546,12 +546,15 @@ the `extension`, `recording` or `transcription` dimension must name its own
 technology, and prices nothing else. To add a charge by the minute on
 outside legs, add a line that matches `technology: pbx`.
 
-**The monthly charge for each extension.** Once an hour, and at each start,
-the server charges every live extension of an organisation with the phone
-system for the current calendar month (UK time), except extensions of type
-`connection`, which are free. The charge runs from the latest of the first of
-the month, the day the extension was created and the day charging started, by
-the day. The row is `technology: extension`, `provider: pbx`, `detail` the
+**The monthly charge for each extension.** Every live extension of an
+organisation with the phone system is charged for each calendar month (UK
+time), except extensions of type `connection`, which are free. The write that
+adds an extension charges its first month, in the same transaction as the
+add. Once an hour, and at each start, the server charges each new month, and
+any live extension that has no charge for the current month. The charge runs
+from the latest of the first of the month, the day the extension was created
+and the day charging started, by the day. The row is `technology: extension`,
+`provider: pbx`, `detail` the
 extension's type, `unit: day`, with the number of days, and it is priced by a
 line such as:
 
@@ -569,14 +572,16 @@ extension its own price.
   instead. A card version dated the first of a month prices that month.
 - **Once.** Each extension has one row a month, so the charge runs as often as
   it likes, on as many servers as there are, and charges once. A run that
-  finds a row without a cost (a run that stopped half way) costs it.
+  finds a row without a cost (a run or a write that stopped half way) costs
+  it.
 - **No price.** A charge the card cannot price (no `extension` line, or no
   card) is closed at nothing: `costMicros` 0, `costStatus` `unpriced`, with
   `metadata.unpricedBecause`. A card added later does not price a past month.
   To start charging from a month, give the card an `extension` line from that
   month on.
-- **In advance.** An extension removed during a month is not refunded, and one
-  created and removed between two runs is not charged.
+- **In advance.** An extension removed during a month is not refunded. One
+  added and then removed is charged its part month, however soon it is
+  removed.
 - **Organisation status.** A deactivated organisation (`status`
   `deactivated`) is not charged, and its phones take no calls except to 999
   and 112 ([the phone system](phone-system.md#a-deactivated-organisation)). A
@@ -586,11 +591,17 @@ extension its own price.
   day the extension was created, and nothing more if that month was already
   charged. The day it came back is not recorded, so it is not used.
 - **In a write.** A directory write shows the charges it starts and stops in
-  its effect (`effect.charges`), also in a dry run. Each start quotes what the
-  job will charge this month, from the same day and on the same card, and
-  nothing more for a month already charged. `priced` is false when the card
-  has no `extension` line. A write for a deactivated organisation shows no
-  charges.
+  its effect (`effect.charges`), also in a dry run. A charge starts when an
+  extension is created, restored, or changed from `connection` to a charged
+  type. Each start quotes what the write charges this month, and nothing more
+  for a month already charged. `priced` is false when the card has no
+  `extension` line. The write makes the usage row in its own transaction, so a
+  write that fails charges nothing, and the row is costed and drawn from the
+  balance as soon as the write is saved. A dry run charges nothing. A write
+  for a deactivated organisation shows and makes no charges.
+- **What the hourly run still adds.** A first row that no write made: for the
+  extensions that were there when charging started, and for the month a
+  deactivated organisation is made active again.
 
 **Recording and transcription.** The end of a call or leg may say how much
 was transcribed (`transcribedMs`). Call control sends how long a call's
