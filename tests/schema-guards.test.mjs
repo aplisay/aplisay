@@ -15,9 +15,9 @@ function upgradedRows() {
 }
 
 describe('guarded schema steps', () => {
-  test('registrar HA1, the phone system, brands, phone provisioning, the outbound policy, call redaction, the extension charge, phone resync, emergency records, transcript speakers, edit versions, phone line alarms, trunk owners, app phones, person status, the change feed, the hunt order facts and what an outside number rings for, in version order', () => {
+  test('registrar HA1, the phone system, brands, phone provisioning, the outbound policy, call redaction, the extension charge, phone resync, emergency records, transcript speakers, edit versions, phone line alarms, trunk owners, app phones, person status, the change feed, the hunt order facts, what an outside number rings for and the count of wrong pairing codes, in version order', () => {
     expect(Object.entries(GUARDED_STEPS).map(([name, step]) => [name, step.version]))
-      .toEqual([['registrarHA1', 72], ['phoneSystem', 73], ['brands', 74], ['phoneProvisioning', 76], ['outboundPolicy', 77], ['callRedaction', 78], ['extensionCharge', 79], ['phoneResync', 80], ['emergencyRecords', 81], ['transcriptSpeaker', 82], ['editVersions', 84], ['pbxLockouts', 85], ['trunkOwner', 86], ['appDevices', 87], ['personStatus', 88], ['appChanges', 89], ['huntFacts', 90], ['phoneRingsFor', 91]]);
+      .toEqual([['registrarHA1', 72], ['phoneSystem', 73], ['brands', 74], ['phoneProvisioning', 76], ['outboundPolicy', 77], ['callRedaction', 78], ['extensionCharge', 79], ['phoneResync', 80], ['emergencyRecords', 81], ['transcriptSpeaker', 82], ['editVersions', 84], ['pbxLockouts', 85], ['trunkOwner', 86], ['appDevices', 87], ['personStatus', 88], ['appChanges', 89], ['huntFacts', 90], ['phoneRingsFor', 91], ['appPairingTries', 92]]);
   });
 
   test('a schema 89 database, or one whose index build was cut short, lacks only the hunt order facts step', () => {
@@ -27,6 +27,12 @@ describe('guarded schema steps', () => {
     expect(missingParts('huntFacts', none)).toEqual(guardedIndexes());
     const oneShort = upgradedRows().filter((row) => row.index_name !== 'calls_open');
     expect(missingParts('huntFacts', oneShort)).toEqual(['calls_open']);
+  });
+
+  test('a schema 91 database lacks only the count of wrong pairing codes', () => {
+    const rows = upgradedRows().filter((row) => row.table_name !== 'app_pairing_tries');
+    for (const step of Object.keys(GUARDED_STEPS).filter((name) => name !== 'appPairingTries')) expect(missingParts(step, rows)).toEqual([]);
+    expect(missingParts('appPairingTries', rows)).toEqual(['app_pairing_tries']);
   });
 
   test('a schema 90 database lacks only what an outside number rings for', () => {
