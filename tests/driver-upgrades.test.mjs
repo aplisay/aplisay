@@ -51,6 +51,17 @@ describe('OpenAi (Responses) effort gating', () => {
     expect(OpenAi.effortFor('gpt-5.6-sol', undefined, logger)).toBeUndefined();
   });
 
+  test('none degrades to low on the GPT-6 Sol and Astra models; Terra and Luna take it', () => {
+    expect(OpenAi.effortFor('gpt-6.2-sol', 'none', logger)).toBe('low');
+    expect(OpenAi.effortFor('gpt-6.3-astra', 'none', logger)).toBe('low');
+    expect(OpenAi.effortFor('gpt-6.1-terra', 'none', logger)).toBe('none');
+    expect(OpenAi.effortFor('gpt-6-luna', 'none', logger)).toBe('none');
+    expect(OpenAi.effortFor('gpt-5.6-terra', 'none', logger)).toBe('none');
+    for (const model of ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna']) {
+      expect(OpenAi.effortFor(model, 'max', logger)).toBe('max');
+    }
+  });
+
   test('function tools are the FLAT Responses shape', () => {
     const oa = new OpenAi(baseArgs('text:openai/gpt-5.6-terra'));
     oa.functions = [{ name: 'f1', description: 'd', input_schema: { type: 'object', properties: { a: { type: 'string' } } } }];
@@ -299,7 +310,8 @@ describe('xAI (Grok) driver', () => {
     expect(grok.requestBody([])).not.toHaveProperty('max_completion_tokens');
     expect(Xai.provider).toBe('xai');
     expect(Xai.allModels.map(([id]) => id)).toEqual([
-      'xai/grok-4.6', 'xai/grok-4.3', 'xai/grok-4.20-0309-reasoning', 'xai/grok-4.20-0309-non-reasoning',
+      'xai/grok-4.6', 'xai/grok-4.7', 'xai/grok-4.5', 'xai/grok-4.3',
+      'xai/grok-4.20-0309-reasoning', 'xai/grok-4.20-0309-non-reasoning',
     ]);
   });
 
@@ -311,6 +323,11 @@ describe('xAI (Grok) driver', () => {
     // grok-4.6 rejects the value none: the nearest level is low.
     expect(Xai.effortFor('grok-4.6', 'none', logger)).toBe('low');
     expect(Xai.effortFor('grok-4.6', 'high', logger)).toBe('high');
+    // so do grok-4.7 and grok-4.5.
+    expect(Xai.effortFor('grok-4.7', 'none', logger)).toBe('low');
+    expect(Xai.effortFor('grok-4.7', 'max', logger)).toBe('xhigh');
+    expect(Xai.effortFor('grok-4.5', 'none', logger)).toBe('low');
+    expect(Xai.effortFor('grok-4.5', 'medium', logger)).toBe('medium');
     // both 4.20 models reject the parameter outright.
     expect(Xai.effortFor('grok-4.20-0309-reasoning', 'high', logger)).toBeUndefined();
     expect(Xai.effortFor('grok-4.20-0309-non-reasoning', 'low', logger)).toBeUndefined();

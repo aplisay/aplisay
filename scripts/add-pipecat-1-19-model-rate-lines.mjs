@@ -69,18 +69,21 @@ export const MODELS = {
   },
 };
 
-/** The card's factor over list prices: PIPECAT_1_19_PRICE_FACTOR, else the Sonnet 5 reference, else 1. */
-export function factorFor(lines, env = process.env) {
-  if (env.PIPECAT_1_19_PRICE_FACTOR) return Number(env.PIPECAT_1_19_PRICE_FACTOR);
+/** The variable that sets this script's factor outright. */
+const FACTOR_ENV = 'PIPECAT_1_19_PRICE_FACTOR';
+
+/** The card's factor over list prices: the `factorEnv` variable, else the Sonnet 5 reference, else 1. */
+export function factorFor(lines, env = process.env, factorEnv = FACTOR_ENV) {
+  if (env[factorEnv]) return Number(env[factorEnv]);
   // An empty env so the xAI override variable is not consulted.
   return priceFactorFor(lines, {});
 }
 
-/** Every line MODELS calls for, at the list digits scaled by `factor`. */
-export function modelLines(factor = 1) {
+/** Every line `models` calls for, at the list digits scaled by `factor`. */
+export function modelLines(factor = 1, models = MODELS) {
   // The raw list digits are exact; only a scaled price is rounded.
   const scaled = (price) => (factor === 1 ? price : round2sf(price * factor));
-  return Object.entries(MODELS).flatMap(([detail, { provider, prices }]) => Object.entries(prices).map(([unit, price]) => ({
+  return Object.entries(models).flatMap(([detail, { provider, prices }]) => Object.entries(prices).map(([unit, price]) => ({
     dim: 'model', match: { technology: 'llm', provider, detail, unit }, unit: 'token', priceMicros: scaled(price),
   })));
 }
@@ -91,11 +94,16 @@ export function pricesModels(lines) {
 }
 
 /** The lines to add to one card, minus those already present. Pure, for tests. */
-export function additionsFor(lines, { factor = 1 } = {}) {
-  return modelLines(factor).filter((l) => !hasLine(lines, l));
+export function additionsFor(lines, { factor = 1, models = MODELS } = {}) {
+  return modelLines(factor, models).filter((l) => !hasLine(lines, l));
 }
 
-async function main() {
+/**
+ * Add the lines `models` calls for to every target card. Shared with the
+ * later scripts that seed token lines the same way, which pass their own
+ * `models` and `factorEnv`.
+ */
+export async function main({ models = MODELS, factorEnv = FACTOR_ENV } = {}) {
   const pg = (await import('pg')).default;
   const { loadEnv } = await import('./env.mjs');
   loadEnv();
@@ -103,9 +111,9 @@ async function main() {
     throw new Error('POSTGRES_* not set, is .env present? (select one with -p /path/to/.env)');
   }
   const dryRun = process.argv.includes('--dry-run') || Boolean(process.env.DRY_RUN);
-  const override = process.env.PIPECAT_1_19_PRICE_FACTOR;
+  const override = process.env[factorEnv];
   if (override && !(Number.isFinite(Number(override)) && Number(override) > 0)) {
-    throw new Error('PIPECAT_1_19_PRICE_FACTOR must be a positive number');
+    throw new Error(`${factorEnv} must be a positive number`);
   }
 
   const client = new pg.Client({
@@ -146,8 +154,8 @@ async function main() {
 
     for (const card of cards) {
       const lines = Array.isArray(card.detail?.lines) ? card.detail.lines : [];
-      const factor = factorFor(lines);
-      const additions = additionsFor(lines, { factor });
+      const factor = factorFor(lines, process.env, factorEnv);
+      const additions = additionsFor(lines, { factor, models });
       if (!additions.length) {
         console.log(`rate card "${card.name}" (id ${card.id}) already carries every line, nothing to do`);
         continue;
@@ -192,9 +200,13 @@ async function main() {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch((e) => {
+/** Run `run` when `url` is the script node was started with, exiting 1 on failure. */
+export function runAsScript(url, run) {
+  if (!process.argv[1] || url !== pathToFileURL(process.argv[1]).href) return;
+  run().catch((e) => {
     console.error('rate-line seeding failed:', e?.message || e);
     process.exit(1);
   });
 }
+
+runAsScript(import.meta.url, () => main());
