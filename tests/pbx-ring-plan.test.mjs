@@ -1068,6 +1068,69 @@ describe('short codes', () => {
   });
 });
 
+describe('a transfer to one line and do not disturb', () => {
+  const toLine = (snapshot, phoneId, position = 1) => {
+    const line = [...build(snapshot).lineById.values()].find((row) => row.phoneId === phoneId && row.position === position);
+    return plan(snapshot, { kind: 'line', lineNumber: line.lineNumber, callerId: CALLER });
+  };
+  const dnd = (entryId, until = null) => ({ entryId, status: 'dnd', until });
+
+  test('rings the line while its person is available or away', () => {
+    const s = baseSnapshot();
+    expect(toLine(s, 'p-priya-desk')).toMatchObject({ action: 'ring', target: { kind: 'line', phoneId: 'p-priya-desk' }, skipped: [] });
+    s.statuses = [{ entryId: 'e-priya', status: 'away', until: null }];
+    expect(toLine(s, 'p-priya-desk').action).toBe('ring');
+  });
+
+  test('is refused, with the reason, while the person is on do not disturb', () => {
+    const s = baseSnapshot();
+    s.statuses = [dnd('e-priya')];
+    const refused = toLine(s, 'p-priya-desk');
+    expect(refused).toMatchObject({
+      action: 'refuse',
+      reason: 'do_not_disturb',
+      organisationId: s.organisation.id,
+      target: { kind: 'line', phoneId: 'p-priya-desk', name: expect.any(String) },
+      skipped: [{ entryId: 'e-priya', phoneId: 'p-priya-desk', reason: 'do_not_disturb' }],
+    });
+    expect(refused).not.toHaveProperty('ring');
+    // Any line of the phone, a shared one too.
+    expect(toLine(s, 'p-priya-desk', 2)).toMatchObject({ action: 'refuse', reason: 'do_not_disturb' });
+    // Someone else's phone still rings.
+    expect(toLine(s, 'p-rob-desk').action).toBe('ring');
+  });
+
+  test('rings again once the do not disturb has ended', () => {
+    const s = baseSnapshot();
+    s.statuses = [dnd('e-priya', new Date(WED_1930.valueOf() - 1000))];
+    expect(toLine(s, 'p-priya-desk').action).toBe('ring');
+    s.statuses = [dnd('e-priya', new Date(WED_1930.valueOf() + 1000))];
+    expect(toLine(s, 'p-priya-desk').action).toBe('refuse');
+  });
+
+  test('a phone shared with someone who is not on do not disturb still rings', () => {
+    const s = baseSnapshot();
+    s.phonePeople.push({ phoneId: 'p-priya-desk', entryId: 'e-ellie', position: 2 });
+    s.statuses = [dnd('e-priya')];
+    expect(toLine(s, 'p-priya-desk')).toMatchObject({ action: 'ring', skipped: [] });
+    s.statuses = [dnd('e-priya'), dnd('e-ellie')];
+    expect(toLine(s, 'p-priya-desk')).toMatchObject({
+      action: 'refuse',
+      reason: 'do_not_disturb',
+      skipped: [
+        { entryId: 'e-priya', phoneId: 'p-priya-desk', reason: 'do_not_disturb' },
+        { entryId: 'e-ellie', phoneId: 'p-priya-desk', reason: 'do_not_disturb' },
+      ],
+    });
+  });
+
+  test('a do-not-ring rule of the phone still does not stop it', () => {
+    const s = baseSnapshot();
+    s.rules.push({ phoneId: 'p-priya-desk', appliesTo: 'all', extensionIds: null, schedule: { always: true }, action: 'do_not_ring', enabled: true });
+    expect(toLine(s, 'p-priya-desk').action).toBe('ring');
+  });
+});
+
 describe('caller ID for a call out from a line', () => {
   const ROB_LINE = 'ln-p-rob-desk-1';
   const presented = (snapshot, lineId = ROB_LINE) => plan(snapshot, { kind: 'dialled', lineId, digits: '02079460999' });

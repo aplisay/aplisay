@@ -10,7 +10,7 @@ import openapi from 'express-openapi';
 import request from 'supertest';
 import yaml from 'js-yaml';
 import {
-  setupRealDatabase, teardownRealDatabase, Organisation, User,
+  setupRealDatabase, teardownRealDatabase, Organisation, User, Agent, Instance,
 } from './setup/database-test-wrapper.js';
 import { presenceStandIn } from './setup/presence-stand-in.js';
 import { closePresenceStore } from '../lib/pbx/presence-store.js';
@@ -254,6 +254,41 @@ describe("a person's status", () => {
     test('away stops nothing', async () => {
       await ok(status(priyaDevice, { set: 'away' }));
       expect(legsOf(await ringExtension(made.priya.extension))).toHaveLength(2);
+    });
+
+    test("stops an agent's transfer to one line of the person's phone, and says why", async () => {
+      const agent = await Agent.create({
+        name: 'Line transfer test agent', description: 't', modelName: 'livekit:ultravox/ultravox-v0.7', prompt: 'You are a test agent.',
+        options: {}, functions: {}, keys: [], userId: users.rob.id, organisationId: orgs.a,
+      });
+      const instance = await Instance.create({ agentId: agent.id, type: 'pipecat', key: 'k', userId: users.rob.id, organisationId: orgs.a });
+      const toLine = (phone) => resolve({
+        kind: 'agentTarget', organisationId: orgs.a, instanceId: instance.id, target: `line:${phone.lines[0].lineNumber}`, callerId: '+447700900123',
+      });
+      try {
+        expect(await toLine(made.priyaApp)).toMatchObject({ action: 'ring', target: { kind: 'line', phoneId: made.priyaApp.id } });
+        await ok(status(priyaDevice, { set: 'dnd' }));
+        const refusedPlan = await toLine(made.priyaApp);
+        expect(refusedPlan).toMatchObject({
+          action: 'refuse',
+          reason: 'do_not_disturb',
+          organisationId: orgs.a,
+          target: { kind: 'line', phoneId: made.priyaApp.id },
+          skipped: [{ entryId: made.priya.entry.id, phoneId: made.priyaApp.id, reason: 'do_not_disturb' }],
+        });
+        expect(refusedPlan.ring).toBeUndefined();
+        // Each phone of the person, and the form that names the line with no agent.
+        expect(await toLine(made.priyaBrowser)).toMatchObject({ action: 'refuse', reason: 'do_not_disturb' });
+        expect(await resolve({ kind: 'line', organisationId: orgs.a, lineNumber: made.priyaApp.lines[0].lineNumber }))
+          .toMatchObject({ action: 'refuse', reason: 'do_not_disturb' });
+        // A colleague's line still rings.
+        expect(await toLine(made.robApp)).toMatchObject({ action: 'ring', target: { phoneId: made.robApp.id } });
+        await ok(status(priyaDevice, { set: 'available' }));
+        expect((await toLine(made.priyaApp)).action).toBe('ring');
+      } finally {
+        await Instance.destroy({ where: { id: instance.id } });
+        await Agent.destroy({ where: { id: agent.id } });
+      }
     });
 
     test('shows in what an extension rings now, and in whether its person is free', async () => {
