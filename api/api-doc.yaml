@@ -3962,7 +3962,7 @@ components:
         transcribe:
           type: boolean
           description: "A transcript of each recorded call, only while `record` is true. Default false. Switching it on answers 503 `phone_system_not_ready` until the database has the transcript upgrade."
-        stepSeconds: { type: integer, minimum: 5, maximum: 120, description: "Type `hunt` only: how long each member's phones ring before the next member's. Default 20." }
+        stepSeconds: { type: integer, minimum: 5, maximum: 90, description: "Type `hunt` only: how long each member's phones ring before the next member's. Default 20." }
         order:
           type: string
           enum: [fixed, round_robin, longest_idle]

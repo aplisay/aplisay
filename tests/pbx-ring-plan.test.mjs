@@ -1320,7 +1320,9 @@ describe('extension params', () => {
 
   test('stepSeconds and order are only for hunt, from release 1c', () => {
     expect(ok('hunt', { stepSeconds: 5, order: 'longest_idle' }, '1c').ok).toBe(true);
-    expect(ok('hunt', { stepSeconds: 120, order: 'round_robin' }, '1c').ok).toBe(true);
+    expect(ok('hunt', { stepSeconds: 90, order: 'round_robin' }, '1c').ok).toBe(true);
+    refusedAs(ok('hunt', { stepSeconds: 91 }, '1c'), 'invalid_params', 'params.stepSeconds');
+    refusedAs(ok('hunt', { stepSeconds: 120 }, '1c'), 'invalid_params', 'params.stepSeconds');
     expect(ok('hunt', { order: 'fixed' }, '1c').ok).toBe(true);
     refusedAs(ok('hunt', { stepSeconds: 4 }, '1c'), 'invalid_params', 'params.stepSeconds');
     refusedAs(ok('hunt', { stepSeconds: 121 }, '1c'), 'invalid_params', 'params.stepSeconds');
