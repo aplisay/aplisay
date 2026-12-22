@@ -142,7 +142,7 @@ To configure an agent-level fallback, specify the ID of another agent:
 }
 ```
 
-The fallback agent must already exist, and it must belong to the same organisation as the agent that falls back to it. On Pipecat it must also be a voice agent (type `interactive-audio`) with a `pipecat:` model, because the call cannot move to another runtime. None of this is checked when the agent is saved. A fallback agent that is missing, belongs to another organisation, or cannot run on the call's runtime is skipped when the call fails over, and the chain moves on to the primary agent's next step.
+The fallback agent must already exist, and it must belong to the same organisation as the agent that falls back to it. It must also be a voice agent (type `interactive-audio`) with a model on the call's own runtime, because the call cannot move to another runtime: a `livekit:` model for a LiveKit call, a `pipecat:` model for a Pipecat call. None of this is checked when the agent is saved. A fallback agent that is missing, belongs to another organisation, or cannot run on the call's runtime is skipped when the call fails over, and the chain moves on to the primary agent's next step.
 
 When the primary agent fails, the system will:
 - Fetch the fallback agent by ID
@@ -499,7 +499,7 @@ All properties are optional, but at least one should be specified for failover t
 
 - **Verify agent exists**: The fallback agent ID must reference an existing agent
 - **Check the organisation**: The fallback agent must belong to the same organisation as the agent that falls back to it. An agent in another organisation is treated as not found
-- **Check the runtime**: On Pipecat the fallback agent must be a voice agent with a `pipecat:` model. Any other agent is skipped in the same way
+- **Check the runtime**: The fallback agent must be a voice agent with a model on the call's own runtime: a `livekit:` model on LiveKit, a `pipecat:` model on Pipecat. Any other agent is skipped in the same way
 - **Check logs**: Look for `fallback agent failed` (Pipecat) or `Failed to fetch or use fallback agent` (LiveKit). The chain then moves on to the model, message or number step
 
 ### Message Fallback Not Playing
