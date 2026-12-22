@@ -100,6 +100,8 @@ const versionResponses = (verb) => {
 
 const agentGet = async (req, res) => {
   let { agentId } = req.params;
+  // Before the built-in branch, which also answers with an agent.
+  if (!requirePermission(res, 'agent', 'read')) return;
   if (isBuiltinAgentId(agentId)) {
     // R1/F7 — built-ins are gated by their `builtin:<id>` access prefix.
     if (!isModelAllowed(agentId, res.locals.user?._allowedModels)) {
@@ -231,6 +233,16 @@ agentGet.apiDoc = {
                 }
               }
             }
+          }
+        }
+      }
+    },
+    403: {
+      description: "Requires `agent:read`. Or `model_not_permitted`: the agent's model is outside the caller's model list.",
+      content: {
+        'application/json': {
+          schema: {
+            $ref: '#/components/schemas/Error'
           }
         }
       }

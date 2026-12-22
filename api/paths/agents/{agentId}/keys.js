@@ -27,6 +27,7 @@ export default function (logger) {
  */
 const agentKeysList = async (req, res) => {
   const { agentId } = req.params;
+  if (!requirePermission(res, 'agent', 'read')) return;
   if (isBuiltinAgentId(agentId)) {
     return res.status(404).send({ message: `Agent with ID ${agentId} not found` });
   }
@@ -75,6 +76,10 @@ agentKeysList.apiDoc = {
           },
         },
       },
+    },
+    403: {
+      description: 'Requires `agent:read`.',
+      content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } },
     },
     default: {
       description: 'An error occurred',
