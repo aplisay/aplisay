@@ -319,6 +319,10 @@ or Telnyx number.**
 - *Worker spike.* Join a throwaway `aiortc` script to that call as a WebRTC
   peer: hear the caller, speak back.
 
+The scripts for both are in
+[agents/pipecat/integration/cloudflare-sip-spike](../agents/pipecat/integration/cloudflare-sip-spike/README.md),
+with a results sheet. They have run against a local stand-in only.
+
 Gate: the SIP side behaves as documented and the delay is acceptable.
 
 **Step 1. The gateway route (section 4.3), if phone calls with no gateway to
