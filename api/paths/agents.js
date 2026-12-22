@@ -189,6 +189,7 @@ function sanitizeAgentSearchToken(raw) {
 }
 
 const agentList = (async (req, res) => {
+  if (!requirePermission(res, 'agent', 'read')) return;
   const scopeWhere = scopeWhereForUser(res.locals.user);
 
   const limitRaw = req.query.limit;
@@ -302,6 +303,16 @@ agentList.apiDoc = {
               }
             },
             required: ['agents', 'next']
+          }
+        }
+      }
+    },
+    403: {
+      description: 'Requires `agent:read`.',
+      content: {
+        'application/json': {
+          schema: {
+            $ref: '#/components/schemas/Error'
           }
         }
       }
