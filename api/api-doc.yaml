@@ -4122,7 +4122,9 @@ components:
         people:
           type: array
           items: { type: string, format: uuid }
-          description: On create. The people the phone rings for, in order.
+          description: >-
+            On create. The people the phone rings for, in order. A browser phone or an app phone takes one person at
+            most (400 `phone_one_person`), and an outside number exactly one (400 `external_one_person`).
     PhoneRule:
       type: object
       description: >-

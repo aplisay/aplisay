@@ -223,7 +223,7 @@ describe('the change feed', () => {
   test('a browser phone removed, or that rings first for someone else, is a device removed', async () => {
     const browser = (await ok(post('ownerA', '/phones', { kind: 'browser', label: 'Spare browser', people: [made.priya.entry.id] }), 201)).phone;
     let cursor = await now();
-    await ok(put('ownerA', `/phones/${browser.id}/people`, { entryIds: [made.rob.entry.id, made.priya.entry.id] }));
+    await ok(put('ownerA', `/phones/${browser.id}/people`, { entryIds: [made.rob.entry.id] }));
     expect((await since(cursor)).filter((c) => c.kind === 'device_removed')).toEqual([{ kind: 'device_removed', device: browser.id }]);
     cursor = await now();
     await ok(del('ownerA', `/phones/${browser.id}`));

@@ -385,6 +385,149 @@ describe('app phones', () => {
     });
   });
 
+  describe('one person', () => {
+    const onePerson = { status: 400, code: 'phone_one_person' };
+
+    test('a second person is refused on an app phone and on a browser phone', async () => {
+      const both = [made.priya.entry.id, made.rob.entry.id];
+      const created = await post('ownerA', '/phones', { kind: 'app', label: 'For two', people: both });
+      expect([created.status, created.body.code, created.body.field]).toEqual([400, 'phone_one_person', 'people']);
+      expect({
+        browser: await refused(post('ownerA', '/phones', { kind: 'browser', label: 'For two', people: both })),
+        set: await refused(put('ownerA', `/phones/${made.priyaApp.id}/people`, { entryIds: both })),
+        add: await refused(post('ownerA', `/phones/${made.priyaApp.id}/people`, { entryId: made.rob.entry.id })),
+        setBrowser: await refused(put('ownerA', `/phones/${made.priyaBrowser.id}/people`, { entryIds: both })),
+        dryRun: await refused(put('ownerA', `/phones/${made.priyaApp.id}/people?dryRun=true`, { entryIds: both })),
+      }).toEqual({ browser: onePerson, set: onePerson, add: onePerson, setBrowser: onePerson, dryRun: onePerson });
+      const { phones } = await ok(get('ownerA', '/phones?kind=app'));
+      expect(phones.map((phone) => phone.label)).not.toContain('For two');
+      expect((await ok(get('ownerA', `/phones/${made.priyaApp.id}`))).people.map((row) => row.entryId)).toEqual([made.priya.entry.id]);
+    });
+
+    test('a phone with no person, and a change to another person, are still taken', async () => {
+      const spare = await appPhone('ownerA', 'Nobody yet', []);
+      expect(spare.people).toEqual([]);
+      expect((await ok(post('ownerA', `/phones/${spare.id}/people`, { entryId: made.rob.entry.id }), 201)).people.map((row) => row.entryId))
+        .toEqual([made.rob.entry.id]);
+      expect((await ok(put('ownerA', `/phones/${spare.id}/people`, { entryIds: [made.priya.entry.id] }))).people.map((row) => row.entryId))
+        .toEqual([made.priya.entry.id]);
+      expect((await ok(del('ownerA', `/phones/${spare.id}/people/${made.priya.entry.id}`))).people).toEqual([]);
+      await ok(del('ownerA', `/phones/${spare.id}`));
+    });
+
+    test('a phone that already holds two people keeps them until its people are changed, and then takes one', async () => {
+      const spare = await appPhone('ownerA', 'Old shared mobile', [made.priya.entry.id]);
+      await db.PhonePerson.create({ organisationId: orgs.a, phoneId: spare.id, entryId: made.rob.entry.id, position: 2 });
+      const both = [made.priya.entry.id, made.rob.entry.id];
+      expect((await ok(get('ownerA', `/phones/${spare.id}`))).people.map((row) => row.entryId)).toEqual(both);
+      expect((await ok(call('patch')('ownerA', `/phones/${spare.id}`, { label: 'Old shared' }))).phone.label).toBe('Old shared');
+      expect(await refused(put('ownerA', `/phones/${spare.id}/people`, { entryIds: both }))).toEqual(onePerson);
+      expect((await ok(del('ownerA', `/phones/${spare.id}/people/${made.rob.entry.id}`))).people.map((row) => row.entryId))
+        .toEqual([made.priya.entry.id]);
+      await ok(del('ownerA', `/phones/${spare.id}`));
+    });
+
+    test('a removed person is not restored onto a phone that rings for someone else now', async () => {
+      const ola = await person('ownerA', 'Ola Berg', '243');
+      const spare = await appPhone('ownerA', 'Ola mobile', [ola.entry.id]);
+      await ok(del('ownerA', `/directory/entries/${ola.entry.id}`));
+      await ok(put('ownerA', `/phones/${spare.id}/people`, { entryIds: [made.rob.entry.id] }));
+      const res = await post('ownerA', `/directory/entries/${ola.entry.id}/restore`);
+      expect([res.status, res.body.code, res.body.detail]).toEqual([409, 'phone_one_person', { phoneId: spare.id }]);
+      await ok(del('ownerA', `/phones/${spare.id}`));
+      await ok(post('ownerA', `/directory/entries/${ola.entry.id}/restore`));
+      await ok(del('ownerA', `/directory/entries/${ola.entry.id}`));
+    });
+  });
+
+  describe('a member adds their own app phone', () => {
+    const notYours = { status: 403, code: 'not_your_phone' };
+    const appPhonesOf = async (entryId) => (await ok(get('ownerA', `/phones?kind=app&entryId=${entryId}`))).phones;
+
+    beforeAll(async () => {
+      await login('mia', orgs.a, 'member');
+      made.mia = await person('ownerA', 'Mia Chen', '244', users.mia.id);
+      await login('nia', orgs.a, 'member');
+    });
+
+    test('for themself only', async () => {
+      expect({
+        someoneElse: await refused(post('mia', '/phones', { kind: 'app', label: 'Not mine', people: [made.rob.entry.id] })),
+        two: await refused(post('mia', '/phones', { kind: 'app', label: 'Not mine', people: [made.mia.entry.id, made.rob.entry.id] })),
+        nobody: await refused(post('mia', '/phones', { kind: 'app', label: 'Not mine', people: [] })),
+        noPerson: await refused(post('nia', '/phones', { kind: 'app', label: 'Nia mobile' })),
+        otherOrganisation: await refused(post('mia', `/phones?organisationId=${orgs.b}`, { kind: 'app', label: 'Not mine' })),
+      }).toEqual({ someoneElse: notYours, two: notYours, nobody: notYours, noPerson: notYours, otherOrganisation: { status: 404, code: 'not_found' } });
+      expect(await appPhonesOf(made.mia.entry.id)).toEqual([]);
+    });
+
+    test('and no other kind of phone', async () => {
+      for (const body of [
+        { kind: 'browser', label: 'Mia browser', people: [made.mia.entry.id] },
+        { kind: 'external', label: 'Mia mobile', number: '+447700900555', people: [made.mia.entry.id] },
+        { kind: 'deskphone', label: 'Mia desk', mac: '000413aabbcc', model: 'D785', people: [made.mia.entry.id] },
+      ]) {
+        const res = await post('mia', '/phones', body);
+        expect([body.kind, res.status, res.body.message]).toEqual([body.kind, 403, 'forbidden']);
+      }
+      const { phones } = await ok(get('ownerA', `/phones?entryId=${made.mia.entry.id}`));
+      expect(phones).toEqual([]);
+    });
+
+    test('not before app phones are released', async () => {
+      await withEnv({ PBX_RELEASE: '2b' }, async () => {
+        expect(await refused(post('mia', '/phones', { kind: 'app', label: 'Mia mobile' }))).toEqual({ status: 409, code: 'phone_kind_not_available' });
+      });
+    });
+
+    test('once, with a dry run first, and then pairs a handset to it', async () => {
+      const dry = await ok(post('mia', '/phones?dryRun=true', { kind: 'app', label: 'Mia mobile' }));
+      expect(dry.dryRun).toBe(true);
+      expect(await appPhonesOf(made.mia.entry.id)).toEqual([]);
+
+      const { phone } = await ok(post('mia', '/phones', { kind: 'app', label: 'Mia mobile', people: [made.mia.entry.id], number: '+447700900556', ringsFor: 'owned' }), 201);
+      expect([phone.kind, phone.label, phone.number ?? null]).toEqual(['app', 'Mia mobile', null]);
+      expect(phone.people.map((row) => row.entryId)).toEqual([made.mia.entry.id]);
+      expect(phone.lines.map((line) => line.number)).toEqual(['244']);
+      expect((await db.Phone.findByPk(phone.id)).addedBy).toBe(users.mia.id);
+
+      const again = await post('mia', '/phones', { kind: 'app', label: 'Second mobile' });
+      expect([again.status, again.body.code, again.body.detail]).toEqual([409, 'app_phone_exists', { phoneId: phone.id }]);
+      expect((await appPhonesOf(made.mia.entry.id)).map((row) => row.id)).toEqual([phone.id]);
+
+      const { paired } = await pairNew('mia', phone.id);
+      expect(paired.person).toEqual({ id: made.mia.entry.id, name: 'Mia Chen' });
+      made.miaApp = phone;
+    });
+
+    test('a member who has one from an admin is told so', async () => {
+      const res = await post('priya', '/phones', { kind: 'app', label: 'Another mobile' });
+      expect([res.status, res.body.code]).toEqual([409, 'app_phone_exists']);
+      expect((await appPhonesOf(made.priya.entry.id)).map((row) => row.id)).toContain(res.body.detail.phoneId);
+    });
+
+    test('a member cannot change or remove the phone, and an admin can', async () => {
+      const forbidden = async (pending) => {
+        const res = await pending;
+        return [res.status, res.body.message];
+      };
+      expect(await forbidden(del('mia', `/phones/${made.miaApp.id}`))).toEqual([403, 'forbidden']);
+      expect(await forbidden(call('patch')('mia', `/phones/${made.miaApp.id}`, { label: 'Renamed' }))).toEqual([403, 'forbidden']);
+      expect(await forbidden(put('mia', `/phones/${made.miaApp.id}/people`, { entryIds: [] }))).toEqual([403, 'forbidden']);
+      await ok(del('adminA', `/phones/${made.miaApp.id}`));
+      // With that one gone she may add another.
+      const { phone } = await ok(post('mia', '/phones', { kind: 'app', label: 'Mia mobile' }), 201);
+      await ok(del('ownerA', `/phones/${phone.id}`));
+    });
+
+    test('an admin still adds an app phone for someone else', async () => {
+      const phone = await appPhone('adminA', 'Mia mobile from admin', [made.mia.entry.id]);
+      expect(phone.people.map((row) => row.entryId)).toEqual([made.mia.entry.id]);
+      await ok(codeFor('mia', phone.id));
+      await ok(del('adminA', `/phones/${phone.id}`));
+    });
+  });
+
   describe('the profile', () => {
     test('gives the person and the lines of the handset\'s phone', async () => {
       const { device } = await pairNew();
@@ -491,7 +634,7 @@ describe('app phones', () => {
     test('stop for good when the phone rings first for someone else, or is removed', async () => {
       const spare = await appPhone('ownerA', 'Shared mobile', [made.priya.entry.id]);
       const { paired } = await pairNew('priya', spare.id);
-      await ok(put('ownerA', `/phones/${spare.id}/people`, { entryIds: [made.rob.entry.id, made.priya.entry.id] }));
+      await ok(put('ownerA', `/phones/${spare.id}/people`, { entryIds: [made.rob.entry.id] }));
       expect(await refused(checkDevice(paired.deviceToken))).toEqual({ status: 403, code: 'removed' });
       await ok(put('ownerA', `/phones/${spare.id}/people`, { entryIds: [made.priya.entry.id] }));
       // Pairing again is the only way back.
