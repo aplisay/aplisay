@@ -16,7 +16,9 @@
 # makes a load balancer, which DigitalOcean charges for.
 #
 # The image is the one the staging API server runs: the :staging tag of the
-# next lane. After each staging build, roll the pod onto it:
+# next lane. The pod does no database work at start (DB_SKIP_SCHEMA_WORK
+# below), so the API server goes first. After each staging build, once the
+# API server runs it, roll the pod onto it:
 #
 #     kubectl --context=do-ams3-… -n b2bua rollout restart deployment/provisioning
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -43,6 +45,9 @@ configMapGenerator:
       # Snom phones here take a check-sync NOTIFY with no digest challenge.
       # See "The check-sync challenge" in docs/phone-provisioning.md.
       - PROV_SNOM_CHECKSYNC_CHALLENGE=off
+      # The API server of the same build does the start-up database work, so
+      # roll this pod after it. See "Starting as this user" in ../README.md.
+      - DB_SKIP_SCHEMA_WORK=true
 
 patches:
   - target:

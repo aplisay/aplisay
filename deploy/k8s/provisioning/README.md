@@ -52,8 +52,8 @@ How the list was found:
   open one do so only on the API server's paths (a model call, a list of
   voices, a call hook).
 - By the settings. The pod's settings name no other service: the ConfigMap
-  holds only `PROV_*`, `NODE_ENV` and `LOGLEVEL`, and the settings Secret
-  takes only the names in the table below.
+  holds only `PROV_*`, `NODE_ENV`, `LOGLEVEL` and `DB_SKIP_SCHEMA_WORK`, and
+  the settings Secret takes only the names in the table below.
 - By a run. The service was started with a note made of every connection
   it opened, then sent each kind of fetch, a certificate renewal and a
   restart. It opened connections to its database and looked up that
@@ -259,15 +259,17 @@ which hold the bundle of the whole file.
 
 The API server's image runs the service as it is: the manifests only change
 the command to `node provisioning.mjs`. Run the build the environment's API
-server runs. At start the service does the same start-up database work as
-the API server, so a newer build would do a newer build's work first. In
-production it does none of that work ("Starting as this user"), and a newer
-build would exit if its schema step is not in place.
+server runs, and start it after that API server. Both targets set
+`DB_SKIP_SCHEMA_WORK=true`, so the service does none of the start-up
+database work: the API server of the same build does it ("Starting as this
+user"). A build whose phone provisioning schema step is not in place exits
+at start.
 
 On staging that is `llm-agent-staging:staging`, which the staging build
 pushes. The pull policy is `Always`, so the pod takes the newest build each
 time its container starts: at a roll, and at any restart. After a staging
-build, roll it, so it does not wait for its next restart:
+build, wait until the API server runs the build. Then roll the pod, so it
+does not wait for its next restart:
 
 ```bash
 kubectl --context=<cluster> -n b2bua rollout restart deployment/provisioning
@@ -496,8 +498,8 @@ a table or column of the list that the database does not have yet.
 
 ### Starting as this user
 
-A process with this user must run with `DB_SKIP_SCHEMA_WORK=true`. The
-production target sets it.
+A process with this user must run with `DB_SKIP_SCHEMA_WORK=true`. Both
+targets set it.
 
 Without it the service does the same database work at start as the API
 server: it makes and alters tables, and rewrites rows of tables it does not
@@ -507,6 +509,18 @@ With it the service changes nothing at start. It only reads which schema
 steps are in place, and exits if the phone provisioning step is not. So
 the schema work must be done before the pod starts, by the API server of
 the same release or by `tools/agent-admin.js upgrade-db`.
+
+The staging target sets it too, though the pod there holds the API server's
+user and could do the work. The work is the API server's. One part of it
+opens stored passwords, which needs `CREDENTIALS_KEY`, and this service does
+not hold that key.
+
+The check at start covers the schema steps only. The API server also does
+smaller work at each start, such as adding a column, and the service does
+not check for it. If a build adds such work that the service needs, and
+the pod starts before the API server does, the pod does not exit: its
+fetches fail until the API server has started. So the API server takes a
+new build first, and the pod is rolled after it.
 
 `DB_FORCE_SYNC=true` wins over the setting, so `upgrade-db` does its work
 whatever the settings file says.
@@ -528,9 +542,11 @@ staging, with these differences:
 - **The settings Secret holds the service's own database user.**
   `publish-settings.sh --env=production` refuses to run without
   `--db-user-file`.
-- **The service does no schema work at start**
-  (`DB_SKIP_SCHEMA_WORK=true`), because that user may not.
 - **No cluster is bound to it.** Every command names the cluster.
+
+As on staging, the service does no schema work at start
+(`DB_SKIP_SCHEMA_WORK=true`). Here it also could not: that user may not
+change the schema.
 
 Render it with `render.sh`, not with `kubectl apply -k`:
 

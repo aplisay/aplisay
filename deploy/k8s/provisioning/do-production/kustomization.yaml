@@ -16,7 +16,6 @@
 #     follows a moving tag.
 #   - The settings Secret holds a database user of the service's own
 #     (../publish-settings.sh --db-user-file).
-#   - The service does no schema work at start. That user may not.
 #
 # Like do-staging, it puts a DigitalOcean network load balancer in front,
 # which passes TCP 443 through and keeps the phone's source address. On

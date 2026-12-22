@@ -155,7 +155,9 @@ yarn provisioning
 
 It needs the same `POSTGRES_*` settings as the API server, and `PROV_PHONE_ADMIN_KEY`, and the database upgrade (`tools/agent-admin.js upgrade-db`, schema 76). It refuses to start when its settings are not safe.
 
-The service can have a database user of its own, with far fewer rights than the API server's. Such a process must run with `DB_SKIP_SCHEMA_WORK=true`, so that it does no schema work at start. The rights are listed with the Kubernetes manifests (below).
+Run it with `DB_SKIP_SCHEMA_WORK=true`, and start it after the API server of the same release. It then does no database work at start. That work is the API server's, and part of it opens stored passwords, which this service cannot do: it does not hold `CREDENTIALS_KEY`. It still exits at start when the schema 76 upgrade is missing.
+
+The service can have a database user of its own, with far fewer rights than the API server's. Such a process must run with that setting: without it the start is refused. The rights are listed with the Kubernetes manifests (below).
 
 | Variable | Use |
 |---|---|
