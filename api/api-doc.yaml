@@ -3788,8 +3788,9 @@ components:
           type: object
           description: >-
             The monthly extension charges the write starts or stops. Each start quotes what the
-            monthly charge will draw this month, from the same day and on the same rate card, and
-            nothing more for a month already charged. A `connection` extension is free. `priced`
+            write draws from the balance this month, and nothing more for a month already charged.
+            The write charges it at once: an extension that is added and then removed is charged
+            its part month. A dry run charges nothing. A `connection` extension is free. `priced`
             is false, and the amounts 0, when the rate card has no `extension` line. A charge that
             stops is not refunded for the rest of the month. Empty until the schema 79 upgrade, and
             for a deactivated organisation.
@@ -3803,7 +3804,7 @@ components:
                   number: { type: string }
                   type: { type: string }
                   amountMicros: { type: integer, nullable: true, description: "The charge for a full month, in millionths of the currency. Null when the price could not be read." }
-                  firstPeriodMicros: { type: integer, nullable: true, description: "What the monthly charge draws this month, by the day. Null when the price could not be read." }
+                  firstPeriodMicros: { type: integer, nullable: true, description: "What the write draws this month, by the day. 0 for a month already charged. Null when the price could not be read." }
                   currency: { type: string, nullable: true }
                   startsOn: { type: string, format: date, nullable: true }
                   priced: { type: boolean, description: "False when the rate card has no extension line, so nothing is charged." }

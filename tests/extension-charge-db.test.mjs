@@ -708,25 +708,93 @@ describe('billing for the phone system', () => {
       expect(removed.effect.charges.add).toEqual([]);
     });
 
-    test('a restore quotes what the job then charges: the month from the first, or nothing if already charged', async () => {
-      await directory.createEntry(ctx(false), { name: 'Fran', kind: 'person', extension: '252', extensionType: 'ring_all' });
-      const ext = await db.Extension.findOne({ where: { organisationId: orgs.phone, number: '252' } });
-      await db.Extension.sequelize.query('UPDATE extensions SET created_at = :at WHERE id = :id', { replacements: { at: new Date(Date.now() - 90 * DAY), id: ext.id } });
-      await directory.deleteExtension(ctx(false), ext.id);
-      const quoted = (await directory.restoreExtension(ctx(true), ext.id)).effect.charges.add[0];
-      await directory.restoreExtension(ctx(false), ext.id);
-      await charge.chargeOrganisation(await orgRow(orgs.phone), { log });
+    test('an extension is charged when it is added, and one removed before the job runs keeps its charge', async () => {
+      const created = await directory.createEntry(ctx(false), { name: 'Kit', kind: 'person', extension: '256', extensionType: 'ring_all' });
+      const [quoted] = created.effect.charges.add;
+      const now = new Date();
+      const period = charge.chargePeriod({ createdAt: now, now });
       const [row] = await chargeRows(orgs.phone);
-      expect(quoted.firstPeriodMicros).toBe(Number(row.costMicros));
+      expect(row).toMatchObject({
+        sessionId: charge.chargeSessionId(quoted.extensionId, period.month), costStatus: 'matched', finalised: true,
+        metadata: expect.objectContaining({ number: '256', from: period.from, to: period.to }),
+      });
+      expect(Number(row.quantity)).toBe(period.days);
+      expect(Number(row.costMicros)).toBe(quoted.firstPeriodMicros);
+      expect(await balanceOf(orgs.phone)).toBe(10_000_000 - quoted.firstPeriodMicros);
+
+      await directory.deleteExtension(ctx(false), quoted.extensionId);
+      await expect(charge.runExtensionCharges({ log })).resolves.toMatchObject({ charged: 0, repaired: 0 });
+      expect(await chargeRows(orgs.phone)).toHaveLength(1);
+      expect(await balanceOf(orgs.phone)).toBe(10_000_000 - quoted.firstPeriodMicros);
+    });
+
+    test('the job finds the charge of an added extension written, and writes no second one', async () => {
+      await directory.createEntry(ctx(false), { name: 'Lee', kind: 'person', extension: '257', extensionType: 'ring_all' });
+      const balance = await balanceOf(orgs.phone);
+      await expect(charge.chargeOrganisation(await orgRow(orgs.phone), { log }))
+        .resolves.toEqual({ charged: 0, existing: 1, repaired: 0, drew: 0 });
+      expect(await chargeRows(orgs.phone)).toHaveLength(1);
+      expect(await balanceOf(orgs.phone)).toBe(balance);
+    });
+
+    test('a dry run, and a write before charging has started, write no charge', async () => {
+      await directory.createEntry(ctx(true), { name: 'Mo', kind: 'person', extension: '258', extensionType: 'ring_all' });
+      expect(await chargeRows(orgs.phone)).toHaveLength(0);
+      await setStart(null);
+      await directory.createEntry(ctx(false), { name: 'Mo', kind: 'person', extension: '258', extensionType: 'ring_all' });
+      expect(await chargeRows(orgs.phone)).toHaveLength(0);
+      expect(await balanceOf(orgs.phone)).toBe(10_000_000);
+    });
+
+    test('a write that fails writes no charge', async () => {
+      await directory.createEntry(ctx(false), { name: 'Ned', kind: 'person', extension: '259', extensionType: 'ring_all' });
+      await expect(directory.createEntry(ctx(false), { name: 'Oz', kind: 'person', extension: '259', extensionType: 'ring_all' }))
+        .rejects.toMatchObject({ code: 'extension_number_taken' });
+      expect(await chargeRows(orgs.phone)).toHaveLength(1);
+    });
+
+    test('an added extension that leaves the balance below zero marks the organisation', async () => {
+      await Organisation.update({ balance: 1 }, { where: { id: orgs.phone } });
+      await directory.createEntry(ctx(false), { name: 'Pat', kind: 'person', extension: '262', extensionType: 'ring_all' });
+      expect(await balanceOf(orgs.phone)).toBeLessThan(0);
+      expect((await orgRow(orgs.phone)).chargeUnpaidSince).toBeInstanceOf(Date);
+    });
+
+    test('a charge the write could not cost is costed by the job', async () => {
+      const ext = await extension(orgs.phone, '263', { createdAt: new Date('2026-10-01T09:00:00Z') });
+      const rows = await db.Extension.sequelize.transaction(
+        (transaction) => charge.writeFirstCharges(orgs.phone, [ext.id], { now: NOV_20, transaction }),
+      );
+      expect(rows).toHaveLength(1);
+      const warn = jest.fn();
+      await charge.settleFirstCharges(orgs.phone, rows, { now: NOV_20, log: { ...log, warn } }, { cost: async () => { throw new Error('no database'); } });
+      expect(warn).toHaveBeenCalled();
+      expect(await balanceOf(orgs.phone)).toBe(10_000_000);
+      await expect(charge.chargeOrganisation(await orgRow(orgs.phone), { now: NOV_20, log })).resolves.toMatchObject({ charged: 0, repaired: 1 });
+      expect(await balanceOf(orgs.phone)).toBe(6_000_000);
+    });
+
+    test('a restore charges the month from the first, or nothing if the month is already charged', async () => {
+      const ext = await extension(orgs.phone, '252', { createdAt: new Date(Date.now() - 90 * DAY), deletedAt: new Date(Date.now() - 80 * DAY) });
+      const quoted = (await directory.restoreExtension(ctx(true), ext.id)).effect.charges.add[0];
+      expect(await chargeRows(orgs.phone)).toHaveLength(0);
+      await directory.restoreExtension(ctx(false), ext.id);
+      const [row] = await chargeRows(orgs.phone);
+      expect(Number(row.costMicros)).toBe(4_000_000);
+      expect(quoted.firstPeriodMicros).toBe(4_000_000);
       await directory.deleteExtension(ctx(false), ext.id);
       const again = (await directory.restoreExtension(ctx(true), ext.id)).effect.charges.add[0];
       expect(again).toMatchObject({ extensionId: ext.id, amountMicros: 4_000_000, firstPeriodMicros: 0 });
+      await directory.restoreExtension(ctx(false), ext.id);
+      expect(await chargeRows(orgs.phone)).toHaveLength(1);
+      expect(await balanceOf(orgs.phone)).toBe(6_000_000);
     });
 
-    test('a write for a deactivated organisation quotes no charge, as the job charges none', async () => {
+    test('a write for a deactivated organisation quotes and writes no charge, as the job charges none', async () => {
       await Organisation.update({ status: 'deactivated' }, { where: { id: orgs.phone } });
       const result = await directory.createEntry(ctx(false), { name: 'Ivy', kind: 'person', extension: '254', extensionType: 'ring_all' });
       expect(result.effect.charges).toEqual({ add: [], remove: [] });
+      expect(await chargeRows(orgs.phone)).toHaveLength(0);
       await charge.runExtensionCharges({ log });
       expect(await chargeRows(orgs.phone)).toHaveLength(0);
       await Organisation.update({ status: 'suspended' }, { where: { id: orgs.phone } });
@@ -734,15 +802,22 @@ describe('billing for the phone system', () => {
       expect(suspended.effect.charges.add).toEqual([expect.objectContaining({ number: '255', amountMicros: 4_000_000 })]);
     });
 
-    test('a change from connection to a charged type quotes what the job then charges', async () => {
+    test('a change from connection to a charged type charges the month, once', async () => {
       await directory.createEntry(ctx(false), { name: 'Gail', kind: 'team', extension: '253' });
       const ext = await db.Extension.findOne({ where: { organisationId: orgs.phone, number: '253' } });
       await db.Extension.sequelize.query('UPDATE extensions SET created_at = :at WHERE id = :id', { replacements: { at: new Date(Date.now() - 90 * DAY), id: ext.id } });
+      expect(await chargeRows(orgs.phone)).toHaveLength(0);
       const quoted = (await directory.updateExtension(ctx(true), ext.id, { type: 'ring_all' })).effect.charges.add[0];
       await directory.updateExtension(ctx(false), ext.id, { type: 'ring_all' });
-      await charge.chargeOrganisation(await orgRow(orgs.phone), { log });
       const [row] = await chargeRows(orgs.phone);
-      expect(quoted.firstPeriodMicros).toBe(Number(row.costMicros));
+      expect(Number(row.costMicros)).toBe(4_000_000);
+      expect(quoted.firstPeriodMicros).toBe(4_000_000);
+      // Back to free and to a charged type again in the same month.
+      await directory.updateExtension(ctx(false), ext.id, { type: 'connection' });
+      const again = await directory.updateExtension(ctx(false), ext.id, { type: 'ring_all' });
+      expect(again.effect.charges.add[0]).toMatchObject({ firstPeriodMicros: 0 });
+      expect(await chargeRows(orgs.phone)).toHaveLength(1);
+      expect(await balanceOf(orgs.phone)).toBe(6_000_000);
     });
   });
 
