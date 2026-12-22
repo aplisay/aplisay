@@ -22,8 +22,9 @@ export default function (logger) {
       + `once, for ${PAIRING_CODE_SECONDS / 60} minutes, and no two live codes have the same digits: the app sends it to `
       + '`server` with the name of the handset, and the handset then rings and makes calls as the phone\'s person. Show '
       + 'it as the link `<scheme>://pair?server=<server>&code=<code>`, both parts URL-encoded, in a QR code. Only the '
-      + 'person the phone rings for first gets one: an admin cannot pair a handset to another person\'s phone (403 '
-      + '`not_your_phone`). Needs `phone:read`. Refused with 404 for a phone that is not in your organisation, 409 '
+      + 'phone\'s own person gets one: an admin cannot pair a handset to another person\'s phone (403 '
+      + '`not_your_phone`). A person with no app phone adds one first (`POST /phones`). Needs `phone:read`. Refused '
+      + 'with 404 for a phone that is not in your organisation, 409 '
       + '`not_an_app_phone` for another kind of phone, 409 `phone_kind_not_available` before app phones are released '
       + '(`PBX_RELEASE=2c`), 403 `organisation_deactivated` when the organisation\'s phones are stopped, 503 '
       + '`app_phones_not_configured` when `APPEDGE_PUBLIC_URL` is not set, and 503 `app_phones_not_ready` before the '

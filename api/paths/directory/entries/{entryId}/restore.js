@@ -11,7 +11,9 @@ export default function (logger) {
   post.apiDoc = {
     summary: 'Bring back a removed directory entry.',
     description: 'The extension removed with the entry comes back too, and so do its memberships and phones. '
-      + 'A removed entry can be restored for 30 days. A login linked since to someone else, or no longer in the organisation, is not linked again.',
+      + 'A removed entry can be restored for 30 days. A login linked since to someone else, or no longer in the organisation, is not linked again. '
+      + 'Refused with 409 when a phone the person was on has no room for them now: `phone_too_small`, or `phone_one_person` for a '
+      + 'browser or app phone that rings for someone else, with its id in `detail.phoneId`.',
     operationId: 'restoreDirectoryEntry',
     tags: [DIRECTORY_TAG],
     parameters: [pathId('entryId', 'The id of the removed entry.'), dryRunQuery, organisationIdQuery],

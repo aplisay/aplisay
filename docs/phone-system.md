@@ -65,7 +65,9 @@ An admin sets three things:
 
 Everything else is worked out. For each desk phone the platform takes the people it rings for, puts each person's own extension first, then their shared extensions in each person's key order, and gives each one a key. If there are more extensions than the phone has lines, the last key becomes an overflow line that takes calls for all the rest.
 
-A phone rings for at most one person fewer than it has lines, and a one-line phone for one. More is refused with `phone_too_small`.
+A desk phone rings for at most one person fewer than it has lines, and a one-line phone for one. More is refused with `phone_too_small`.
+
+A browser phone or an app phone rings for one person at most, since it rings and makes calls as that person. A second person is refused with 400 `phone_one_person`, when the phone is added and when its people are changed. A device that several people share gets a directory person of its own. A phone saved with several people before this rule keeps them and works as it did: it rings for each of them, on the first person's page or handsets. The next change of its people must leave one. A removed person is not restored onto such a phone once it rings for someone else (409 `phone_one_person`, with the phone's id in `detail.phoneId`): remove the other person or the phone first. An outside number rings for exactly one person (`external_one_person`).
 
 A line is known by its phone and its extension. While that pair lasts, the line keeps its SIP account and its line number, even when its key moves. Lines are read-only: `GET /phones/{id}/lines`. `GET /phones/{id}/changes` records why a phone's keys changed.
 
@@ -331,7 +333,7 @@ If the send fails it is tried again after a minute, then 2, 4 and 8 minutes, up 
 
 ## Browser phones
 
-From `PBX_RELEASE=2b`. A browser phone (`kind: "browser"`) is a web page that rings and makes calls as one person. Its lines are worked out as a desk phone's are, from the people it rings for, and they have no SIP account. The page holds a socket to a separate service, appedge. appedge checks the page's token with this server and passes the calls on to call control.
+From `PBX_RELEASE=2b`. A browser phone (`kind: "browser"`) is a web page that rings and makes calls as one person, and takes one person. Its lines are worked out as a desk phone's are, from that person's extensions, and they have no SIP account. The page holds a socket to a separate service, appedge. appedge checks the page's token with this server and passes the calls on to call control.
 
 **The token.** The web app's server asks `POST /phones/{phoneId}/browser-token` with the signed-in user's own credentials. It needs `phone:read`.
 
@@ -357,9 +359,15 @@ From `PBX_RELEASE=2b`. A browser phone (`kind: "browser"`) is a web page that ri
 
 ## App phones
 
-From `PBX_RELEASE=2c`. An app phone (`kind: "app"`) rings the handsets paired to it, and each of them makes calls as the phone's person: the first person it rings for. Its lines are worked out as a browser phone's are, and have no SIP account. A handset holds a socket to appedge, as a browser phone does, and gets a push when it rings with the app closed. The app phones need the database upgrade of schema 87; before it, their routes answer 503 `app_phones_not_ready`.
+From `PBX_RELEASE=2c`. An app phone (`kind: "app"`) rings the handsets paired to it, and each of them makes calls as the phone's person. It takes one person. Its lines are worked out as a browser phone's are, and have no SIP account. A handset holds a socket to appedge, as a browser phone does, and gets a push when it rings with the app closed. The app phones need the database upgrade of schema 87; before it, their routes answer 503 `app_phones_not_ready`.
 
-**Pairing a handset.** The person signs in to the web app and chooses "Add my mobile". The web app's server asks `POST /phones/{phoneId}/pairing-code` with the signed-in user's own credentials. It needs `phone:read`.
+**Adding the phone.** Anyone who may add phones (`phone:create`) adds an app phone for a person with `POST /phones`, and may remove it. A person who may only read phones (`phone:read`, a member) may add one for themself, with their own credentials: `{ "kind": "app", "label": "…" }`. `people` is left out, or holds their own person: the directory entry linked to their login. Nothing else of the body is used. There is no setting for each organisation.
+
+- 403 `not_your_phone` when `people` names anyone else, or the login is linked to no person.
+- 409 `app_phone_exists` when the person already has an app phone, whoever added it. `detail.phoneId` is its id: pair the handset to that one.
+- A member cannot change or remove the phone, only its handsets. Other kinds of phone still need `phone:create`.
+
+**Pairing a handset.** The person signs in to the web app and chooses "Add my mobile". The web app's server looks for the person's app phone (`GET /phones?kind=app&entryId=…`) and adds one when there is none. Then it asks `POST /phones/{phoneId}/pairing-code` with the signed-in user's own credentials. It needs `phone:read`.
 
 ```json
 {

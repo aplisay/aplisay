@@ -4,7 +4,8 @@ import { PHONES_TAG, organisationIdQuery, dryRunQuery, pathId, errorResponses, o
 
 const phoneId = pathId('phoneId', 'The id of the phone.');
 const people = { type: 'array', items: { type: 'object', properties: { entryId: { type: 'string' }, name: { type: 'string' }, position: { type: 'integer' } } } };
-const limit = 'A phone rings for at most one person fewer than it has lines, and a one-line phone for one. More is refused with `phone_too_small`.';
+const limit = 'A desk phone rings for at most one person fewer than it has lines, and a one-line phone for one. More is refused with `phone_too_small`. '
+  + 'A browser phone or an app phone rings for one person at most: more is refused with 400 `phone_one_person`.';
 
 export default function (logger) {
   const put = (req, res) => attempt(res, logger, async () => {
