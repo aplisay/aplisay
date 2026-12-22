@@ -94,4 +94,4 @@ Index of the docs in this directory. Start with the first table if you're new; t
 ## Working documents
 
 Design plans and internal records — useful history, not user documentation:
-[implementation/](implementation/) (auth, RBAC, users API, rate-card plans and custom voices) · [release-notes/](release-notes/) · [plan-recording-rest-and-options.md](plan-recording-rest-and-options.md) · [CONTEXT.md](CONTEXT.md) (contributor/agent onboarding; see also [../AGENTS.md](../AGENTS.md) and [../CONTRIBUTING.md](../CONTRIBUTING.md)).
+[implementation/](implementation/) (auth, RBAC, users API, rate-card plans and custom voices) · [release-notes/](release-notes/) · [plan-recording-rest-and-options.md](plan-recording-rest-and-options.md) · [cloudflare-realtime-feasibility.md](cloudflare-realtime-feasibility.md) (evaluation of Cloudflare Realtime, Agents and SIP dial-in as a runtime; nothing implemented) · [CONTEXT.md](CONTEXT.md) (contributor/agent onboarding; see also [../AGENTS.md](../AGENTS.md) and [../CONTRIBUTING.md](../CONTRIBUTING.md)).
