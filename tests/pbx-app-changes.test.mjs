@@ -94,6 +94,8 @@ describe('the change feed', () => {
     process.env.BROWSER_PHONE_TOKEN_SECRET = SECRET;
     await setupRealDatabase();
     db = await import('../lib/database.js');
+    // Wrong codes another suite left would lock this suite's address.
+    await db.AppPairingTry.destroy({ where: {} });
 
     const newOrg = async (name) => {
       const id = randomUUID();

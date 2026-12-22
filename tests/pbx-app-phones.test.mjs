@@ -155,6 +155,7 @@ describe('app phones', () => {
     const ids = Object.values(orgs);
     const where = { organisationId: ids };
     await db.Call.destroy({ where });
+    await db.AppPairingTry.destroy({ where: {} });
     for (const model of ['AppDevice', 'AppPairingCode', 'Line', 'PhoneChange', 'PhonePerson', 'PhoneRule', 'Phone', 'ExtensionMember']) {
       await db[model].destroy({ where });
     }
@@ -165,6 +166,9 @@ describe('app phones', () => {
     process.env = savedEnv;
     await teardownRealDatabase();
   }, 60000);
+
+  // Each test starts with no wrong codes counted against its address.
+  beforeEach(() => db.AppPairingTry.destroy({ where: {} }));
 
   describe('the phone', () => {
     test('has lines and no SIP account', async () => {
@@ -345,6 +349,116 @@ describe('app phones', () => {
       const { code } = await ok(codeFor('priya', made.priyaApp.id));
       const results = await Promise.all([pair(code), pair(code), pair(code)]);
       expect(results.map((res) => res.status).sort()).toEqual([200, 404, 404]);
+    });
+  });
+
+  describe('wrong codes are counted', () => {
+    let tries;
+    const HOME = '198.51.100.7';
+    const tryRows = (address) => db.AppPairingTry.count(address ? { where: { address } } : {});
+    const age = (seconds) => db.AppPairingTry.sequelize.query(
+      'UPDATE app_pairing_tries SET created_at = created_at - make_interval(secs => :seconds)', { replacements: { seconds } },
+    );
+    /** A code that works, and `count` codes of six digits that do not. */
+    const codes = async (count) => {
+      await db.AppPairingCode.update({ expiresAt: new Date(Date.now() - 1000) }, { where: { usedAt: null } });
+      const { code } = await ok(codeFor('priya', made.priyaApp.id));
+      const wrong = Array.from({ length: count }, (_, i) => String((Number(code) + i + 1) % 1_000_000).padStart(6, '0'));
+      return { code, wrong };
+    };
+
+    beforeAll(async () => {
+      tries = await import('../lib/pbx/pairing-tries.js');
+    });
+
+    test('five wrong codes from one address lock it, also for the right code, and another address still pairs', async () => {
+      const { code, wrong } = await codes(5);
+      for (const guess of wrong) expect(await refused(pair(guess, { address: HOME }))).toEqual({ status: 404, code: 'bad_code' });
+      expect(await tryRows(HOME)).toBe(5);
+
+      const locked = await pair(code, { address: HOME });
+      expect(locked.status).toBe(429);
+      expect(locked.body).toMatchObject({ code: 'pairing_locked', detail: { retryAfter: expect.any(Number) } });
+      expect(Number(locked.headers['retry-after'])).toBe(locked.body.detail.retryAfter);
+      expect(locked.body.detail.retryAfter).toBeGreaterThan(tries.ADDRESS_SECONDS - 30);
+      expect(locked.body.detail.retryAfter).toBeLessThanOrEqual(tries.ADDRESS_SECONDS);
+      // A refused request is not a try, and does not use the code up.
+      expect(await tryRows(HOME)).toBe(5);
+
+      expect((await pair(code, { address: '198.51.100.8' })).status).toBe(200);
+      expect(await tryRows('198.51.100.8')).toBe(0);
+    });
+
+    test('the lock ends when the wrong codes are 15 minutes old', async () => {
+      const { code, wrong } = await codes(5);
+      for (const guess of wrong) await pair(guess, { address: HOME });
+      await age(tries.ADDRESS_SECONDS - 60);
+      expect(await refused(pair(code, { address: HOME }))).toEqual({ status: 429, code: 'pairing_locked' });
+      await age(61);
+      expect((await pair(code, { address: HOME })).status).toBe(200);
+    });
+
+    test('a right code is not counted, so it never locks its address', async () => {
+      for (let n = 0; n < 6; n += 1) await pairNew('priya', made.priyaApp.id, { address: HOME });
+      expect(await tryRows()).toBe(0);
+    });
+
+    test('codes sent at the same moment are each counted before any is checked', async () => {
+      const { wrong } = await codes(8);
+      for (const guess of wrong.slice(0, 4)) await pair(guess, { address: HOME });
+      const results = await Promise.all(wrong.slice(4).map((guess) => pair(guess, { address: HOME })));
+      expect(results.map((res) => res.status).sort()).toEqual([404, 429, 429, 429]);
+      expect(await tryRows(HOME)).toBe(5);
+    });
+
+    test('an IPv6 address is counted by its /64, and an IPv4 address written as IPv6 as IPv4', async () => {
+      expect([
+        '192.0.2.1', '192.0.2.1:5060', '::ffff:192.0.2.1', '2001:db8:1:2::1', '[2001:DB8:1:2:ffff::9]:443', '2001:db8:1:3::1', 'fe80::1%en0', '::1',
+        'phone.example.test', '', undefined, 7,
+      ].map(tries.addressKey)).toEqual([
+        '192.0.2.1', '192.0.2.1', '192.0.2.1', '2001:db8:1:2::/64', '2001:db8:1:2::/64', '2001:db8:1:3::/64', 'fe80:0:0:0::/64', '0:0:0:0::/64',
+        'unknown', 'unknown', 'unknown', 'unknown',
+      ]);
+      const { code, wrong } = await codes(6);
+      for (const guess of wrong.slice(0, 3)) await pair(guess, { address: '2001:db8:1:2::1' });
+      for (const guess of wrong.slice(3, 5)) await pair(guess, { address: '2001:db8:1:2:ffff::9' });
+      expect(await refused(pair(code, { address: '[2001:db8:1:2::3]:443' }))).toEqual({ status: 429, code: 'pairing_locked' });
+      expect(await refused(pair(wrong[5], { address: '2001:db8:1:3::1' }))).toEqual({ status: 404, code: 'bad_code' });
+    });
+
+    test('60 wrong codes in a minute from all addresses stop pairing for everyone, for a minute', async () => {
+      const { code, wrong } = await codes(1);
+      await db.AppPairingTry.bulkCreate(Array.from({ length: tries.ALL_TRIES - 1 }, (_, i) => ({ address: `203.0.113.${i + 1}` })));
+      expect(await refused(pair(wrong[0], { address: HOME }))).toEqual({ status: 404, code: 'bad_code' });
+      const paused = await pair(code, { address: '198.51.100.9' });
+      expect(paused.status).toBe(429);
+      expect(paused.body).toMatchObject({ code: 'pairing_paused' });
+      expect(Number(paused.headers['retry-after'])).toBeGreaterThan(0);
+      expect(Number(paused.headers['retry-after'])).toBeLessThanOrEqual(tries.ALL_SECONDS);
+      await age(tries.ALL_SECONDS + 1);
+      expect((await pair(code, { address: '198.51.100.9' })).status).toBe(200);
+    });
+
+    test('a code with no address counts towards all addresses only', async () => {
+      const { code, wrong } = await codes(6);
+      for (const guess of wrong) expect(await refused(pair(guess, { address: undefined }))).toEqual({ status: 404, code: 'bad_code' });
+      expect(await tryRows('unknown')).toBe(6);
+      expect((await pair(code, { address: undefined })).status).toBe(200);
+    });
+
+    test('a code that is not six digits, and a request refused for its platform, are not counted', async () => {
+      const { code } = await codes(0);
+      for (const guess of ['not-a-code', '1234567', '', '12345']) await pair(guess, { address: HOME });
+      await pair(code, { address: HOME, platform: 'browser' });
+      expect(await tryRows()).toBe(0);
+    });
+
+    test('rows are deleted an hour after they were written', async () => {
+      const { wrong } = await codes(2);
+      await pair(wrong[0], { address: HOME });
+      await age(60 * 60 + 5);
+      await pair(wrong[1], { address: HOME });
+      expect(await tryRows()).toBe(1);
     });
   });
 
@@ -763,6 +877,19 @@ describe('app phones', () => {
   });
 
   describe('before the database upgrade', () => {
+    test('before the step for the count of wrong codes, pairing works and nothing is counted', async () => {
+      const { stepOff } = await import('../lib/schema-guards.js');
+      stepOff('appPairingTries');
+      await db.AppPairingCode.update({ expiresAt: new Date(Date.now() - 1000) }, { where: { usedAt: null } });
+      const { code } = await ok(codeFor('priya', made.priyaApp.id));
+      for (let n = 1; n <= 6; n += 1) {
+        const guess = String((Number(code) + n) % 1_000_000).padStart(6, '0');
+        expect(await refused(pair(guess))).toEqual({ status: 404, code: 'bad_code' });
+      }
+      expect(await db.AppPairingTry.count()).toBe(0);
+      expect((await pair(code)).status).toBe(200);
+    });
+
     test('app phones answer 503 app_phones_not_ready, and browser phones still work', async () => {
       const { paired } = await pairNew();
       const { stepOff } = await import('../lib/schema-guards.js');
