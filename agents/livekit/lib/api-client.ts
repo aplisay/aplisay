@@ -374,17 +374,10 @@ export interface CustomVoice {
 }
 
 /**
- * Fetch an agent definition by ID from the main API.
- * Note: this is distinct from the /agent-db/* internal APIs used for calls.
- */
-export async function getAgentById(agentId: string): Promise<Agent> {
-  return makeApiRequest<Agent>(`/api/agents/${encodeURIComponent(agentId)}`);
-}
-
-/**
  * Fetch a full agent definition (including keys) via the internal agent-db API.
- * Used for in-call transfer_agent handover. Always pass the calling call's
- * organisation id so the server can refuse cross-tenant fetches.
+ * Used for in-call transfer_agent handover and the fallback.agent step. Always
+ * pass the calling call's organisation id so the server can refuse cross-tenant
+ * fetches. The public GET /agents/{agentId} answers 404 for the worker's token.
  */
 export async function getInternalAgentById(
   agentId: string,

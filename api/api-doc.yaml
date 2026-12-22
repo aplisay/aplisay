@@ -844,7 +844,7 @@ components:
                 fallback agent, and any further fallback behaviour is then controlled by that agent's own `options.fallback` configuration.
 
                 The fallback agent must belong to the same organisation as this agent, and must be an agent the handler running the call
-                can run (on Pipecat, an `interactive-audio` agent with a `pipecat:` model). This is not checked when the agent is saved.
+                can run: an `interactive-audio` agent with a `livekit:` model on LiveKit, or a `pipecat:` model on Pipecat. This is not checked when the agent is saved.
                 A fallback agent that is missing or cannot be used is skipped, and this agent's own `model`, `message` and `number`
                 fallbacks are tried next.
               type: string

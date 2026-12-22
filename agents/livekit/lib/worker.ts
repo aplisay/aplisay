@@ -30,7 +30,6 @@ import {
   type PhoneRegistrationInfo,
   type TrunkInfo,
   endCallById,
-  getAgentById,
 } from "./api-client.js";
 import {
   handleTransfer,
@@ -58,7 +57,7 @@ import { runFallbackMessage } from "./fallback-message.js";
 import { releaseFailedAttemptSession } from "./primary-session.js";
 import { finaliseJobBeforeExit } from "./job-finaliser.js";
 import { callerLeftRoom } from "./caller-presence.js";
-import { userOwnsRow } from "./scope.js";
+import { fetchFallbackAgent } from "./fallback-agent.js";
 import { jobCallMetadata, mergeCallMetadata } from "./call-metadata.js";
 import { writeGoogleCredential } from "./google-credential.js";
 import { clearPlaceholders } from "./env-placeholders.js";
@@ -559,25 +558,10 @@ export default defineAgent({
                 },
                 "Retrying with fallback agent after failure",
               );
-              const nextAgent = await getAgentById(fallbackConfig.agent);
-              if (!nextAgent) {
-                throw new Error(
-                  `Fallback agent ${fallbackConfig.agent} not found`,
-                );
-              }
-              if (
-                !userOwnsRow(
-                  {
-                    id: activeAgent.userId,
-                    organisationId: activeAgent.organisationId,
-                  },
-                  nextAgent,
-                )
-              ) {
-                throw new Error(
-                  `Fallback agent ${fallbackConfig.agent} does not belong to the same user or organization as the primary agent`,
-                );
-              }
+              const nextAgent = await fetchFallbackAgent(
+                fallbackConfig.agent,
+                call.organisationId,
+              );
               // Ensure nextAgent.options is parsed if needed
               let nextAgentOptions = nextAgent.options || {};
               // Switch active agent and model; subsequent fallback decisions will
