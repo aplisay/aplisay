@@ -4339,7 +4339,8 @@ components:
               default: outside
               description: >-
                 `outside`: a caller from outside. `extension`: a person who dials `to` on a phone of theirs.
-                `agent`: an agent that transfers the call it is on to `to`.
+                `agent`: an agent that transfers the call it is on to `to`. The answer then has one step, the plan
+                of the transfer: when nobody answers, the transfer fails and the agent goes on with the caller.
             number:
               type: string
               nullable: true
@@ -4398,7 +4399,7 @@ components:
         steps:
           type: array
           items: { $ref: '#/components/schemas/CallSimulationStep' }
-        hops: { type: integer, description: "How many times the call was sent on to another extension after nobody answered." }
+        hops: { type: integer, description: "How many times the call was sent on to another extension after nobody answered. Always 0 for an agent's transfer." }
         maxHops: { type: integer, description: "A call sent on more often than this is refused." }
         end:
           type: string
@@ -4563,9 +4564,14 @@ components:
             addressState: { type: string }
         noAnswer:
           type: object
-          description: "For `ring` and `forward`: what follows when nobody answers. `extension` is the next step."
+          description: >-
+            For `ring` and `forward`: what follows when nobody answers. For a caller from outside or from an
+            extension it is the target's own setting: `release`, the call ends; `extension`, the next step;
+            `external`, an outside number; `agent`, an agent takes the call. For an agent's transfer
+            (`from.kind` `agent`) it is always `agent_continues`: the transfer fails and the agent goes on with
+            the caller. The target's own setting is not followed, so no step comes after it.
           properties:
-            kind: { type: string, enum: [release, extension, external, agent] }
+            kind: { type: string, enum: [release, extension, external, agent, agent_continues] }
             extensionId: { type: string }
             number: { type: string, nullable: true }
             name: { type: string, nullable: true }

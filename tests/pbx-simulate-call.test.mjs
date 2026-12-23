@@ -736,6 +736,116 @@ describe('the simulation of a call', () => {
       expect(await everything()).toEqual(before);
     });
 
+    describe("an agent's transfer that nobody answers", () => {
+      const at = WED_NOON.toISOString();
+      const agent = () => ({ kind: 'agent', agentId: made.agent.id, number: CALLER });
+      const GOES_ON = { kind: 'agent_continues' };
+
+      test("ends with the plan of the transfer: the agent goes on, and the target's own no answer setting is not followed", async () => {
+        // Sales sends its own unanswered calls to Support. A call from outside goes on there.
+        const outside = await ok(simulate('ownerA', { to: '200', at, from: { number: CALLER } }));
+        expect(outside.steps.map((step) => [step.target.number, step.asked.after])).toEqual([['200', undefined], ['210', 'no_answer']]);
+        expect(outside.steps[0].noAnswer).toEqual({ kind: 'extension', extensionId: made.support.extension.id, number: '210', name: 'Support' });
+        expect(outside.steps[1].noAnswer).toEqual({ kind: 'release' });
+        expect(outside).toMatchObject({ hops: 1, end: 'ended' });
+
+        // The agent's transfer to it does not.
+        const transfer = await ok(simulate('ownerA', { to: '200', at, from: agent() }));
+        expect(transfer.steps).toHaveLength(1);
+        expect(transfer.steps[0]).toMatchObject({
+          step: 1, hop: 0, asked: { kind: 'agentTarget', target: '200' }, action: 'ring', target: { number: '200', name: 'Sales', type: 'hunt' },
+        });
+        expect(transfer.steps[0].asked.after).toBeUndefined();
+        expect(transfer.steps[0].noAnswer).toEqual(GOES_ON);
+        expect(transfer).toMatchObject({ hops: 0, maxHops: MAX_HOPS, end: 'ended' });
+        expect(JSON.stringify(transfer)).not.toContain('no_answer');
+        // The same by the other form of the target, and by the agent's deployment.
+        const byExt = await ok(simulate('ownerA', { to: 'ext:200', at, from: { kind: 'agent', instanceId: made.instance.id, number: CALLER } }));
+        expect(byExt.steps.map((step) => [step.target.number, step.noAnswer])).toEqual([['200', GOES_ON]]);
+
+        // The plan call control gets for the transfer still names Support. It is call control that does not go there.
+        const plan = await resolve({ kind: 'agentTarget', organisationId: orgs.a, instanceId: made.instance.id, target: '200', callerId: CALLER });
+        expect(plan.noAnswer).toMatchObject({ kind: 'extension', extensionId: made.support.extension.id });
+        const now = await ok(simulate('ownerA', { to: '200', from: agent() }));
+        expect(stepPhones(now.steps[0])).toEqual(planPhones(plan));
+        expect(now.steps.map((step) => step.noAnswer)).toEqual([GOES_ON]);
+      });
+
+      test('a hunt group as the target still lists its members in turn, as for a call from outside', async () => {
+        const transfer = await ok(simulate('ownerA', { to: '200', at, from: agent() }));
+        const outside = await ok(simulate('ownerA', { to: '200', at, from: { number: CALLER } }));
+        expect(transfer.steps[0].ring).toEqual(outside.steps[0].ring);
+        expect(transfer.steps[0].ring).toMatchObject({ strategy: 'hunt', order: 'round_robin', orderedBy: 'members' });
+        expect(transfer.steps[0].ring.steps.map((s) => [s.step, s.afterSeconds, s.seconds, s.people.map((person) => person.name)])).toEqual([
+          [1, 0, 15, ['Rob Parkinson']], [2, 15, 15, ['Priya Nair']],
+        ]);
+        expect(transfer.steps[0].ring.steps.map((s) => s.phones.map((phone) => phone.label))).toEqual([['Rob desk'], ['Priya desk']]);
+      });
+
+      test('a ring group with no setting of its own says the agent goes on too, where a call from outside ends', async () => {
+        const transfer = await ok(simulate('ownerA', { to: '210', at, from: agent() }));
+        expect(transfer.steps.map((step) => [step.action, step.ring.strategy, step.noAnswer])).toEqual([['ring', 'ring_all', GOES_ON]]);
+        expect((await ok(simulate('ownerA', { to: '210', at }))).steps.map((step) => step.noAnswer)).toEqual([{ kind: 'release' }]);
+      });
+
+      test('what the target decides before it rings is decided as for any call, and what it rings instead is not followed either', async () => {
+        const before = await everything();
+        const support = made.support.extension.id;
+        const sales = made.sales.extension.id;
+        // Sales sends every call to Support before it rings, and Support sends its unanswered calls to Rob.
+        const changes = [
+          { op: 'extension.update', id: sales, fields: { params: { before: { kind: 'extension', extensionId: support } } } },
+          { op: 'extension.update', id: support, fields: { params: { noAnswer: { kind: 'extension', extensionId: made.rob.extension.id } } } },
+        ];
+        const transfer = await ok(simulate('ownerA', { to: '200', at, from: agent(), changes }));
+        expect(transfer.steps).toHaveLength(1);
+        expect(transfer.steps[0]).toMatchObject({
+          action: 'ring', target: { number: '210', name: 'Support' }, redirects: [{ number: '200', name: 'Sales', reason: 'before' }], noAnswer: GOES_ON,
+        });
+        const outside = await ok(simulate('ownerA', { to: '200', at, from: { number: CALLER }, changes }));
+        expect(outside.steps.map((step) => [step.target.number, step.asked.after])).toEqual([['210', undefined], ['130', 'no_answer']]);
+        expect(outside.steps[0].noAnswer).toMatchObject({ kind: 'extension', number: '130' });
+        expect(await everything()).toEqual(before);
+      });
+
+      test('a forward extension as the target is one outside leg, and its own no answer setting is not followed', async () => {
+        const before = await everything();
+        const changes = [
+          { op: 'entry.create', ref: 'accounts', entry: { kind: 'service', name: 'Accounts' } },
+          {
+            op: 'extension.create',
+            extension: {
+              number: '260', type: 'forward', entryId: '$accounts', forwardTo: '+447700900999',
+              params: { noAnswer: { kind: 'extension', extensionId: made.support.extension.id } },
+            },
+          },
+        ];
+        const transfer = await ok(simulate('ownerA', { to: '260', at, from: agent(), changes }));
+        expect(transfer.steps.map((step) => [step.action, step.forward, step.noAnswer])).toEqual([['forward', { number: '+447700900999' }, GOES_ON]]);
+        const outside = await ok(simulate('ownerA', { to: '260', at, from: { number: CALLER }, changes }));
+        expect(outside.steps.map((step) => [step.action, step.noAnswer.kind])).toEqual([['forward', 'extension'], ['ring', 'release']]);
+        expect(await everything()).toEqual(before);
+      });
+
+      test('a transfer to an agent extension, an outside number and a refusal say nothing of no answer, as before', async () => {
+        const before = await everything();
+        const changes = [{ op: 'extension.create', extension: { number: '400', type: 'agent', instanceId: made.instance.id } }];
+        const toAgent = await ok(simulate('ownerA', { to: '400', at, from: agent(), changes }));
+        expect(toAgent.steps).toEqual([{
+          step: 1, hop: 0, asked: { kind: 'agentTarget', target: '400' }, action: 'agent',
+          target: expect.objectContaining({ kind: 'extension', number: '400', type: 'agent' }),
+          hours: expect.any(Object),
+          agent: { instanceId: made.instance.id, agentId: made.agent.id, runtime: 'pipecat' },
+        }]);
+        for (const to of ['02079460123', '999', '112', '299']) {
+          const [step, ...more] = (await ok(simulate('ownerA', { to, at, from: agent() }))).steps;
+          expect(more).toEqual([]);
+          expect(step.noAnswer).toBeUndefined();
+        }
+        expect(await everything()).toEqual(before);
+      });
+    });
+
     test('an emergency number is answered with what the plan would do, and nothing is dialled', async () => {
       const before = await everything();
       const out = await ok(simulate('ownerA', { to: '999', from: { kind: 'extension', number: '130' } }));
