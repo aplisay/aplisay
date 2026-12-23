@@ -95,8 +95,6 @@ Rules:
   not the assistant. A cloud session starts with the assistant's own git
   identity: before the first commit, set `user.name` and `user.email` to the
   ones on that person's earlier commits here, or ask them.
-- End a commit message with one attribution line, `Co-Authored-By`. Add
-  nothing else about the assistant, such as a link to the session.
 - A change to the public API must update `api/api-doc.yaml` in the same
   change.
 - Add every new environment variable to `config/env.schema.json`, then run
