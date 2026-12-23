@@ -29,6 +29,7 @@ describe('phoneSystemRelease', () => {
     const res = await getMe({ id: 'u1', role: 'owner', status: 'active', organisationId: 'org-1', Organisation: { id: 'org-1' } });
     expect(res.body.phoneSystemRelease).toEqual({
       release: '1',
+      callSimulation: true,
       extensionTypes: ['connection', 'ring_all'],
       destinationKinds: [],
       phoneKinds: ['deskphone', 'external'],
