@@ -4297,6 +4297,260 @@ components:
               afterSeconds: { type: integer }
               since: { type: string, format: date-time, description: "When an offline line was last seen." }
         summary: { type: string }
+    CallSimulationRequest:
+      type: object
+      required: [to]
+      properties:
+        to:
+          type: string
+          description: >-
+            Where the call goes: one of the organisation's numbers in E.164, or the number of an extension.
+            With `from.kind` `extension`, any digits a phone can dial, such as an outside number or 999, `*` and `#` among them.
+            With `from.kind` `agent`, also `ext:<number>` or `line:<number>`, as an agent's transfer gives its target.
+        at: { type: string, format: date-time, description: "The moment of the call. Default now." }
+        from:
+          type: object
+          description: "Who calls. Left out: a caller from outside whose number is not known."
+          properties:
+            kind:
+              type: string
+              enum: [outside, extension, agent]
+              default: outside
+              description: >-
+                `outside`: a caller from outside. `extension`: a person who dials `to` on a phone of theirs.
+                `agent`: an agent that transfers the call it is on to `to`.
+            number:
+              type: string
+              nullable: true
+              description: "`outside`: the caller's number. `extension`: the number of the extension that calls. `agent`: the number of the caller the agent transfers."
+            extensionId: { type: string, description: "`extension`: the extension that calls, in place of its number." }
+            phoneId:
+              type: string
+              nullable: true
+              description: "`extension`: the phone the call is made on. It does not ring for the call. Left out: the phone whose line for the extension has the lowest line number."
+            agentId: { type: string, description: "`agent`: the agent that transfers the call." }
+            instanceId: { type: string, description: "`agent`: one deployment of the agent, in place of `agentId`." }
+        live:
+          type: boolean
+          description: >-
+            Whether to use what is true only now: who is on do not disturb, whose mobile is on its own do not disturb,
+            who answered last in a hunt group, and whether each desk phone is connected.
+            Default true when `at` is left out, false when it is given. With false, a request that gives `at` always
+            gets the same answer over the same directory.
+        changes:
+          type: array
+          description: >-
+            Directory changes that are not saved, in the form of the `ops` of `DirectoryBatch`. They are tried first and
+            always rolled back. They need `directory:update`, and what `POST /directory/batch` needs for the same ops.
+          items: { type: object }
+    CallSimulation:
+      type: object
+      description: Where a call would go, step by step. No call was placed and nothing was written.
+      properties:
+        to: { type: string }
+        at: { type: string, format: date-time }
+        from:
+          type: object
+          description: The caller as it was understood. For an extension, the line the call is made on.
+          properties:
+            kind: { type: string, enum: [outside, extension, agent] }
+            number: { type: string, nullable: true }
+            extensionId: { type: string }
+            name: { type: string, nullable: true }
+            phoneId: { type: string }
+            phoneLabel: { type: string }
+            lineId: { type: string }
+            agentId: { type: string }
+            instanceId: { type: string, nullable: true, description: "The deployment the transfer was asked as. Null when the agent has none." }
+        live:
+          type: object
+          properties:
+            'on': { type: boolean, description: "Whether what is true only now was asked for." }
+            used:
+              type: array
+              items: { type: string, enum: [status, mobiles, huntOrder, connected] }
+              description: >-
+                What was read and used. `status`: the status each person set. `mobiles`: what members' mobiles say of
+                themselves, when the presence store answered. `huntOrder`: the call records that order a hunt group in
+                `round_robin` or `longest_idle` order. `connected`: whether each desk phone's line is registered.
+                Empty when `on` is false.
+        steps:
+          type: array
+          items: { $ref: '#/components/schemas/CallSimulationStep' }
+        hops: { type: integer, description: "How many times the call was sent on to another extension after nobody answered." }
+        maxHops: { type: integer, description: "A call sent on more often than this is refused." }
+        end:
+          type: string
+          enum: [ended, hop_limit]
+          description: "`ended`: the call ends at the last step. `hop_limit`: it was sent on too many times, and the last step is the refusal `too_many_hops`."
+        draft:
+          type: object
+          description: Present when `changes` were tried. They were rolled back, so an id of a row they made is in this answer only.
+          properties:
+            changes: { type: integer }
+            results:
+              type: array
+              items: { $ref: '#/components/schemas/DirectoryBatchResult' }
+    CallSimulationStep:
+      type: object
+      description: One plan of the call, as call control would be given it.
+      properties:
+        step: { type: integer }
+        hop: { type: integer, description: "How many times the call had been sent on when this plan was asked for." }
+        asked:
+          type: object
+          description: What the plan was asked for.
+          properties:
+            kind:
+              type: string
+              enum: [number, extension, dialled, agentTarget]
+              description: "A call in to a number, a call to an extension, digits dialled on a line, or an agent's transfer."
+            number: { type: string, nullable: true, description: "`number`: the number called. `extension`: the extension's number." }
+            extensionId: { type: string, nullable: true }
+            name: { type: string, nullable: true }
+            digits: { type: string, description: "`dialled`." }
+            target: { type: string, description: "`agentTarget`." }
+            after: { type: string, enum: [no_answer], description: "Why it was asked: nobody answered the step before. Left out for the first step." }
+        action:
+          type: string
+          enum: [ring, agent, forward, outside, connection, emergency, refuse]
+          description: >-
+            What the plan does. `ring`: rings phones. `agent`: an agent takes the call. `forward`: sends it to the
+            outside number of a `forward` extension or of a setting. `outside`: a call out to an outside number.
+            `connection`: sends it to the organisation's own phone system. `emergency`: an emergency call, always put through.
+            `refuse`: the call is not put through.
+        reason: { type: string, description: "When `action` is `refuse`: why, as the plan says it, such as `too_many_hops`, `extension_not_found`, `number_not_routed` or `phone_system_disabled`." }
+        target:
+          type: object
+          description: What the plan is for, once the extension asked for has sent the call on. An extension, or the one line an agent named.
+          properties:
+            kind: { type: string, enum: [extension, line] }
+            extensionId: { type: string }
+            number: { type: string }
+            name: { type: string }
+            type: { type: string }
+            personal: { type: boolean }
+            lineId: { type: string }
+            lineNumber: { type: integer }
+            phoneId: { type: string }
+        redirects:
+          type: array
+          description: The extensions that sent the call on to another extension before it reached `target`, in order.
+          items:
+            type: object
+            properties:
+              extensionId: { type: string }
+              number: { type: string, nullable: true }
+              name: { type: string, nullable: true }
+              reason: { type: string, enum: [out_of_hours, before] }
+        hours:
+          type: object
+          description: Whether the target extension is open at `at`.
+          properties:
+            open: { type: boolean, description: "True too when no opening hours are set." }
+            set: { type: boolean, description: "Whether the extension has opening hours." }
+            timezone: { type: string }
+        because:
+          type: string
+          enum: [out_of_hours, before]
+          description: "Why the extension's type did not decide: its `outOfHours` or its `before` setting sent the call to the agent or number of this step."
+        ring:
+          type: object
+          properties:
+            strategy: { type: string, enum: [ring_all, hunt] }
+            order: { type: string, enum: [fixed, round_robin, longest_idle] }
+            orderedBy:
+              type: string
+              enum: [calls, members]
+              description: "For a hunt in `round_robin` or `longest_idle` order. `calls`: the steps are in the order call records give. `members`: they are in the members' own order, because the records were not used."
+            ringSeconds: { type: integer }
+            steps:
+              type: array
+              description: In the order they ring. A `ring_all` has one step. A hunt has one for each member.
+              items:
+                type: object
+                properties:
+                  step: { type: integer }
+                  afterSeconds: { type: integer, description: "When the step starts, from the start of this plan." }
+                  seconds: { type: integer, description: "How long its phones ring." }
+                  people:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        entryId: { type: string }
+                        name: { type: string, nullable: true }
+                  phones:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        entryId: { type: string, nullable: true }
+                        name: { type: string, nullable: true }
+                        phoneId: { type: string }
+                        label: { type: string }
+                        kind: { type: string, nullable: true }
+                        key: { type: integer }
+                        lineNumber: { type: integer, nullable: true, description: "Null for a line that `changes` would add." }
+                        number: { type: string, description: "An outside number." }
+                        afterSeconds: { type: integer, description: "When this phone starts to ring. An outside number may ring later than its step starts." }
+                        connected: { type: boolean, description: "With live facts, for a desk phone's line: whether it is registered now." }
+        notRung:
+          type: array
+          description: The phones of the members that the plan leaves out, each with why.
+          items:
+            type: object
+            properties:
+              entryId: { type: string, nullable: true }
+              name: { type: string, nullable: true }
+              phoneId: { type: string }
+              label: { type: string }
+              kind: { type: string, nullable: true }
+              reason: { type: string, enum: [do_not_disturb, mobile_do_not_disturb, do_not_ring, mobile_not_for_shared, no_line, caller_phone] }
+        agent:
+          type: object
+          properties:
+            instanceId: { type: string }
+            agentId: { type: string, nullable: true }
+            runtime: { type: string, nullable: true }
+            ownRuntime:
+              type: boolean
+              description: >-
+                True for a number that an agent on another runtime than Pipecat listens on: that runtime answers the
+                call, and call control is never asked about it.
+        forward:
+          type: object
+          properties:
+            number: { type: string }
+        outside:
+          type: object
+          properties:
+            number: { type: string }
+            presentNumber: { type: string, nullable: true, description: "The number the call would show." }
+            shortCode: { type: string }
+            authorised: { type: string, enum: [not_asked], description: "The outbound rules judge the leg when it is placed. The simulation never asks them." }
+        connection:
+          type: object
+          properties:
+            connectionId: { type: string }
+            digits: { type: string }
+        emergency:
+          type: object
+          properties:
+            number: { type: string }
+            presentNumber: { type: string, nullable: true }
+            addressState: { type: string }
+        noAnswer:
+          type: object
+          description: "For `ring` and `forward`: what follows when nobody answers. `extension` is the next step."
+          properties:
+            kind: { type: string, enum: [release, extension, external, agent] }
+            extensionId: { type: string }
+            number: { type: string, nullable: true }
+            name: { type: string, nullable: true }
+            instanceId: { type: string }
+            agentId: { type: string, nullable: true }
+            runtime: { type: string, nullable: true }
     OrganisationPhoneSystem:
       type: object
       properties:
@@ -4508,6 +4762,7 @@ components:
             an organisation also needs the `phoneSystem` capability. A front end offers only these.
           properties:
             release: { type: string, enum: ['1', '1c', '2', '3', '4'] }
+            callSimulation: { type: boolean, description: "Whether this server has `POST /directory/simulate`." }
             extensionTypes: { type: array, items: { type: string }, description: "The extension types that may be set." }
             destinationKinds:
               type: array

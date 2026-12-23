@@ -1,8 +1,7 @@
 import { applyBatch } from '../../../lib/pbx/directory.js';
 import { listEntries } from '../../../lib/pbx/directory-views.js';
 import { BATCH_ACTORS, MAX_BATCH_OPS } from '../../../lib/pbx/batch.js';
-import { directoryContext, attempt, isKnowledgeService, mayActAsCrawl } from '../../../lib/pbx/route-helpers.js';
-import { requirePermission } from '../../../lib/auth/permissions.js';
+import { directoryContext, attempt, isKnowledgeService, mayActAsCrawl, mayRouteNumbers } from '../../../lib/pbx/route-helpers.js';
 import { DIRECTORY_TAG, organisationIdQuery, dryRunQuery, errorResponses, ok, body, ref } from '../../../lib/pbx/api-docs.js';
 
 export default function (logger) {
@@ -21,9 +20,7 @@ export default function (logger) {
       return res.status(403).send({ error: 'This key writes as the crawl only.', code: 'crawl_only', field: 'actor' });
     }
     // As the route of a number, and of an agent's deployment, asks for.
-    const routes = (Array.isArray(req.body?.ops) ? req.body.ops : []).filter((op) => op?.op === 'number.route');
-    if (routes.length && !requirePermission(res, 'phoneEndpoint', 'update')) return;
-    if (routes.some((op) => op.agentId) && !requirePermission(res, 'agent', 'deploy')) return;
+    if (!mayRouteNumbers(res, req.body?.ops)) return;
     ctx.actor = { kind: BATCH_ACTORS[actor], userId: ctx.actor.userId };
     const result = await applyBatch(ctx, { ops: req.body?.ops });
     // Read after the commit, so the list holds what the batch wrote.

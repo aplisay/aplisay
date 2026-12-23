@@ -8,6 +8,7 @@ This page describes the part of the API that lets desk phones register to the pl
 - **Phones.** Desk phones, browser phones and outside numbers such as mobiles, and the people each one rings for.
 - **Lines.** The keys of a desk phone, worked out by the platform. Each line has its own SIP account.
 - **Number routing.** A number can ring an extension in place of an agent.
+- **A simulated call.** Where a call to a number or an extension would go at a given time, with no call placed. See [Simulating a call](#simulating-a-call).
 - **Internal routes for call control.** A separate service decides what each call does by asking this API. For a call that belongs to an agent, the answer names the agent.
 - **Emergency address records.** The state of the address the carrier holds for each number, kept for the service that sends it. An organisation's own users read the records of its numbers and choose which address each should hold. See [emergency-records.md](emergency-records.md).
 
@@ -230,6 +231,140 @@ Busy is a phone or a person on a live phone system call, from the rows call cont
 ## Dry runs
 
 Every write that can change a phone's keys takes `?dryRun=true`. It checks the request, changes nothing, and returns an `effect` document: each phone affected, its keys before and after, and a one-line summary. The real write returns the same document.
+
+## Simulating a call
+
+`POST /directory/simulate` says where a call would go at a given time: each step of it, who would ring and in what order, why a phone would not, and what follows when nobody answers. It places no call. It is for a screen that shows a call on a map of the directory, so that the screen does not work a ring plan out itself.
+
+Each step is one plan, worked out by the code that answers call control for a real call (see [Internal routes for call control](#internal-routes-for-call-control)): the ring plan, the order of a hunt group, and the members a hunt group leaves out. The route adds only what call control does between two plans. When nobody answers and the plan's `noAnswer` names another extension, it asks again for that extension with one more hop.
+
+It needs `directory:read` and the `phoneSystem` capability, and answers 403 `phone_system_disabled` without it, as the other phone system routes do. `GET /me` has `phoneSystemRelease.callSimulation`, true, on a server that has the route.
+
+| Field | Meaning |
+|---|---|
+| `to` | One of the organisation's numbers in E.164, or the number of an extension. Needed |
+| `at` | The moment of the call, as a date and time. Default now |
+| `from` | Who calls: see [who calls](#who-calls). Default a caller from outside whose number is not known |
+| `live` | Whether to use what is true only now: see [what is true only now](#what-is-true-only-now). Default true when `at` is left out, false when it is given |
+| `changes` | Directory changes that are not saved: see [trying changes that are not saved](#trying-changes-that-are-not-saved) |
+
+```shell
+# A call from outside to Sales, on a Wednesday evening
+curl -s -X POST "$API/directory/simulate" -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+  -d '{"to":"200","at":"2026-11-11T19:30:00Z","from":{"number":"+447700900123"}}'
+```
+
+Sales is a hunt group of Rob and Priya that sends an unanswered call to Support. The answer, with Priya's step and the second plan cut short:
+
+```json
+{
+  "to": "200",
+  "at": "2026-11-11T19:30:00.000Z",
+  "from": { "kind": "outside", "number": "+447700900123" },
+  "live": { "on": false, "used": [] },
+  "steps": [
+    {
+      "step": 1,
+      "hop": 0,
+      "asked": { "kind": "extension", "extensionId": "…", "number": "200", "name": "Sales" },
+      "action": "ring",
+      "target": { "kind": "extension", "extensionId": "…", "number": "200", "name": "Sales", "type": "hunt", "personal": false },
+      "hours": { "open": true, "set": false, "timezone": "Europe/London" },
+      "ring": {
+        "strategy": "hunt",
+        "order": "fixed",
+        "ringSeconds": 30,
+        "steps": [
+          {
+            "step": 1, "afterSeconds": 0, "seconds": 15,
+            "people": [{ "entryId": "…", "name": "Rob Parkinson" }],
+            "phones": [{ "entryId": "…", "name": "Rob Parkinson", "phoneId": "…", "label": "Rob desk", "kind": "deskphone", "key": 2, "lineNumber": 100202, "afterSeconds": 0 }]
+          },
+          { "step": 2, "afterSeconds": 15, "seconds": 15, "people": [{ "entryId": "…", "name": "Priya" }], "phones": ["…"] }
+        ]
+      },
+      "notRung": [
+        { "entryId": "…", "name": "Rob Parkinson", "phoneId": "…", "label": "Rob home", "kind": "deskphone", "reason": "do_not_ring" }
+      ],
+      "noAnswer": { "kind": "extension", "extensionId": "…", "number": "210", "name": "Support" }
+    },
+    {
+      "step": 2,
+      "hop": 1,
+      "asked": { "kind": "extension", "extensionId": "…", "number": "210", "name": "Support", "after": "no_answer" },
+      "action": "ring",
+      "target": { "kind": "extension", "extensionId": "…", "number": "210", "name": "Support", "type": "ring_all", "personal": false },
+      "ring": { "strategy": "ring_all", "order": "fixed", "ringSeconds": 30, "steps": ["…"] },
+      "noAnswer": { "kind": "release" }
+    }
+  ],
+  "hops": 1,
+  "maxHops": 5,
+  "end": "ended"
+}
+```
+
+### The steps
+
+| Field | Meaning |
+|---|---|
+| `asked` | What the plan was asked for. `kind` is `number` (a call in to a number), `extension`, `dialled` (digits dialled on a line) or `agentTarget` (an agent's transfer). A step that follows an unanswered one has `after: "no_answer"` |
+| `hop` | How many times the call had been sent on when the plan was asked for |
+| `action` | What the plan does, in the words of [the plan](#internal-routes-for-call-control): `ring`; `agent`, an agent takes the call; `forward` or `outside`, it is sent to an outside number; `connection`, it is sent to the organisation's own phone system; `emergency`; or `refuse`, with the plan's `reason` |
+| `target` | The extension the plan is for. It differs from `asked` when the extension asked for sent the call on to another |
+| `redirects` | The extensions that sent the call on before it reached `target`, in order, each with `reason`: `out_of_hours` or `before` |
+| `hours` | `open`: whether the target is open at `at`. `set`: whether it has opening hours at all. An extension with none is always open |
+| `because` | `out_of_hours` or `before`, when that setting of the target sent the call to the agent or the outside number of this step |
+| `ring` | The plan's `strategy` and `order`, and its `steps` in the order they ring. Each step has when it starts (`afterSeconds`, from the start of this plan), how long it rings (`seconds`), its `people`, and its `phones` in the plan's order. A phone has its person, its `label` and `kind`, its `key` and `lineNumber` or its outside `number`, and its own `afterSeconds`: an outside number can start later than its step |
+| `notRung` | The phones the plan leaves out, each with the plan's `reason`: `do_not_disturb`, `mobile_do_not_disturb`, `do_not_ring` (a [do-not-ring rule](#do-not-ring-rules)), `mobile_not_for_shared`, `no_line` or `caller_phone` |
+| `noAnswer` | For `ring` and `forward`: what follows when nobody answers. `release`, the call ends; `extension`, the next step; `external`, an outside number; or `agent` |
+
+A `ring_all` has one step in `ring.steps`. A hunt has one for each member. A hunt in `round_robin` or `longest_idle` order has `orderedBy`: `calls` when the steps are in the order the call records give, `members` when they are in the members' own order because the records were not used.
+
+The simulation ends at the first step that does not send an unanswered call to another extension. `end` is then `ended`. A call that is sent on more than 5 times is refused by the plan, as a real one is: the last step is that refusal, `too_many_hops`, and `end` is `hop_limit`. `hops` is how many times the call was sent on after nobody answered. The extensions in `redirects` count towards the limit too, so a plan can reach it on its own.
+
+A number that an agent listens on gives one step, `action: "agent"`. When the agent runs on another runtime than Pipecat, its own runtime answers the number and call control is never asked, so the step has `agent.ownRuntime: true` in place of the refusal `runtime_not_supported` that [the plan](#a-call-that-belongs-to-an-agent) holds for such an agent. An extension that sends its calls to such an agent is refused, as a real call to it is.
+
+An emergency number as `to` gets the plan an emergency call from a phone gets: `action: "emergency"`. Nothing is dialled, as for every other `to`. An agent's transfer to one is refused, as the plan refuses it.
+
+### Who calls
+
+| `from` | The call |
+|---|---|
+| `{ "kind": "outside", "number": "+44…" }` | A caller from outside. `to` is one of the organisation's numbers, or an extension's number for a call that has reached that extension. The caller's number is optional, and only changes what an outside leg would show |
+| `{ "kind": "extension", "number": "100", "phoneId": "…" }` | A person who dials `to` on a phone of theirs. `to` is then any digits a phone can dial: an extension, an outside number, 999. The call is made on the extension's own line on that phone, and that phone does not ring for it. With no `phoneId` it is the phone whose line has the lowest line number. `extensionId` may name the extension in place of `number`. Refused with 400 `caller_not_found` when there is no such extension, and `caller_has_no_line` when no phone has a line of its own for it |
+| `{ "kind": "agent", "agentId": "…", "number": "+44…" }` | An agent that transfers the call it is on to `to`, as the `agentTarget` request of call control. `to` may also be `ext:<number>` or `line:<number>`. `number` is the caller the agent transfers. `instanceId` may name one deployment of the agent in place of `agentId`. An emergency number or a short code is refused with `target_not_allowed`, as for a real transfer |
+
+A number the organisation does not hold is answered with a step that refuses it, `number_not_found`, whoever holds it.
+
+### What is true only now
+
+A plan uses four things that are true only at the moment of the call. With `live` true the simulation uses them as they are now, and `live.used` in the answer names the ones it read:
+
+| Fact | What it changes |
+|---|---|
+| `status` | A person [on do not disturb](#a-persons-status) is not rung. A status with an end is not applied to a call after that end |
+| `mobiles` | A hunt group leaves out a member [whose mobile is on its own do not disturb](#what-a-mobile-says-of-itself). Named only when the presence store answered for a member's handset |
+| `huntOrder` | The order of a hunt group in `round_robin` or `longest_idle` order, from call records |
+| `connected` | Each desk phone's line has `connected`: whether it is registered now. It changes no step. Left out for a phone that does not register here |
+
+With `live` false none of them is read: nobody is on do not disturb, a hunt group rings in its members' own order, and no phone says whether it is connected. A request that also gives `at` then always gets the same answer over the same directory. `live` is false by default when `at` is given, since what is true now says nothing of another time. `"live": true` with `at` applies what is known now to that time all the same: a status is in force unless it ends before `at`, and a hunt group's order comes from the call records from 14 days before `at` onwards.
+
+Whether a phone is on a call is known only to call control, here as in every plan: a busy phone is shown as one that rings.
+
+### Trying changes that are not saved
+
+`changes` is a list of directory changes in the form of the `ops` of [`POST /directory/batch`](#changing-several-things-at-once). They are tried first, as that route's dry run tries them, the call is simulated over the directory as they would leave it, and they are always rolled back. A phone that a change would give a line to rings, with `lineNumber` null. The answer has `draft.results`, one for each change. The id of a row that a change made is in this answer only: use `draft.results` to tell which change it belongs to.
+
+Sending `changes` needs `directory:update`, and whatever the batch route needs for the same ops: a `number.route` needs the permission to change numbers. A user who may only read the directory is refused with 403. When a change is refused the answer is 400 `batch_failed`, with a result for each change up to and including the refused one, and no steps.
+
+### What it does not do
+
+- It writes nothing: no call record, no usage, no status, and no change of any phone. It sends nothing to call control or to a phone.
+- It never asks the outbound rules, because asking them writes the decision and counts it against the organisation's limits. A step that sends the call to an outside number has `outside.authorised: "not_asked"`, and the simulation ends there. So an agent's transfer to an outside number is shown as that number, not as the rules' answer.
+- A call that a phone dials to one of the organisation's own numbers is shown as a call out, as its plan is. Simulate the call in to that number to see where it goes.
+- It does not say what an agent does with a call. A step that hands the call to an agent ends the simulation. To follow a transfer the agent would make, ask again with `from.kind: "agent"`.
+- It follows `noAnswer` after phones ring and after the number of a `forward` extension, the two cases this page gives for it. A `connection` step ends the simulation.
 
 ## A short example
 
