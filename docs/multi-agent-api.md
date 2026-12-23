@@ -348,6 +348,29 @@ It ignores it with a `set` that has no members, with a `testResult`, with a
 `history` or with `headless` true, and when the message is blank or longer
 than 32,000 characters. The session then opens as it would without it.
 
+**A call to diagnose.** A client hands the builder the result of a test or of
+a real call in one of two ways: as `testResult` in `POST /agents/{id}/chat`, or
+in a `{ "type": "test_result", "result": "<JSON in a string>" }` frame with no
+`id`. Each runs one turn, the diagnosis. The turn of the frame is hidden: the
+result is not in the transcript.
+
+In a session whose agent has any of the four team builtins, the model is told
+that the result may be of a test or of a real call, and that the result itself
+says which team or agent it is for. So the client writes that inside the
+result. The model is told to make its fix on that team if it is open in the
+conversation. If it is not, it is told to open it first, with the name the
+agent gives its `open_team` function, and to save the fix under the id that
+answer carries. This holds for a start with `testResult` and no `set`, and for
+every such frame. A start with `testResult` and a `set` is unchanged: its
+prompt carries that set. A session whose agent has none of the four builtins
+is unchanged too.
+
+A `test_result` frame with no `id` is dropped when it arrives while a
+question, a test, a review or a `client_tools` pause is waiting for its
+answer. One that arrives while a turn is running waits for that turn, and if
+the turn ends in a pause, the frame ends the pause in place of its answer. So
+a client sends the frame once the turn is complete and nothing is waiting.
+
 **Limits.** The limits are those of a session with one set. To open two sets
 and save both, with every call in a round of its own, takes 5 of the 30 pauses
 one message allows (`list_teams`, two of `open_team`, two of `show_on_map`) and

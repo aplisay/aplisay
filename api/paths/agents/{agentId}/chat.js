@@ -130,7 +130,15 @@ agentChat.apiDoc = {
           type: 'object',
           properties: {
             set: { type: 'object', nullable: true, description: 'An existing agent-set document to edit (seeds the builder).' },
-            testResult: { type: 'object', nullable: true, description: 'A prior test run (transcript/functions/invocation log) to diagnose.' },
+            testResult: {
+              type: 'object',
+              nullable: true,
+              description: 'A prior test run (transcript/functions/invocation log) to diagnose. With no `set`, a session '
+                + 'whose agent has any of the builtins `list_teams`, `open_team`, `new_team` and `show_on_map` takes it as '
+                + 'the result of a test or of a real call, which says itself which team or agent it is for: the model '
+                + 'is told to open that team and to save its fix to it. Any other session with no `set` is told to '
+                + 'describe the fix.',
+            },
             // No `type`: a single definition object, or an array of them (one
             // per distinct agent on a transferred call) — typed loosely so the
             // request validator accepts both shapes.
