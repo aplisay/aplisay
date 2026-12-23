@@ -38,6 +38,7 @@ describe('phoneSystemRelease', () => {
       ringsFor: false,
       builderTools: true,
       builderTeams: true,
+      builderSimulation: true,
     });
   });
 

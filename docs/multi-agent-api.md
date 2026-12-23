@@ -222,6 +222,7 @@ permissions apply. The agent's definition gives each one's `input_schema`.
 |---|---|
 | `list_directory`, `list_phones`, `upsert_extension`, `remove_extension`, `upsert_person`, `remove_person`, `route_number` | Read and change the phone system |
 | `list_teams`, `open_team`, `new_team`, `show_on_map` | Let one conversation work on several agent sets |
+| `simulate_call`, `simulate_choose` | Simulate a call on the client's page, and follow it choice by choice |
 
 When the model calls any of them, the turn pauses and the session sends one
 frame with every such call of that round:
@@ -244,6 +245,7 @@ session these builtins fail with an error.
 
 A server that takes the phone system ones has `phoneSystemRelease.builderTools`
 in `GET /me`. One that takes the team ones has `phoneSystemRelease.builderTeams`.
+One that takes the simulation ones has `phoneSystemRelease.builderSimulation`.
 A client reads the field before it puts the builtins on its builder's
 definition.
 
@@ -350,6 +352,39 @@ one message allows (`list_teams`, two of `open_team`, two of `show_on_map`) and
    the builder saves only sets it has opened, created or been opened with.
 3. Answer each `client_tools` frame as the table above says.
 4. Read `set.id` in a `set` frame, and `setId` in a `test` or `review` frame.
+
+#### A simulated call in a conversation
+
+`simulate_call` and `simulate_choose` let a builder try a call and read what
+happens. The client runs the simulation, as the person signed in to it: it
+asks [`POST /directory/simulate`](phone-system.md#simulating-a-call) itself,
+shows the call on its page, and adds what it knows of each agent. No call is
+placed and nothing is changed.
+
+| Builtin | The client | `result` |
+|---|---|---|
+| `simulate_call` | Starts a simulated call to a number or an extension at a time, and shows it on its page | The steps so far, and then either the open question with its options (who answers, or what the caller wants from an agent) or how the call ended. When the person is to make the choices, it answers at once that the call is started |
+| `simulate_choose` | Picks one option of the open question | The steps that follow, and the next question or the end |
+
+Each `result` is JSON in a string, and is passed to the model as it is. The
+server reads neither a call's input nor its answer: the agent's definition
+gives each `input_schema`, and the client decides what the answer holds.
+
+These two are not team builtins. The rule that a session
+[saves only a set it holds](#several-agent-sets-in-one-conversation) comes
+with the four team builtins, not with these: a builder that has only these two
+saves any set of its organisation. Neither adds a row to the transcript. Each
+round that calls one is one of the 30 pauses a message of the user allows, so
+a call that is followed choice by choice takes one pause for each choice.
+
+**What a client does to use this.**
+
+1. Read `phoneSystemRelease.builderSimulation` from `GET /me`. Without it, do
+   not offer a simulated call in the conversation.
+2. Put `simulate_call` and `simulate_choose` on the builder's definition, each
+   with an `input_schema`.
+3. Answer their calls in the `client_tools_result` frame, as for the other
+   builtins above.
 
 ### Invoking a text agent directly
 
