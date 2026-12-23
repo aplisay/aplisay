@@ -334,6 +334,43 @@ members, or of the whole set, is refused with the set as it is now, and the
 model makes its change on that. The stored state of a session keeps the sets
 to the same limit.
 
+**The first message.** A client that opens one conversation for the whole
+organisation starts it with no `set`, when the person sends a first message.
+It sends that message as `firstMessage` in `POST /agents/{id}/chat`. The
+session then opens with one turn that answers the message, with no greeting
+before it. The message is recorded and echoed (`user_echo`) as the first user
+turn. The answer of the start has `firstMessage: true` when the session took
+the message. The client sends the message as a `user` frame itself only when
+the answer does not say so.
+
+A start takes `firstMessage` with no `set`, or with a `set` that has members.
+It ignores it with a `set` that has no members, with a `testResult`, with a
+`history` or with `headless` true, and when the message is blank or longer
+than 32,000 characters. The session then opens as it would without it.
+
+**A call to diagnose.** A client hands the builder the result of a test or of
+a real call in one of two ways: as `testResult` in `POST /agents/{id}/chat`, or
+in a `{ "type": "test_result", "result": "<JSON in a string>" }` frame with no
+`id`. Each runs one turn, the diagnosis. The turn of the frame is hidden: the
+result is not in the transcript.
+
+In a session whose agent has any of the four team builtins, the model is told
+that the result may be of a test or of a real call, and that the result itself
+says which team or agent it is for. So the client writes that inside the
+result. The model is told to make its fix on that team if it is open in the
+conversation. If it is not, it is told to open it first, with the name the
+agent gives its `open_team` function, and to save the fix under the id that
+answer carries. This holds for a start with `testResult` and no `set`, and for
+every such frame. A start with `testResult` and a `set` is unchanged: its
+prompt carries that set. A session whose agent has none of the four builtins
+is unchanged too.
+
+A `test_result` frame with no `id` is dropped when it arrives while a
+question, a test, a review or a `client_tools` pause is waiting for its
+answer. One that arrives while a turn is running waits for that turn, and if
+the turn ends in a pause, the frame ends the pause in place of its answer. So
+a client sends the frame once the turn is complete and nothing is waiting.
+
 **Limits.** The limits are those of a session with one set. To open two sets
 and save both, with every call in a round of its own, takes 5 of the 30 pauses
 one message allows (`list_teams`, two of `open_team`, two of `show_on_map`) and
