@@ -212,6 +212,123 @@ user who can chat such an agent (`agent:invoke`) can thereby drive org-scoped se
 CRUD through it — the same reach the builtin set builder already grants — so store
 these builtins only on agents you intend as builders.
 
+#### Builtins the chat's client answers
+
+Some builtins of a text agent are answered by the client of the chat, not by
+the server. The client acts as the person signed in to it, so that person's
+permissions apply. The agent's definition gives each one's `input_schema`.
+
+| Builtins | What they do |
+|---|---|
+| `list_directory`, `list_phones`, `upsert_extension`, `remove_extension`, `upsert_person`, `remove_person`, `route_number` | Read and change the phone system |
+| `list_teams`, `open_team`, `new_team`, `show_on_map` | Let one conversation work on several agent sets |
+
+When the model calls any of them, the turn pauses and the session sends one
+frame with every such call of that round:
+
+```json
+{ "type": "client_tools", "id": "<pause id>", "calls": [{ "id": "<call id>", "name": "open_team", "input": { } }] }
+```
+
+`name` is the builtin's platform, whatever the agent's definition names the
+function. The client answers with one frame, and the turn goes on:
+
+```json
+{ "type": "client_tools_result", "id": "<pause id>", "results": [{ "id": "<call id>", "result": "<a string>" }] }
+```
+
+A call the client leaves out is answered with an error. A user message sent
+before the answer ends the pause: the model is told the calls may or may not
+have been made. One message of the user allows 30 such pauses. Outside a chat
+session these builtins fail with an error.
+
+A server that takes the phone system ones has `phoneSystemRelease.builderTools`
+in `GET /me`. One that takes the team ones has `phoneSystemRelease.builderTeams`.
+A client reads the field before it puts the builtins on its builder's
+definition.
+
+#### Several agent sets in one conversation
+
+A chat session holds every agent set it has worked on: the `set` it was opened
+with, each set it created or saved, and each set the client answered
+`open_team` or `new_team` with. The set last opened or saved is the set in
+hand. The row of the session (`GET /chat-sessions`) has that set's id and name
+as `setId` and `title`.
+
+**What the client answers.** Each `result` is JSON in a string.
+
+| Builtin | The client | `result` |
+|---|---|---|
+| `list_teams` | Reads the organisation's sets | `{ "teams": [ ... ] }` |
+| `open_team` | Makes the set's draft if there is none | `{ "team": { ... } }`, the draft |
+| `new_team` | Makes a new set as a draft | `{ "team": { ... } }`, the new set |
+| `show_on_map` | Moves the page's focus to a set | Anything, for example `{ "ok": true }` |
+
+`team` is the set document as `GET /agent-sets/{id}` returns it, with its `id`,
+its `version` and each member's `version`. The answer may also be that document
+itself, with no wrapper. An answer with no set in it, such as
+`{ "ok": false, "reason": "..." }`, opens nothing and is passed to the model as
+it is. So is one whose `agents` is not a list of objects.
+
+**Versions.** The session keeps the versions of each set by the set's id, and
+checks a save of a set against that set's versions only. See
+[the set builder's versions](agent-sets-and-subagents.md#the-set-builder). It
+takes the versions of an opened set once the model has read the answer. A set
+that comes with no versions keeps the ones the session had of it. The
+model never sees a version. The session takes every `version` out of `team`,
+and out of each entry of `teams`, before the model reads the answer. Other
+fields are passed on. `list_teams` opens nothing: the model opens a set
+before it changes it. A save of a set the session does not hold is written
+unchecked and logged, as before.
+
+**Frames.** A `set` frame is sent for each save and for each refused save, as
+before. Its `set.id` says which set it is for.
+
+**Tests and reviews.** `test_agent` and `request_review` may declare `setId`
+in their `input_schema`, the id of the set the call is for.
+
+* While the session holds one set, the model may leave `setId` out.
+* When it holds more than one, a call without `setId`, or with the id of a set
+  the session does not hold, does not pause the turn. It is answered with an
+  error that tells the model to send the id, and the turn goes on. This is
+  decided as the model's calls are read, before a save or a create among them
+  runs.
+* A call that leaves `setId` out is for the set in hand once the other calls
+  beside it have run: after a create beside it, the set just created.
+* The `test` frame (`type`, `id`, `label`, `agentId`, `name`) and the `review`
+  frame (`type`, `id`) then also carry `setId`.
+* A function that does not declare `setId` works as before: the call is for
+  the set in hand and the frames carry no `setId`.
+
+**What the model is shown.** A session starts with one set at most, and its
+opening prompt carries that set, as before. Sets opened later reach the model
+as the answers to `open_team` and `new_team`. Only a session that another
+server process takes over with no conversation to replay builds a prompt
+again, from the transcript. That prompt carries the set in hand whole, then
+the other sets the session holds, the most recently used first, whole while
+together they fit in 40,000 characters. A set past that is listed with its id,
+its name and its members' labels, ids and names. The model has not read such a
+set, so the session drops its versions of it: the first save of one of its
+members, or of the whole set, is refused with the set as it is now, and the
+model makes its change on that. The stored state of a session keeps the sets
+to the same limit.
+
+**Limits.** The limits are those of a session with one set. To open two sets
+and save both, with every call in a round of its own, takes 5 of the 30 pauses
+one message allows (`list_teams`, two of `open_team`, two of `show_on_map`) and
+11 of the 500 rows a transcript keeps. A read and `show_on_map` add no row.
+`open_team` and `new_team` add one each.
+
+**What a client does to use this.**
+
+1. Read `phoneSystemRelease.builderTeams` from `GET /me`. Without it, keep to
+   one set for each conversation.
+2. Put `list_teams`, `open_team`, `new_team` and `show_on_map` on the builder's
+   definition, each with an `input_schema`, and declare `setId` on its
+   `test_agent` and `request_review`.
+3. Answer each `client_tools` frame as the table above says.
+4. Read `set.id` in a `set` frame, and `setId` in a `test` or `review` frame.
+
 ### Invoking a text agent directly
 
 Useful for testing, and as a lightweight "structured task" API in its own right:

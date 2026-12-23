@@ -339,12 +339,19 @@ made through a process that had not.
 #### The set builder
 
 The set builder checks its own saves the same way. The model never sees a
-version: its chat session keeps them.
+version: its chat session keeps them, for each set it works on, by the set's
+id. A save of one set is checked against that set's versions only.
 
 * The session starts from the versions in the `set` the chat is opened with
   (`POST /agents/{agentId}/chat`). Pass the set as `GET /agent-sets/{id}`
   returns it. A session opened with a set that has no versions saves
   unchecked, as before.
+* It takes the versions of each further set from the client's answer to
+  `open_team` or `new_team`, which carries the set as `GET /agent-sets/{id}`
+  returns it. See
+  [several agent sets in one conversation](multi-agent-api.md#several-agent-sets-in-one-conversation).
+  A save of a set the session has no versions of is written unchecked and
+  logged, as before.
 * `patch_agent_set` checks only the members it changes or removes. A member it
   adds must not exist yet. `update_agent_set` checks the set's version.
 * After its own save, the session takes the new versions of the members it
@@ -353,12 +360,14 @@ version: its chat session keeps them.
 * A refused save writes nothing. The model is given the team as it is now and
   asked to make its change again on top of it, and the session sends a `set`
   frame with that team.
-* A second refusal in one turn, or a refusal when no client is attached,
-  stops saving for the rest of the turn. No client is attached when the page
-  has closed the chat, and also while a dropped connection is within its
-  re-attach time (15 minutes, `TEXT_CHAT_REATTACH_GRACE_MS`). The model is
-  told to tell the user which changes it could not save, and is not shown the
-  team, so the session keeps the versions it had.
+* A second refusal of one set in one turn, or a refusal when no client is
+  attached, stops the saving of that set for the rest of the turn. No client
+  is attached when the page has closed the chat, and also while a dropped
+  connection is within its re-attach time (15 minutes,
+  `TEXT_CHAT_REATTACH_GRACE_MS`). The model is told to tell the user which
+  changes it could not save, and is not shown the team, so the session keeps
+  the versions it had. Saves of the other sets the session holds go on. No
+  set is created in a turn that has stopped saving one.
 * The next turn can save again. Its first save of a member that changed
   meanwhile is refused once, with the team, and the model makes its change on
   that.
