@@ -2,8 +2,10 @@
  * GET /me says what the deployment's phone system accepts, so a front end
  * offers only that. No database.
  */
+import fs from 'node:fs';
+import yaml from 'js-yaml';
 import meRoute from '../api/paths/me.js';
-import { releaseSummary } from '../lib/pbx/release.js';
+import { releaseSummary, PBX_RELEASES } from '../lib/pbx/release.js';
 
 const logger = { info() { }, error() { }, debug() { }, warn() { } };
 
@@ -54,5 +56,17 @@ describe('phoneSystemRelease', () => {
   test('an unknown value counts as the first release', () => {
     process.env.PBX_RELEASE = 'nonsense';
     expect(releaseSummary()).toMatchObject({ release: '1', extensionTypes: ['connection', 'ring_all'] });
+  });
+
+  test('the API document lists every release the server can report, and no other', async () => {
+    const doc = yaml.load(fs.readFileSync('./api/api-doc.yaml', 'utf8'));
+    const { release } = doc.components.schemas.Me.properties.phoneSystemRelease.properties;
+    expect(release.enum).toEqual(PBX_RELEASES);
+    for (const value of PBX_RELEASES) {
+      process.env.PBX_RELEASE = value;
+      const { body } = await getMe({ id: 'u1', role: 'owner', status: 'active' });
+      expect(release.enum).toContain(body.phoneSystemRelease.release);
+      expect(body.phoneSystemRelease.release).toBe(value);
+    }
   });
 });
