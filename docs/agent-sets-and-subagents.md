@@ -350,8 +350,10 @@ id. A save of one set is checked against that set's versions only.
   `open_team` or `new_team`, which carries the set as `GET /agent-sets/{id}`
   returns it. See
   [several agent sets in one conversation](multi-agent-api.md#several-agent-sets-in-one-conversation).
-  A save of a set the session has no versions of is written unchecked and
-  logged, as before.
+  A session whose builder has those tools saves only a set it holds: a save
+  of any other set is refused and the model is told to open it first. A
+  session without them writes a set it has no versions of unchecked and logs
+  it, as before.
 * `patch_agent_set` checks only the members it changes or removes. A member it
   adds must not exist yet. `update_agent_set` checks the set's version.
 * After its own save, the session takes the new versions of the members it

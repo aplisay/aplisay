@@ -30,6 +30,8 @@ const REFUSED = 'The team changed after you last read it, so this save was not m
 const STOPPED = 'The team changed after you last read it, so this save was not made. Do not save again in this turn. '
   + 'Tell the user which changes you could not save, because the team was changed elsewhere.';
 const STOPPED_THIS_TEAM = STOPPED.replace('Do not save again', 'Do not save this team again');
+const OPEN_FIRST = 'This team is not open in this conversation, so this save was not made. Open it first with open_team, '
+  + 'then make your change on the team it answers with, under that team\'s id.';
 const WHICH_TEAM = 'More than one team is open in this conversation, so say which one this is for: send the id of the team as setId.';
 const TEAM_NOT_OPEN = 'That setId is not a team of this conversation. Send the id of a team you have opened, created or saved here.';
 
@@ -348,14 +350,80 @@ describe('a builder chat session that works on several agent sets', () => {
       expect(unchecked()).toEqual([]);
     });
 
-    test('a set saved without having been opened is written unchecked and logged, as before', async () => {
+  });
+
+  describe('a save of a set the session has not opened', () => {
+    const notWritten = () => logged.filter((l) => l.msg === 'agent set not written: the session has not opened it').map((l) => l.obj);
+
+    test('a builder with the team tools is refused: nothing is written, and the model is told to open the team first', async () => {
       const front = await createTeam('Front office');
       const sales = await createTeam('Sales');
       const s = await opened(front);
+      const { results, of } = await converse(s, [
+        round(patch(sales, 'billing', 'Over it.')),
+        round(call('update_agent_set', { id: sales.id, ...teamDocument('Sales, renamed') })),
+        round(patch(front, 'billing', 'Front office billing.')),
+      ]);
+
+      expect(results.slice(0, 2)).toEqual([{ error: OPEN_FIRST }, { error: OPEN_FIRST }]);
+      const after = await getSet(sales.id);
+      expect([after.name, after.version, memberOf(after, 'billing').prompt]).toEqual(['Sales', 1, 'You are the billing agent.']);
+      expect(notWritten()).toEqual([
+        { id: s.id, agentSetId: sales.id, operation: 'patchAgentSet' },
+        { id: s.id, agentSetId: sales.id, operation: 'updateAgentSet' },
+      ]);
+      expect(unchecked()).toEqual([]);
+      // The session does not hold the set for having been asked to save it, and tells the page of no save.
+      expect(s.sets.has(sales.id)).toBe(false);
+      expect(s.latestSet.id).toBe(front.id);
+      // The set it has opened is saved as ever, in the same turn.
+      expect(results[2].saved).toBe(true);
+      expect(of('set').map((f) => f.set.id)).toEqual([front.id]);
+    });
+
+    test('open_team and then the same save is taken, and the refusals before it do not stop the turn\'s saves', async () => {
+      const front = await createTeam('Front office');
+      const sales = await createTeam('Sales');
+      const s = await opened(front);
+      const save = () => round(patch(sales, 'billing', 'Sales billing.'));
+      const { results } = await converse(s, [save(), save(), save(), round(call('open_team', { setId: sales.id })), save()]);
+
+      expect(results.slice(0, 3)).toEqual([{ error: OPEN_FIRST }, { error: OPEN_FIRST }, { error: OPEN_FIRST }]);
+      expect(results[3].team.id).toBe(sales.id);
+      expect(results[4]).toMatchObject({ saved: true, id: sales.id });
+      expect(memberOf(await getSet(sales.id), 'billing').prompt).toBe('Sales billing.');
+      // Once open, the save is checked against the versions the answer came with.
+      expect(unchecked()).toEqual([]);
+      expect(versionsOf(s, sales).members.billing).toBe(2);
+    });
+
+    test('the model is told the name its builder gives open_team, and a builder with no open_team is told there is none', async () => {
+      const sales = await createTeam('Sales');
+      const withoutOpen = FUNCTIONS.filter((f) => f.platform !== 'open_team');
+      agent.functions = [...withoutOpen, { ...tool('open_team', { setId: text('The team') }), name: 'open_a_team' }];
+      const renamed = await converse(await session(), [round(patch(sales, 'billing', 'Mine.'))]);
+      expect(renamed.results).toEqual([{ error: OPEN_FIRST.replace('with open_team', 'with open_a_team') }]);
+
+      agent.functions = withoutOpen;
+      const none = await converse(await session(), [round(patch(sales, 'billing', 'Mine.'))]);
+      expect(none.results).toEqual([{
+        error: 'This team is not open in this conversation, so this save was not made. Only a team that has been opened in this conversation can be saved.',
+      }]);
+      expect(memberOf(await getSet(sales.id), 'billing').version).toBe(1);
+    });
+
+    test('a builder with none of the team tools writes it unchecked and logs it, as before', async () => {
+      const front = await createTeam('Front office');
+      const sales = await createTeam('Sales');
       await writeElsewhere(sales, 'billing');
+      const s = await textChat.createChatSession({ agent: setBuilderAgent(user), logger, set: front });
+      s.connected = true;
       const { results } = await converse(s, [round(patch(sales, 'billing', 'Over it.'))]);
-      expect(results[0].saved).toBe(true);
+
+      expect(results[0]).toMatchObject({ saved: true, id: sales.id });
+      expect(memberOf(await getSet(sales.id), 'billing').prompt).toBe('Over it.');
       expect(unchecked().map((l) => l.obj)).toEqual([{ id: s.id, agentSetId: sales.id, operation: 'patchAgentSet' }]);
+      expect(notWritten()).toEqual([]);
       expect(versionsOf(s, sales)).toBeNull();
       expect(versionsOf(s, front).members.billing).toBe(1);
     });
@@ -430,7 +498,9 @@ describe('a builder chat session that works on several agent sets', () => {
     test('a call is refused or taken as the round is read: a save beside it does not change the answer', async () => {
       const front = await createTeam('Front office');
       const sales = await createTeam('Sales');
-      const s = await opened(front);
+      // The builtin builder: with no team tools, its save of a set it has not opened is made, and the session then holds it.
+      const s = await textChat.createChatSession({ agent: setBuilderAgent(user), logger, set: front });
+      s.connected = true;
       const { results, of } = await converse(s, [
         round(patch(sales, 'billing', 'Mine.'), call('test_agent', { label: 'billing', setId: sales.id })),
         round(call('test_agent', { label: 'billing', setId: sales.id })),
@@ -555,6 +625,17 @@ describe('a builder chat session that works on several agent sets', () => {
       expect(prompt).not.toContain('NOT SHOWN HERE');
       // Both were shown whole, so both keep the versions the session had.
       expect(versionsOf(second, front).members.billing).toBe(1);
+
+      // With the team tools, both still count as open: a save of either is taken. A set never opened is not.
+      const never = await createTeam('Never opened');
+      second.functions = FUNCTIONS;
+      second.connected = true;
+      const { results } = await converse(second, [
+        round(patch(front, 'billing', 'Front office billing.'), patch(sales, 'billing', 'Sales billing.')),
+        round(patch(never, 'billing', 'Mine.')),
+      ]);
+      expect(results.map((r) => r.saved ?? r.error)).toEqual([true, true, OPEN_FIRST]);
+      expect(unchecked()).toEqual([]);
       await second.release();
     });
 
@@ -585,6 +666,9 @@ describe('a builder chat session that works on several agent sets', () => {
       expect(prompt).not.toContain('A long prompt.');
       expect(prompt).not.toContain('OTHER SETS OPEN');
 
+      // With the team tools too, the set still counts as open: its save is refused as a stale one is, with the
+      // set to work on, and not as a save of a set that was never opened.
+      second.functions = FUNCTIONS;
       second.connected = true;
       const { results } = await converse(second, [
         round(patch(front, 'billing', 'Mine.')),

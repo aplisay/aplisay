@@ -278,11 +278,32 @@ that comes with no versions keeps the ones the session had of it. The
 model never sees a version. The session takes every `version` out of `team`,
 and out of each entry of `teams`, before the model reads the answer. Other
 fields are passed on. `list_teams` opens nothing: the model opens a set
-before it changes it. A save of a set the session does not hold is written
-unchecked and logged, as before.
+before it changes it.
 
-**Frames.** A `set` frame is sent for each save and for each refused save, as
-before. Its `set.id` says which set it is for.
+**Saves.** A session whose agent has any of the four team builtins saves only
+a set it holds. `update_agent_set` or `patch_agent_set` with the id of any
+other set writes nothing. The model is given an error that says the team is
+not open in this conversation and tells it to open the team first, with the
+name the agent gives its `open_team` function, and to make its change under
+the id of the team that answer carries. So a model that takes the id of a
+live set from `list_teams` cannot write that set in place of its draft.
+
+* The refusal reads no versions and is not a version refusal. It does not
+  count towards the two refusals that stop a set's saves for the turn.
+* `create_agent_set` is not affected, and the set it creates is held.
+* A set stays held for the life of the session, across a reconnect, a move to
+  another server process and a restart from the transcript. After such a
+  restart a set that is listed by name is still held: its first save is
+  refused as a stale one is, with the set as it is now.
+* A session that replaces a lost one (`history` in `POST /agents/{id}/chat`)
+  holds only the `set` it is opened with. The model opens the others again,
+  as the refusal tells it to.
+* A session whose agent has none of the four builtins is unchanged: a save of
+  a set it holds no versions of is written unchecked and logged, as before.
+
+**Frames.** A `set` frame is sent for each save and for each save refused as
+stale, as before. Its `set.id` says which set it is for. A save refused
+because the set is not open sends none.
 
 **Tests and reviews.** `test_agent` and `request_review` may declare `setId`
 in their `input_schema`, the id of the set the call is for.
@@ -325,7 +346,8 @@ one message allows (`list_teams`, two of `open_team`, two of `show_on_map`) and
    one set for each conversation.
 2. Put `list_teams`, `open_team`, `new_team` and `show_on_map` on the builder's
    definition, each with an `input_schema`, and declare `setId` on its
-   `test_agent` and `request_review`.
+   `test_agent` and `request_review`. With any of the four on its definition,
+   the builder saves only sets it has opened, created or been opened with.
 3. Answer each `client_tools` frame as the table above says.
 4. Read `set.id` in a `set` frame, and `setId` in a `test` or `review` frame.
 
