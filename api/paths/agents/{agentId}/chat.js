@@ -157,12 +157,13 @@ agentChat.apiDoc = {
             firstMessage: {
               type: 'string',
               nullable: true,
-              description: 'The user\'s first message, for an edit session. The opening turn answers it instead of '
-                + 'greeting, and it is recorded and echoed (`user_echo`) as the first user turn, so do not also send it '
-                + 'as a `user` frame. Taken only with a `set` that has members, no `testResult`, no `history` and '
-                + '`headless` not true, and only when it has some non-whitespace text and is at most 32,000 characters. '
-                + 'Otherwise it is ignored and the session opens as it would without it. The response says whether it '
-                + 'was taken.',
+              description: 'The user\'s first message. The opening turn answers it instead of greeting, and it is '
+                + 'recorded and echoed (`user_echo`) as the first user turn, so do not also send it as a `user` frame. '
+                + 'Taken with no `set`, or with a `set` that has members. Not taken with a `set` that has no members, '
+                + 'with a `testResult`, with a `history` or with `headless` true, nor when it has no non-whitespace '
+                + 'text or is longer than 32,000 characters: it is then ignored and the session opens as it would '
+                + 'without it. The response says whether it was taken: send the message as a `user` frame only when '
+                + 'the response has no `firstMessage: true`.',
             },
           },
         },

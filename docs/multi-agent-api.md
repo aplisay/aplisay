@@ -334,6 +334,20 @@ members, or of the whole set, is refused with the set as it is now, and the
 model makes its change on that. The stored state of a session keeps the sets
 to the same limit.
 
+**The first message.** A client that opens one conversation for the whole
+organisation starts it with no `set`, when the person sends a first message.
+It sends that message as `firstMessage` in `POST /agents/{id}/chat`. The
+session then opens with one turn that answers the message, with no greeting
+before it. The message is recorded and echoed (`user_echo`) as the first user
+turn. The answer of the start has `firstMessage: true` when the session took
+the message. The client sends the message as a `user` frame itself only when
+the answer does not say so.
+
+A start takes `firstMessage` with no `set`, or with a `set` that has members.
+It ignores it with a `set` that has no members, with a `testResult`, with a
+`history` or with `headless` true, and when the message is blank or longer
+than 32,000 characters. The session then opens as it would without it.
+
 **Limits.** The limits are those of a session with one set. To open two sets
 and save both, with every call in a round of its own, takes 5 of the 30 pauses
 one message allows (`list_teams`, two of `open_team`, two of `show_on_map`) and
