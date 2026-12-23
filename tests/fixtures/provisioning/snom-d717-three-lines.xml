@@ -5,6 +5,7 @@
     <update_policy perm="R">settings_only</update_policy>
     <settings_refresh_timer perm="R">86400</settings_refresh_timer>
     <challenge_checksync perm="R">on</challenge_checksync>
+    <retry_after_failed_register perm="R">30</retry_after_failed_register>
     <webserver_type perm="R">https</webserver_type>
     <use_hidden_tags perm="R">on</use_hidden_tags>
     <admin_mode_password perm="R">phone-admin-secret</admin_mode_password>

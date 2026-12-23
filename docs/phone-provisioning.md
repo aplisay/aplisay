@@ -124,6 +124,8 @@ With the challenge off, the phone takes a check-sync NOTIFY with no digest. `fil
 
 A phone takes a new value at its next fetch.
 
+The file also sets `retry_after_failed_register` to 30, so a phone tries to register again 30 seconds after a failure. Snom's default is 300.
+
 ## States and failures
 
 `device.state` on a phone read:
