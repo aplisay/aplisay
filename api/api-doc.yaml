@@ -1669,7 +1669,7 @@ components:
             example: rest
           platform:
             type: string
-            enum: ["hangup", "transfer", "transfer_status", "transfer_summary", "send_dtmf", "metadata", "transfer_agent", "subagent", "delegate", "result", "create_agent_set", "update_agent_set", "patch_agent_set", "list_voices", "ask_user", "test_agent", "request_review", "list_directory", "list_phones", "upsert_extension", "remove_extension", "upsert_person", "remove_person", "route_number"]
+            enum: ["hangup", "transfer", "transfer_status", "transfer_summary", "send_dtmf", "metadata", "transfer_agent", "subagent", "delegate", "result", "create_agent_set", "update_agent_set", "patch_agent_set", "list_voices", "ask_user", "test_agent", "request_review", "list_directory", "list_phones", "upsert_extension", "remove_extension", "upsert_person", "remove_person", "route_number", "list_teams", "open_team", "new_team", "show_on_map"]
             description: >
                 For `builtin` functions, this is the name of a platform function as defined in the platform. The following platform functions are currently available:
                   * `delegate` names the backend of a two-layer voice model (models flagged `hasDelegation` in
@@ -1722,11 +1722,18 @@ components:
                     `request_review` (text agents only) are the agent-builder builtins. They are dispatched by the
                     interactive **chat session** tool plane only: inside a chat session they perform org-scoped
                     agent-set CRUD, voice listing, user questioning, set testing, and requesting an independent review
-                    exactly as the builtin set builder does. `request_review` takes no parameters: it pauses the turn
+                    exactly as the builtin set builder does. `request_review` pauses the turn
                     and emits a `review` frame; the client runs its own review flow and answers with a `review_result`
                     frame whose result becomes this function's tool result. Outside a chat session the set-CRUD
                     builtins (`create_agent_set`/`update_agent_set`/`patch_agent_set`) fail closed with an error, and
                     `ask_user`/`test_agent`/`request_review` yield empty results.
+                    `test_agent` takes `label`, the member to test. Both `test_agent` and `request_review` may
+                    declare `setId` in their `input_schema`: the id of the agent set the call is for. It may be
+                    left out while the session holds one set. When it holds more than one, a call without it, or
+                    with the id of a set the session does not hold, is answered with an error and the turn goes
+                    on. For a function that declares `setId`, the `test` and `review` frames carry `setId`. A
+                    function that does not declare it is for the set last opened or saved, and its frames are
+                    unchanged.
                   * `list_directory`, `list_phones`, `upsert_extension`, `remove_extension`, `upsert_person`,
                     `remove_person`, `route_number` (text agents only) read and change the phone system in a **chat
                     session**. The client answers them, as the person signed in to it: the turn pauses and the session
@@ -1734,6 +1741,20 @@ components:
                     answers with `{ "type": "client_tools_result", "id", "results": [{ "id", "result" }] }`, each
                     `result` a string. The agent's definition gives their `input_schema`. Outside a chat session they
                     fail with an error.
+                  * `list_teams`, `open_team`, `new_team`, `show_on_map` (text agents only) let one **chat session**
+                    work on several agent sets. The client answers them in the same `client_tools` and
+                    `client_tools_result` frames, and the agent's definition gives their `input_schema`. Each
+                    `result` is JSON in a string. `list_teams` answers `{ "teams": [...] }`, the organisation's
+                    sets. `open_team` and `new_team` answer `{ "team": {...} }`: the set to work on, as
+                    `GET /agent-sets/{agentSetId}` returns it, with `id`, `version` and each member's `version`.
+                    The session keeps those versions and checks its later saves of that set against them. The
+                    model is shown the answer with every `version` of `team` and of each entry of `teams` taken
+                    out. Any other field is passed on. `show_on_map` moves the client's focus and its answer is
+                    passed on as it is. A session whose agent has any of these four saves only a set it holds:
+                    the set it was opened with, a set it created, and a set `open_team` or `new_team` answered
+                    with. `update_agent_set` or `patch_agent_set` of any other set writes nothing and is
+                    answered with an error that tells the model to open the team first. A server that takes
+                    these has `phoneSystemRelease.builderTeams` in `GET /me`. See docs/multi-agent-api.md.
                   * `hangup` takes no parameters and will hang up the call
                   * `send_dtmf` plays a string of DTMF digits to the remote party as
                     **out-of-band** (RFC 4733 telephone-event) tones over a SIP telephone
@@ -4773,6 +4794,7 @@ components:
             phoneRules: { type: boolean, description: "Whether phones take do-not-ring rules." }
             ringsFor: { type: boolean, description: "Whether an outside number may ring for a list of extensions." }
             builderTools: { type: boolean, description: "Whether this server takes the phone system builtins of a text agent, `agentId` in place of `instanceId`, and the batch op `number.route`." }
+            builderTeams: { type: boolean, description: "Whether one chat session of this server works on several agent sets: it takes the builtins `list_teams`, `open_team`, `new_team` and `show_on_map`, keeps versions for each set, saves only the sets a session holds when its agent has those builtins, and takes `setId` on `test_agent` and `request_review`." }
         role: { type: string, nullable: true }
         status: { type: string, nullable: true }
         permissions: { type: object, additionalProperties: { type: array, items: { type: string } } }

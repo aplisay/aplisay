@@ -22,8 +22,8 @@ at a time, and the row says which one (`owner`, a process id from
 - At every turn boundary the holder writes a snapshot to `state`: the
   driver's replayable conversation (`exportConversation()` on
   `lib/models/*`), a paused interactive ask, frames buffered while no socket
-  was attached, the set being worked on, and whether the opening turn has
-  completed.
+  was attached, the sets being worked on with the versions the session has
+  of each, and whether the opening turn has completed.
 - Every write the holder makes is conditional on `owner = <its id>`. A write
   that changes no row means another process has taken the session, and the
   holder drops it locally without ending anything.
