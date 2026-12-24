@@ -4803,7 +4803,7 @@ components:
             What this deployment's phone system accepts. It is the same for every organisation:
             an organisation also needs the `phoneSystem` capability. A front end offers only these.
           properties:
-            release: { type: string, enum: ['1', '1c', '2', '3', '4'] }
+            release: { type: string, enum: ['1', '1c', '2', '2b', '2c', '3', '4'] }
             callSimulation: { type: boolean, description: "Whether this server has `POST /directory/simulate`." }
             extensionTypes: { type: array, items: { type: string }, description: "The extension types that may be set." }
             destinationKinds:
