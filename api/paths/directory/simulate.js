@@ -26,6 +26,9 @@ export default function (logger) {
       + '`to` is one of the organisation\'s numbers, the number of an extension, or digits that `from` would dial. '
       + 'When a step rings phones, or sends the call to the number of a `forward` extension, and its `noAnswer` names another extension, '
       + `the next step is the plan for that extension. A call that is sent on more than ${MAX_HOPS} times ends with \`end: "hop_limit"\`. `
+      + 'With `from.kind` `agent` the call is an agent\'s transfer, and the plan of the transfer is its only step. '
+      + 'When nobody answers, the transfer fails and the agent goes on with the caller: the step\'s `noAnswer` is `agent_continues`, '
+      + 'and the target\'s own no answer setting is not followed. '
       + 'A step that sends the call to an outside number ends the simulation: the outbound rules are asked when a real leg is placed, never here. '
       + 'What is true only now (who is on do not disturb, whose mobile is on its own do not disturb, who answered last in a hunt group, '
       + 'whether a desk phone is connected) is used when `live` is true, and `live.used` in the answer names what was. '

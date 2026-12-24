@@ -1669,7 +1669,7 @@ components:
             example: rest
           platform:
             type: string
-            enum: ["hangup", "transfer", "transfer_status", "transfer_summary", "send_dtmf", "metadata", "transfer_agent", "subagent", "delegate", "result", "create_agent_set", "update_agent_set", "patch_agent_set", "list_voices", "ask_user", "test_agent", "request_review", "list_directory", "list_phones", "upsert_extension", "remove_extension", "upsert_person", "remove_person", "route_number", "list_teams", "open_team", "new_team", "show_on_map"]
+            enum: ["hangup", "transfer", "transfer_status", "transfer_summary", "send_dtmf", "metadata", "transfer_agent", "subagent", "delegate", "result", "create_agent_set", "update_agent_set", "patch_agent_set", "list_voices", "ask_user", "test_agent", "request_review", "list_directory", "list_phones", "upsert_extension", "remove_extension", "upsert_person", "remove_person", "route_number", "list_teams", "open_team", "new_team", "show_on_map", "simulate_call", "simulate_choose"]
             description: >
                 For `builtin` functions, this is the name of a platform function as defined in the platform. The following platform functions are currently available:
                   * `delegate` names the backend of a two-layer voice model (models flagged `hasDelegation` in
@@ -1755,6 +1755,21 @@ components:
                     with. `update_agent_set` or `patch_agent_set` of any other set writes nothing and is
                     answered with an error that tells the model to open the team first. A server that takes
                     these has `phoneSystemRelease.builderTeams` in `GET /me`. See docs/multi-agent-api.md.
+                  * `simulate_call`, `simulate_choose` (text agents only) simulate a call in a **chat session**.
+                    The client answers them in the same `client_tools` and `client_tools_result` frames, and
+                    the agent's definition gives their `input_schema`. Each `result` is JSON in a string and is
+                    passed to the model as it is. The server reads neither the input nor the answer.
+                    `simulate_call` starts a simulated call to a number or an extension at a time, and the
+                    client shows it on its page. The client answers with the steps so far, and then either the
+                    open question with its options (who answers, or what the caller wants from an agent) or
+                    how the call ended. When the person is to make the choices, it answers at once that the
+                    call is started. `simulate_choose` picks one option of the open question. The client
+                    answers with the steps that follow, and the next question or the end. The client runs the
+                    simulation as the person signed in to it, with `POST /directory/simulate`, and adds what
+                    it knows of each agent. Nothing is changed, and no call is placed. These two are not team
+                    builtins: they do not put a session under the rule that it saves only a set it holds.
+                    Outside a chat session they fail with an error. A server that takes these has
+                    `phoneSystemRelease.builderSimulation` in `GET /me`. See docs/multi-agent-api.md.
                   * `hangup` takes no parameters and will hang up the call
                   * `send_dtmf` plays a string of DTMF digits to the remote party as
                     **out-of-band** (RFC 4733 telephone-event) tones over a SIP telephone
@@ -4339,7 +4354,8 @@ components:
               default: outside
               description: >-
                 `outside`: a caller from outside. `extension`: a person who dials `to` on a phone of theirs.
-                `agent`: an agent that transfers the call it is on to `to`.
+                `agent`: an agent that transfers the call it is on to `to`. The answer then has one step, the plan
+                of the transfer: when nobody answers, the transfer fails and the agent goes on with the caller.
             number:
               type: string
               nullable: true
@@ -4398,7 +4414,7 @@ components:
         steps:
           type: array
           items: { $ref: '#/components/schemas/CallSimulationStep' }
-        hops: { type: integer, description: "How many times the call was sent on to another extension after nobody answered." }
+        hops: { type: integer, description: "How many times the call was sent on to another extension after nobody answered. Always 0 for an agent's transfer." }
         maxHops: { type: integer, description: "A call sent on more often than this is refused." }
         end:
           type: string
@@ -4563,9 +4579,14 @@ components:
             addressState: { type: string }
         noAnswer:
           type: object
-          description: "For `ring` and `forward`: what follows when nobody answers. `extension` is the next step."
+          description: >-
+            For `ring` and `forward`: what follows when nobody answers. For a caller from outside or from an
+            extension it is the target's own setting: `release`, the call ends; `extension`, the next step;
+            `external`, an outside number; `agent`, an agent takes the call. For an agent's transfer
+            (`from.kind` `agent`) it is always `agent_continues`: the transfer fails and the agent goes on with
+            the caller. The target's own setting is not followed, so no step comes after it.
           properties:
-            kind: { type: string, enum: [release, extension, external, agent] }
+            kind: { type: string, enum: [release, extension, external, agent, agent_continues] }
             extensionId: { type: string }
             number: { type: string, nullable: true }
             name: { type: string, nullable: true }
@@ -4795,6 +4816,7 @@ components:
             ringsFor: { type: boolean, description: "Whether an outside number may ring for a list of extensions." }
             builderTools: { type: boolean, description: "Whether this server takes the phone system builtins of a text agent, `agentId` in place of `instanceId`, and the batch op `number.route`." }
             builderTeams: { type: boolean, description: "Whether one chat session of this server works on several agent sets: it takes the builtins `list_teams`, `open_team`, `new_team` and `show_on_map`, keeps versions for each set, saves only the sets a session holds when its agent has those builtins, and takes `setId` on `test_agent` and `request_review`." }
+            builderSimulation: { type: boolean, description: "Whether this server takes the builtins `simulate_call` and `simulate_choose` of a text agent: the chat's client answers them with a simulated call on its own page." }
         role: { type: string, nullable: true }
         status: { type: string, nullable: true }
         permissions: { type: object, additionalProperties: { type: array, items: { type: string } } }

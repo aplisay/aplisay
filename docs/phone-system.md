@@ -236,7 +236,7 @@ Every write that can change a phone's keys takes `?dryRun=true`. It checks the r
 
 `POST /directory/simulate` says where a call would go at a given time: each step of it, who would ring and in what order, why a phone would not, and what follows when nobody answers. It places no call. It is for a screen that shows a call on a map of the directory, so that the screen does not work a ring plan out itself.
 
-Each step is one plan, worked out by the code that answers call control for a real call (see [Internal routes for call control](#internal-routes-for-call-control)): the ring plan, the order of a hunt group, and the members a hunt group leaves out. The route adds only what call control does between two plans. When nobody answers and the plan's `noAnswer` names another extension, it asks again for that extension with one more hop.
+Each step is one plan, worked out by the code that answers call control for a real call (see [Internal routes for call control](#internal-routes-for-call-control)): the ring plan, the order of a hunt group, and the members a hunt group leaves out. The route adds only what call control does between two plans. When nobody answers and the plan's `noAnswer` names another extension, it asks again for that extension with one more hop. It does not ask again for [an agent's transfer](#an-agents-transfer), as call control does not.
 
 It needs `directory:read` and the `phoneSystem` capability, and answers 403 `phone_system_disabled` without it, as the other phone system routes do. `GET /me` has `phoneSystemRelease.callSimulation`, true, on a server that has the route.
 
@@ -317,7 +317,7 @@ Sales is a hunt group of Rob and Priya that sends an unanswered call to Support.
 | `because` | `out_of_hours` or `before`, when that setting of the target sent the call to the agent or the outside number of this step |
 | `ring` | The plan's `strategy` and `order`, and its `steps` in the order they ring. Each step has when it starts (`afterSeconds`, from the start of this plan), how long it rings (`seconds`), its `people`, and its `phones` in the plan's order. A phone has its person, its `label` and `kind`, its `key` and `lineNumber` or its outside `number`, and its own `afterSeconds`: an outside number can start later than its step |
 | `notRung` | The phones the plan leaves out, each with the plan's `reason`: `do_not_disturb`, `mobile_do_not_disturb`, `do_not_ring` (a [do-not-ring rule](#do-not-ring-rules)), `mobile_not_for_shared`, `no_line` or `caller_phone` |
-| `noAnswer` | For `ring` and `forward`: what follows when nobody answers. `release`, the call ends; `extension`, the next step; `external`, an outside number; or `agent` |
+| `noAnswer` | For `ring` and `forward`: what follows when nobody answers. `release`, the call ends; `extension`, the next step; `external`, an outside number; or `agent`. For [an agent's transfer](#an-agents-transfer) it is always `agent_continues` |
 
 A `ring_all` has one step in `ring.steps`. A hunt has one for each member. A hunt in `round_robin` or `longest_idle` order has `orderedBy`: `calls` when the steps are in the order the call records give, `members` when they are in the members' own order because the records were not used.
 
@@ -333,9 +333,25 @@ An emergency number as `to` gets the plan an emergency call from a phone gets: `
 |---|---|
 | `{ "kind": "outside", "number": "+44…" }` | A caller from outside. `to` is one of the organisation's numbers, or an extension's number for a call that has reached that extension. The caller's number is optional, and only changes what an outside leg would show |
 | `{ "kind": "extension", "number": "100", "phoneId": "…" }` | A person who dials `to` on a phone of theirs. `to` is then any digits a phone can dial: an extension, an outside number, 999. The call is made on the extension's own line on that phone, and that phone does not ring for it. With no `phoneId` it is the phone whose line has the lowest line number. `extensionId` may name the extension in place of `number`. Refused with 400 `caller_not_found` when there is no such extension, and `caller_has_no_line` when no phone has a line of its own for it |
-| `{ "kind": "agent", "agentId": "…", "number": "+44…" }` | An agent that transfers the call it is on to `to`, as the `agentTarget` request of call control. `to` may also be `ext:<number>` or `line:<number>`. `number` is the caller the agent transfers. `instanceId` may name one deployment of the agent in place of `agentId`. An emergency number or a short code is refused with `target_not_allowed`, as for a real transfer |
+| `{ "kind": "agent", "agentId": "…", "number": "+44…" }` | An agent that transfers the call it is on to `to`, as the `agentTarget` request of call control. `to` may also be `ext:<number>` or `line:<number>`. `number` is the caller the agent transfers. `instanceId` may name one deployment of the agent in place of `agentId`. An emergency number or a short code is refused with `target_not_allowed`, as for a real transfer. See [an agent's transfer](#an-agents-transfer) |
 
 A number the organisation does not hold is answered with a step that refuses it, `number_not_found`, whoever holds it.
+
+### An agent's transfer
+
+With `from.kind: "agent"` the answer is what happens when the agent transfers the call it is on to `to`. A consult rings its target in the same way. The answer has one step, the plan of the transfer.
+
+- The target rings as its plan says: every phone of a `ring_all`, or the members of a hunt group one after another. What the target's opening hours or its `before` setting decide is decided before it rings, as for any call, and the step has `redirects` or `because` for it.
+- When nobody answers, the transfer fails and the agent goes on with the caller. Call control does not follow the target's own `noAnswer` for a transfer. So the step has `noAnswer: { "kind": "agent_continues" }` whatever the target's setting is, and no step with `after: "no_answer"` comes after it. `hops` is 0.
+- A transfer to an agent extension, to an outside number or to a connection, and one that is refused, is one step with no `noAnswer`.
+
+```shell
+# The front desk agent transfers its caller to Sales, which sends its own unanswered calls to Support
+curl -s -X POST "$API/directory/simulate" -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+  -d '{"to":"200","at":"2026-11-11T12:00:00Z","from":{"kind":"agent","agentId":"'$AGENT_ID'","number":"+447700900123"}}'
+```
+
+The one step rings Sales as a call from outside does, and ends with `"noAnswer": { "kind": "agent_continues" }`. Support does not ring.
 
 ### What is true only now
 
@@ -364,7 +380,8 @@ Sending `changes` needs `directory:update`, and whatever the batch route needs f
 - It never asks the outbound rules, because asking them writes the decision and counts it against the organisation's limits. A step that sends the call to an outside number has `outside.authorised: "not_asked"`, and the simulation ends there. So an agent's transfer to an outside number is shown as that number, not as the rules' answer.
 - A call that a phone dials to one of the organisation's own numbers is shown as a call out, as its plan is. Simulate the call in to that number to see where it goes.
 - It does not say what an agent does with a call. A step that hands the call to an agent ends the simulation. To follow a transfer the agent would make, ask again with `from.kind: "agent"`.
-- It follows `noAnswer` after phones ring and after the number of a `forward` extension, the two cases this page gives for it. A `connection` step ends the simulation.
+- It follows `noAnswer` after phones ring and after the number of a `forward` extension, the two cases this page gives for it. A `connection` step ends the simulation. It follows no `noAnswer` for an agent's transfer.
+- It does not apply the limit call control has on how long a transfer's target rings in all. That limit is a setting of call control, and this server does not hold it. So every step of the transfer's plan is shown, also one that a real transfer would not reach.
 
 ## A short example
 
