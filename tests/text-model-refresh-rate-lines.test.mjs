@@ -99,10 +99,25 @@ describe('add-text-model-refresh-rate-lines planning', () => {
     expect(units('gpt-6.1-terra')).toEqual(four);
     expect(units('anthropic/claude-sonnet-5.6')).toEqual(four);
     expect(units('gemini-4-carbon')).toEqual(three);
-    expect(units('kimi-k3.1-pro')).toEqual(three);
+    expect(units('kimi-k3.1-pro')).toEqual(four);
+    expect(units('moonshotai/kimi-k3.1-pro')).toEqual(three);
     expect(units('grok-4.7')).toEqual(three);
     expect(lines.every((l) => l.dim === 'model' && l.unit === 'token' && l.match.technology === 'llm')).toBe(true);
     expect(lines.every((l) => typeof l.priceMicros === 'number' && l.priceMicros > 0)).toBe(true);
+  });
+
+  test('a Kimi K3 cache write costs the input price', () => {
+    const lines = modelLines();
+    for (const detail of ['kimi-k3.1-pro', 'kimi-k3.1-pro-highspeed', 'kimi-k3']) {
+      expect(priceOf(lines, detail, 'cache_write_tokens')).toBe(priceOf(lines, detail, 'input_tokens'));
+    }
+    expect(priceOf(lines, 'kimi-k3.1-pro-highspeed', 'cache_write_tokens')).toBe(4);
+  });
+
+  test('a card seeded before Kimi had a cache write line gains only that line', () => {
+    const card = ['input_tokens', 'output_tokens', 'cache_read_tokens'].map((unit) => line('moonshot', 'kimi-k3', unit, 9));
+    const added = additionsFor(card).filter((l) => l.match.detail === 'kimi-k3');
+    expect(added).toEqual([line('moonshot', 'kimi-k3', 'cache_write_tokens', 3)]);
   });
 
   test('a card with no Sonnet 5 line gets the raw list digits', () => {
