@@ -27,13 +27,15 @@
  *     2026-12-31. The driver meters no cache writes for Gemini.
  *   - xAI, from its models page: prompts under 200,000 tokens.
  *   - DeepSeek, from its pricing page: the peak prices. Off-peak is half.
- *   - Moonshot: its pricing page did not show its tables, so these are the
- *     figures other sites report for it, and Kimi K3 rests on one of them.
- *     Check all three against Moonshot's page before applying.
+ *   - Moonshot, from its pricing page, read 2026-12-27. It reports written
+ *     tokens apart from input, so they need a line of their own. The driver
+ *     sets no cache lifetime, so a write costs the 5-minute price, which is
+ *     the input price.
  *   - OpenRouter, from its model catalogue (/api/v1/models), to two
  *     significant figures. Its price for a model moves with the provider a
  *     request is routed to. `moonshotai/kimi-k3.1-pro` takes Moonshot's own
- *     prices, which are higher than the catalogue's.
+ *     prices, which are higher than the catalogue's. It has no cache write
+ *     line: OpenRouter lists no write price for Moonshot's endpoint.
  */
 import {
   additionsFor as additionsForModels,
@@ -72,9 +74,9 @@ export const MODELS = {
   'gemini-3.8-flash': { provider: 'google', prices: tokens(1.5, 7.5, 0.15) },
   'gemini-3.5-flash-lite': { provider: 'google', prices: tokens(0.3, 2.5, 0.03) },
 
-  'kimi-k3.1-pro': { provider: 'moonshot', prices: tokens(2, 10, 0.2) },
-  'kimi-k3.1-pro-highspeed': { provider: 'moonshot', prices: tokens(4, 20, 0.2) },
-  'kimi-k3': { provider: 'moonshot', prices: tokens(3, 15, 0.3) },
+  'kimi-k3.1-pro': { provider: 'moonshot', prices: tokens(2, 10, 0.2, 2) },
+  'kimi-k3.1-pro-highspeed': { provider: 'moonshot', prices: tokens(4, 20, 0.2, 4) },
+  'kimi-k3': { provider: 'moonshot', prices: tokens(3, 15, 0.3, 3) },
 
   'deepseek-flash': { provider: 'deepseek', prices: tokens(0.3, 1.2, 0.006) },
   'deepseek-v4-pro': { provider: 'deepseek', prices: tokens(1.32, 3.96, 0.044) },
