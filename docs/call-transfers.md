@@ -125,6 +125,10 @@ A call in on a trunk that meets the conditions defaults to SIP REFER. A call the
 
 Registration calls are not affected. They use SIP REFER by default.
 
+**A `callerId` on another registration (LiveKit worker).** When the transfer's `callerId` is a registration, or a number on a registration trunk, the transfer goes out through that registration. A REFER can only go out on the caller's own leg, so the transfer is bridged unless the call itself is on that registration.
+
+**A registration call with no gateway address (LiveKit worker).** The worker learns the address of the registration's gateway from the call in. When it has none, a transfer that must place a call of its own (a bridged or a consultative one) is refused. A blind SIP REFER needs no address and still works.
+
 **Caller identity on the transfer leg.** A bridged or consultative transfer leg presents the agent's number in `From`. On the LiveKit worker, the trunk flags `sendPai`, `sendRpid` and `fromOriginalCaller` add `P-Asserted-Identity` or `Remote-Party-ID` with the agent's number, and can put the original caller in `From`. See [Trunk flags](./phone-endpoints-api.md#trunk-flags).
 
 ### Consultative Transfers

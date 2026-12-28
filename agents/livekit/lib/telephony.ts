@@ -40,6 +40,20 @@ export function bridgedCallLeg(
   };
 }
 
+/**
+ * A registration leg with no known gateway is refused. The trunk path in the
+ * dial functions below is a different route, not a fallback for it.
+ */
+function requireRegistrationGateway(
+  registrationOriginated: boolean,
+  b2buaGatewayIp: string | null | undefined,
+  registrationEndpointId: string | null | undefined,
+): void {
+  if (registrationOriginated && !(b2buaGatewayIp && registrationEndpointId)) {
+    throw new Error("The gateway of this registration is not known");
+  }
+}
+
 function sipIdentityFor(
   identity: SipIdentity | null | undefined,
   fromNumber: string,
@@ -273,6 +287,7 @@ export async function bridgeParticipant(
   registrationUsername: string | null | undefined = null,
   identity: SipIdentity | null = null,
 ): Promise<any> {
+  requireRegistrationGateway(registrationOriginated, b2buaGatewayIp, registrationEndpointId);
   const sipClient = new SipClient(
     LIVEKIT_URL!,
     LIVEKIT_API_KEY!,
@@ -408,6 +423,7 @@ export async function dialTransferTargetToConsultation(
   registrationUsername: string | null | undefined = null,
   identity: SipIdentity | null = null,
 ): Promise<any> {
+  requireRegistrationGateway(registrationOriginated, b2buaGatewayIp, registrationEndpointId);
   const sipClient = new SipClient(
     LIVEKIT_URL!,
     LIVEKIT_API_KEY!,
