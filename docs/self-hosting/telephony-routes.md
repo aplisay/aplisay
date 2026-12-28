@@ -99,8 +99,9 @@ Things to know:
 
 - Run `setup` again each time you add a number. It does not run at worker
   start.
-- The inbound trunk that `setup` creates accepts calls from any address. Limit
-  port 5060 to your provider's addresses with a firewall.
+- The inbound trunk that `setup` creates accepts calls from any address, unless
+  you set `LIVEKIT_SIP_ALLOWED_ADDRESSES` to your provider's addresses before
+  you run `setup`. Limit port 5060 to the same addresses with a firewall.
 - The outbound trunk uses SIP over TCP.
 
 ## Route 2: sipbridge
