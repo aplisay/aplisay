@@ -116,6 +116,7 @@ LiveKit Cloud or a self-hosted LiveKit server. Unset means the livekit models ar
 | `LIVEKIT_SIP_OUTBOUND` | LiveKit |  | SIP address of the outbound trunk the LiveKit worker uses for transfers and outbound calls (host[:port]). |
 | `LIVEKIT_SIP_USERNAME` | LiveKit |  | Digest user name for that outbound trunk. |
 | `LIVEKIT_SIP_PASSWORD` | LiveKit |  | Digest password for that outbound trunk. Secret. |
+| `LIVEKIT_SIP_ALLOWED_ADDRESSES` | LiveKit |  | Comma-separated IP addresses or CIDR blocks that may send calls to the LiveKit inbound trunk. The worker's setup command writes them to the trunk. Unset: setup keeps the list the trunk has, and a new trunk has none. |
 | `NUM_IDLE_PROCESSES` | LiveKit | `10 in production, else 3` | Idle job processes the LiveKit worker keeps ready. |
 | `DRAIN_TIMEOUT_MS` | LiveKit | `270000` | After SIGTERM, how long the LiveKit worker waits for calls to end before it exits. |
 | `SETUP_FAILURE_CLEANUP_MS` | LiveKit | `15000` | How long the LiveKit worker keeps a room after call set-up fails, before it removes it. |

@@ -9,6 +9,17 @@ dotenv.config();
 
 const { LIVEKIT_SIP_OUTBOUND, LIVEKIT_SIP_USERNAME, LIVEKIT_SIP_PASSWORD } = process.env;
 
+function configuredAllowedAddresses(): string[] | undefined {
+  const addresses = (process.env.LIVEKIT_SIP_ALLOWED_ADDRESSES ?? '')
+    .split(',')
+    .map((a) => a.trim())
+    .filter(Boolean);
+  return addresses.length ? addresses : undefined;
+}
+
+function sameMembers(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((v) => b.includes(v));
+}
 
 export async function setupSIPClients(): Promise<any> {
   const sipClient = new SipClient(...livekitCredentials());
@@ -20,6 +31,7 @@ export async function setupSIPClients(): Promise<any> {
     logger.info('No phone numbers found');
     return { phoneNumbers: [], dispatchRule: {} };
   }
+  const allowedAddresses = configuredAllowedAddresses();
   const inboundSipTrunks = await sipClient.listSipInboundTrunk();
   let inboundSipTrunk = inboundSipTrunks.find(t => t.name === 'Aplisay');
   if (!inboundSipTrunk) {
@@ -33,6 +45,7 @@ export async function setupSIPClients(): Promise<any> {
         // collection for aplisay.sipHeaders still picks only sip.h.x-*.
         includeHeaders: SIPHeaderOptions.SIP_ALL_HEADERS,
         mediaEncryption: SIPMediaEncryption.SIP_MEDIA_ENCRYPT_ALLOW,
+        ...(allowedAddresses && { allowedAddresses }),
       },
     );
     logger.info({ inboundSipTrunk }, 'SIP trunk created');
@@ -43,13 +56,16 @@ export async function setupSIPClients(): Promise<any> {
     // created before the switch to SIP_ALL_HEADERS up to the current option
     if (inboundSipTrunk.numbers.length !== phoneNumbers.length
       || inboundSipTrunk.numbers.some((n: string) => !phoneNumbers.includes(n))
-      || inboundSipTrunk.includeHeaders !== SIPHeaderOptions.SIP_ALL_HEADERS) {
+      || inboundSipTrunk.includeHeaders !== SIPHeaderOptions.SIP_ALL_HEADERS
+      || (allowedAddresses && !sameMembers(inboundSipTrunk.allowedAddresses, allowedAddresses))) {
       inboundSipTrunk = await sipClient.updateSipInboundTrunk(inboundSipTrunk.sipTrunkId, {
         name: 'Aplisay',
         numbers: phoneNumbers,
         includeHeaders: SIPHeaderOptions.SIP_ALL_HEADERS,
         krispEnabled: true,
         mediaEncryption: SIPMediaEncryption.SIP_MEDIA_ENCRYPT_ALLOW,
+        // This call replaces the whole trunk, so a list set in LiveKit is sent back.
+        allowedAddresses: allowedAddresses ?? inboundSipTrunk.allowedAddresses,
       } as any);
     }
     logger.info({ inboundSipTrunk }, 'SIP trunk updated');
