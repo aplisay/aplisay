@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM node:24-alpine
+FROM node:24-alpine AS build
 RUN apk add git
 EXPOSE $PORT
 WORKDIR /usr/src/app
@@ -19,26 +19,6 @@ WORKDIR /usr/src/app
 # package.json and yarn.lock fail the build instead of shipping a surprise.
 COPY package*.json yarn.lock ./
 RUN yarn install --frozen-lockfile
-RUN mkdir -p credentials
-# SECRETENV_BUNDLE and SECRETENV_KEY are build secrets, not build args:
-#   docker build --secret id=SECRETENV_BUNDLE,env=SECRETENV_BUNDLE \
-#                --secret id=SECRETENV_KEY,env=SECRETENV_KEY \
-#                --build-arg BUILD_ID=<new for each build> ...
-# This step and the test step read them from secret mounts under /run/secrets.
-# Secret mounts need BuildKit (DOCKER_BUILDKIT=1 on older Docker).
-#
-# The cache key of a step does not include the value of a secret, or whether
-# one was given. It does include BUILD_ID. So a build with the secrets must
-# pass a new BUILD_ID: both steps then always run again.
-ARG BUILD_ID
-RUN --mount=type=secret,id=SECRETENV_BUNDLE \
-    --mount=type=secret,id=SECRETENV_KEY \
-    if [ -s /run/secrets/SECRETENV_BUNDLE ]; then \
-      if [ -z "$BUILD_ID" ]; then echo "pass --build-arg BUILD_ID=<new value> with the secrets" >&2; exit 1; fi; \
-      SECRETENV_BUNDLE="$(cat /run/secrets/SECRETENV_BUNDLE)" \
-      SECRETENV_KEY="$(cat /run/secrets/SECRETENV_KEY)" \
-      npx secretenv -r GOOGLE_CREDENTIAL > credentials/google.json; \
-    fi
 COPY agents/jambonz .
 RUN rm -f agent-lib
 RUN rm -f tests/setup
@@ -51,13 +31,30 @@ COPY lib agent-lib
 # vendor a copy at the exact path the import expects.
 COPY agents/jambonz/vendor/livekit-model-registry.js agents/livekit/dist/lib/livekit-model-registry.js
 COPY tests/setup tests/setup
-# The tests read their settings from the same two secrets.
+
+# --------------------------------------------------------------------------
+# test: the suite runs against a live Jambonz, with settings from two build
+# secrets (BuildKit only):
+#   docker build -f agents/jambonz/Dockerfile \
+#                --secret id=SECRETENV_BUNDLE,env=SECRETENV_BUNDLE \
+#                --secret id=SECRETENV_KEY,env=SECRETENV_KEY .
+# A stage of its own, so nothing the run writes is in the image.
+# --------------------------------------------------------------------------
+FROM build AS test
 RUN --mount=type=secret,id=SECRETENV_BUNDLE \
     --mount=type=secret,id=SECRETENV_KEY \
     if [ -s /run/secrets/SECRETENV_BUNDLE ]; then \
       export SECRETENV_BUNDLE="$(cat /run/secrets/SECRETENV_BUNDLE)"; \
       export SECRETENV_KEY="$(cat /run/secrets/SECRETENV_KEY)"; \
     fi; \
-    yarn test
+    yarn test && touch /tests-passed
+
+# --------------------------------------------------------------------------
+# runtime: the deployed image. KEEP THIS STAGE LAST: the builds name no
+# --target. The worker writes the Google credential at start (index.js).
+# --------------------------------------------------------------------------
+FROM build AS runtime
+# BuildKit skips a stage that nothing uses. This makes it run the tests.
+COPY --from=test /tests-passed /tests-passed
 ENV NODE_ENV production
 ENTRYPOINT node index

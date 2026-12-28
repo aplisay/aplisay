@@ -2,10 +2,22 @@ import dotenv from 'dotenv';
 import ws_handler from './agent-lib/ws-handler.js';
 import { createEndpoint } from '@jambonz/node-client-ws';
 import logger from './agent-lib/logger.js';
+import { writeGoogleCredential } from './agent-lib/google-credential.js';
 import express from 'express';
 import { createServer } from 'http';
+import fs from 'fs';
 
 dotenv.config();
+
+// The Google voice list reads this file, when the first call loads the handlers.
+const credential = writeGoogleCredential();
+if (credential.status === 'written') {
+  logger.info({ path: credential.path, bytes: credential.bytes }, 'wrote Google credential');
+} else if (credential.status === 'failed') {
+  logger.warn(credential, 'could not write the Google credential file');
+} else if (credential.status === 'no-source' && !fs.existsSync(credential.path)) {
+  logger.warn({ path: credential.path }, 'GOOGLE_APPLICATION_CREDENTIALS names a file that is not there, and GOOGLE_CREDENTIAL is unset');
+}
 
 import('./lib/application.js').then(({ default: Application }) => {
   const server = express();

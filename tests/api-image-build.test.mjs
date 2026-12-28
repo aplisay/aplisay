@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import yaml from 'js-yaml';
 
-// Settings and credentials reach the API server's container when it runs.
+// Settings and credentials reach a container when it runs.
 const DIR = 'deploy/gcp/cloudrun';
 const BUILDS = ['cloudbuild.yaml', 'cloudbuild-beta.yaml', 'cloudbuild-staging.yaml', 'cloudbuild-feature.yaml'];
 
@@ -21,5 +21,20 @@ describe('API server image build', () => {
   test.each(BUILDS)('%s lists secrets only when a step uses them', (file) => {
     const { steps, availableSecrets } = yaml.load(fs.readFileSync(`${DIR}/${file}`, 'utf8'));
     expect(Boolean(availableSecrets)).toBe(steps.some((step) => step.secretEnv));
+  });
+});
+
+describe('Jambonz worker image build', () => {
+  const stages = fs.readFileSync('agents/jambonz/Dockerfile', 'utf8').split(/^FROM /m).slice(1);
+  const stage = (name) => stages.find((text) => text.split('\n')[0].endsWith(` AS ${name}`));
+
+  test('only the test stage mounts build secrets', () => {
+    expect(stages.filter((text) => /type=secret/.test(text))).toEqual([stage('test')]);
+  });
+
+  test('the image is built from the build stage, and takes only the marker of a passed test run', () => {
+    expect(stages.at(-1)).toBe(stage('runtime'));
+    expect(stage('runtime')).toMatch(/^build AS runtime/);
+    expect(stage('runtime').match(/^COPY .*$/gm)).toEqual(['COPY --from=test /tests-passed /tests-passed']);
   });
 });
