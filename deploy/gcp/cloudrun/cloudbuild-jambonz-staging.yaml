@@ -6,15 +6,12 @@ steps:
     args:
       - build
       - '--no-cache'
-      # Build secrets, read from this step's environment (secretEnv below).
-      # Not build args: see agents/jambonz/Dockerfile.
+      # For the Dockerfile's test stage only, read from this step's
+      # environment (secretEnv below).
       - '--secret'
       - id=SECRETENV_BUNDLE,env=SECRETENV_BUNDLE
       - '--secret'
       - id=SECRETENV_KEY,env=SECRETENV_KEY
-      # The Dockerfile needs a new BUILD_ID with the secrets.
-      - '--build-arg'
-      - BUILD_ID=$BUILD_ID
       - '-t'
       - >-
         $_AR_HOSTNAME/$PROJECT_ID/containers/$_REGISTRY_DIR/$_SERVICE_NAME:$COMMIT_SHA
