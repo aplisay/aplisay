@@ -15,17 +15,30 @@ describe('writeGoogleCredential', () => {
     expect(fs.statSync(target).mode & 0o777).toBe(0o600);
   });
 
+  test('makes the folder of a path relative to the working directory', () => {
+    const cwd = process.cwd();
+    const dir = tempDir();
+    try {
+      process.chdir(dir);
+      expect(writeGoogleCredential({ GOOGLE_APPLICATION_CREDENTIALS: 'credentials/google.json', GOOGLE_CREDENTIAL: SA }).status)
+        .toBe('written');
+    } finally {
+      process.chdir(cwd);
+    }
+    expect(fs.statSync(path.join(dir, 'credentials', 'google.json')).mode & 0o777).toBe(0o600);
+  });
+
   test('accepts GOOGLE_APPLICATION_CREDENTIALS_JSON', () => {
     const target = path.join(tempDir(), 'google.json');
     expect(writeGoogleCredential({ GOOGLE_APPLICATION_CREDENTIALS: target, GOOGLE_APPLICATION_CREDENTIALS_JSON: SA }).status)
       .toBe('written');
   });
 
-  test('leaves a file baked into the image alone', () => {
+  test('leaves an existing file alone', () => {
     const target = path.join(tempDir(), 'google.json');
-    fs.writeFileSync(target, 'baked');
+    fs.writeFileSync(target, 'already here');
     expect(writeGoogleCredential({ GOOGLE_APPLICATION_CREDENTIALS: target, GOOGLE_CREDENTIAL: SA }).status).toBe('present');
-    expect(fs.readFileSync(target, 'utf8')).toBe('baked');
+    expect(fs.readFileSync(target, 'utf8')).toBe('already here');
   });
 
   test('does nothing without a path or a credential', () => {

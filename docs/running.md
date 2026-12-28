@@ -139,9 +139,11 @@ Every image builds with the repo root as the build context:
 | sipbridge (Pipecat SIP gateway) | `docker build -f agents/pipecat/sipbridge/Dockerfile .` |
 | Jambonz worker | `docker build -f agents/jambonz/Dockerfile .` |
 
-**Public images.** Once the repository variable `PUBLISH_PUBLIC_IMAGES` is set to `true`, each version tag publishes `ghcr.io/aplisay/aplisay-api`, `aplisay-livekit-worker`, `aplisay-pipecat-worker` and `aplisay-sipbridge` for amd64 and arm64, with an SBOM (`.github/workflows/release-images.yml`). They carry no credentials: set `GOOGLE_CREDENTIAL` and `GOOGLE_APPLICATION_CREDENTIALS` and the API server and LiveKit worker write the credential file at start.
+**Public images.** Once the repository variable `PUBLISH_PUBLIC_IMAGES` is set to `true`, each version tag publishes `ghcr.io/aplisay/aplisay-api`, `aplisay-livekit-worker`, `aplisay-pipecat-worker` and `aplisay-sipbridge` for amd64 and arm64, with an SBOM (`.github/workflows/release-images.yml`). They carry no credentials.
 
 **Configuration.** Every image reads plain environment variables, the same names as `.env`. Pass them with `docker run -e`, an env file, a Kubernetes Secret or your platform's settings. [secretenv](https://github.com/rjp44/secretenv) is optional: it lets a deploy ship the whole environment as one encrypted value (`SECRETENV_KEY` plus `SECRETENV_BUNDLE`), and an image with neither set reads its environment as given. `deploy/bundle-secretenv.sh` makes such a pair from an env file.
+
+**Google credential.** The API server, LiveKit and Pipecat images hold no Google credential, and their builds take none. Set two variables in the environment the container runs with: `GOOGLE_CREDENTIAL` (the service account JSON) and `GOOGLE_APPLICATION_CREDENTIALS` (the path to write it to, for example `/tmp/google-credential.json`). The process makes the folder and writes the file at start, with mode 600, and leaves a file that is already there alone. The user the container runs as must be able to write to that path. The API server logs `wrote Google credential` when it has written the file, and a warning when the path names no file and `GOOGLE_CREDENTIAL` is unset.
 
 Where Aplisay's own deploy files live, for reference:
 

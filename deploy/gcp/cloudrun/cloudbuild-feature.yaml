@@ -21,21 +21,12 @@ steps:
       - '-v'
     id: Test-Cleanup
   - name: gcr.io/cloud-builders/docker
-    # Build secrets need BuildKit.
+    # BuildKit skips the Dockerfile's test stage.
     env:
       - DOCKER_BUILDKIT=1
     args:
       - build
       - '--no-cache'
-      # Build secrets, read from this step's environment (secretEnv below).
-      # Not build args: see the runtime stage of the Dockerfile.
-      - '--secret'
-      - id=SECRETENV_BUNDLE,env=SECRETENV_BUNDLE
-      - '--secret'
-      - id=SECRETENV_KEY,env=SECRETENV_KEY
-      # The Dockerfile needs a new BUILD_ID with the secrets.
-      - '--build-arg'
-      - BUILD_ID=$BUILD_ID
       - '--build-arg'
       - COMMIT_SHA=$COMMIT_SHA
       - '--build-arg'
@@ -52,9 +43,6 @@ steps:
       - '-f'
       - Dockerfile
     id: Build
-    secretEnv:
-      - SECRETENV_BUNDLE
-      - SECRETENV_KEY
   - name: gcr.io/cloud-builders/docker
     id: Tag-branch
     entrypoint: bash

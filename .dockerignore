@@ -13,3 +13,6 @@ coverage
 # clean clone and has none, so excluding these also keeps local builds honest.
 .env
 .env.*
+
+# Nor a local credentials folder (gitignored, so a clean clone has none).
+**/credentials

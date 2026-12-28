@@ -258,12 +258,15 @@ which hold the bundle of the whole file.
 ## The image
 
 The API server's image runs the service as it is: the manifests only change
-the command to `node provisioning.mjs`. Run the build the environment's API
-server runs, and start it after that API server. Both targets set
-`DB_SKIP_SCHEMA_WORK=true`, so the service does none of the start-up
-database work: the API server of the same build does it ("Starting as this
-user"). A build whose phone provisioning schema step is not in place exits
-at start.
+the command to `node provisioning.mjs`. The image holds no settings or
+credentials. The service uses no Google credential, and its settings bundle
+has none.
+
+Run the build the environment's API server runs, and start it after that API
+server. Both targets set `DB_SKIP_SCHEMA_WORK=true`, so the service does
+none of the start-up database work: the API server of the same build does it
+("Starting as this user"). A build whose phone provisioning schema step is
+not in place exits at start.
 
 On staging that is `llm-agent-staging:staging`, which the staging build
 pushes. The pull policy is `Always`, so the pod takes the newest build each
