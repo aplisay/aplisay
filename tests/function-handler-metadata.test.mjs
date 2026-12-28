@@ -457,6 +457,7 @@ describe('function-handler REST parameters with no value', () => {
   let seen;
 
   beforeAll(async () => {
+    process.env.TOOLS_ALLOW_PRIVATE_ADDRESSES = '1';
     server = http.createServer((req, res) => {
       let body = '';
       req.on('data', (chunk) => { body += chunk; });
@@ -471,6 +472,7 @@ describe('function-handler REST parameters with no value', () => {
   });
 
   afterAll(async () => {
+    delete process.env.TOOLS_ALLOW_PRIVATE_ADDRESSES;
     await new Promise((resolve) => server.close(resolve));
   });
 

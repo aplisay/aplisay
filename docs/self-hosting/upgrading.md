@@ -96,6 +96,14 @@ Run the same version of the API server and the voice workers. The workers call
 internal API routes that can change between versions. In the compose stack
 `docker compose up --build` rebuilds both.
 
+## Agent tools on your own network
+
+After 0.9.61, an agent's REST tools and MCP servers, and the audio stream, use
+public addresses only. If yours are on `localhost`, a private network or the
+same machine, or need an outgoing proxy, set `TOOLS_ALLOW_PRIVATE_ADDRESSES=1`
+for the API server and the voice workers
+([configuration.md](configuration.md)).
+
 ## Check the result
 
 ```shell

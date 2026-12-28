@@ -1,4 +1,4 @@
-import { assertOutboundUrlAllowed } from '../lib/call-hook.js';
+import { assertOutboundUrlAllowed } from '../lib/outbound-url.js';
 
 // SSRF guard for outbound webhooks (pure): resolves the host (injected lookup) and
 // blocks any non-public address — incl. the DNS-rebinding case (a public hostname

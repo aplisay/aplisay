@@ -286,6 +286,7 @@ describe('text chat: other failed calls go to the provider as plain results', ()
   let server;
   let hits = 0;
   beforeAll(async () => {
+    process.env.TOOLS_ALLOW_PRIVATE_ADDRESSES = '1';
     server = http.createServer((req, res) => {
       hits += 1;
       res.writeHead(404, { 'content-type': 'application/json' });
@@ -294,6 +295,7 @@ describe('text chat: other failed calls go to the provider as plain results', ()
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   });
   afterAll(async () => {
+    delete process.env.TOOLS_ALLOW_PRIVATE_ADDRESSES;
     await new Promise((resolve) => server.close(resolve));
   });
 

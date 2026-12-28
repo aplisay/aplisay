@@ -30,6 +30,7 @@ describe('an organisation without the phone system', () => {
   const seen = [];
 
   beforeAll(async () => {
+    process.env.TOOLS_ALLOW_PRIVATE_ADDRESSES = '1';
     await setupRealDatabase();
     db = await import('../lib/database.js');
     lib = {
@@ -62,6 +63,7 @@ describe('an organisation without the phone system', () => {
   }, 60000);
 
   afterAll(async () => {
+    delete process.env.TOOLS_ALLOW_PRIVATE_ADDRESSES;
     await new Promise((resolve) => server.close(resolve));
     await db.Extension.destroy({ where: { organisationId: org.id } });
     await db.DirectoryEntry.destroy({ where: { organisationId: org.id } });

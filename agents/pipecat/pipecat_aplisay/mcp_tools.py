@@ -31,8 +31,10 @@ from contextlib import asynccontextmanager
 from typing import Any, Awaitable, Callable
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+import httpx2
 from loguru import logger as _logger
 
+from .outbound_url import checked_mcp_transport
 from .tool_result import MAX_RESULT_BYTES, MAX_RESULT_BYTES_DELEGATED, clip_result
 
 # How long the worker waits for an MCP server to complete its handshake
@@ -66,13 +68,27 @@ def _namespace_tool_name(server_name: str, tool_name: str) -> str:
     return cleaned[:64] or "mcp_tool"
 
 
+def _create_http_client(
+    headers: dict[str, str] | None = None, timeout: Any = None, auth: Any = None
+) -> httpx2.AsyncClient:
+    """The SDK's client factory, on a transport that checks the server's address. The factory takes no transport."""
+    from mcp.shared._httpx_utils import MCP_DEFAULT_SSE_READ_TIMEOUT, MCP_DEFAULT_TIMEOUT
+
+    return httpx2.AsyncClient(
+        headers=headers,
+        timeout=timeout or httpx2.Timeout(MCP_DEFAULT_TIMEOUT, read=MCP_DEFAULT_SSE_READ_TIMEOUT),
+        auth=auth,
+        transport=checked_mcp_transport(),
+    )
+
+
 @asynccontextmanager
 async def _streamable_http_streams(url: str, headers: dict[str, str] | None):
     """Own and close the HTTP client: mcp 2 accepts HTTP settings through the client, not headers on the transport.
-    Use the SDK factory to preserve its timeout defaults; see PR #327."""
-    from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
+    See PR #327."""
+    from mcp.client.streamable_http import streamable_http_client
 
-    async with create_mcp_http_client(headers=headers) as http_client:
+    async with _create_http_client(headers=headers) as http_client:
         async with streamable_http_client(url, http_client=http_client) as streams:
             yield streams
 
@@ -263,7 +279,7 @@ async def _connect_one(
             if transport == "sse":
                 from mcp.client.sse import sse_client
 
-                client_cm = sse_client(url, headers=headers)
+                client_cm = sse_client(url, headers=headers, httpx_client_factory=_create_http_client)
             else:  # streamable_http (default)
                 client_cm = _streamable_http_streams(url, headers)
 

@@ -385,6 +385,7 @@ Limits and timeouts. The defaults suit most installs.
 | `TEXT_CHAT_LIVENESS_GRACE_MS` | API | `300000` | Missed heartbeat time after which another process may take a session. |
 | `USAGE_STALE_SESSION_HOURS` | API | `24` | Age after which an unfinished usage session is closed. |
 | `AGENT_CALL_MAX_SECONDS` | LiveKit, Pipecat | `14400` | The longest an agent call lasts, in seconds, counted from the answer. It holds through transfers and handovers between agents, and after a bridged transfer when two people are talking. The agent's own options.maxDuration still applies when it is shorter. A transfer by REFER leaves the platform and is not limited. 0: no limit. |
+| `TOOLS_ALLOW_PRIVATE_ADDRESSES` | API, LiveKit, Pipecat |  | Set to 1 to let an agent's REST tools and MCP servers, and the audio stream, use a URL on localhost, a private network or this machine's own address. Unset, only public addresses are used, and requests do not go through the proxy that HTTP_PROXY or HTTPS_PROXY names. Set it when your tools run on your own network. |
 | `APLISAY_STUB_MODEL` | API |  | Set to 1 to list text:stub/echo, a text model that repeats its input and needs no provider key. For smoke tests only: never set it in production. |
 
 ## Diagnostics
