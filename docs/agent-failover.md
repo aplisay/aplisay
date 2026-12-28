@@ -176,7 +176,7 @@ To configure a spoken announcement, set `options.fallback.message`. It always ta
 
 ```json
 {
-  "modelName": "livekit:openai/gpt-4o",
+  "modelName": "livekit:openai/gpt-6-luna",
   "prompt": "You are a helpful assistant.",
   "options": {
     "tts": { "vendor": "elevenlabs", "voice": "Dominus" },
@@ -195,7 +195,7 @@ Adding `vendor` / `voice` has the announcement spoken by a different TTS from th
 
 ```json
 {
-  "modelName": "livekit:openai/gpt-4o",
+  "modelName": "livekit:openai/gpt-6-luna",
   "prompt": "You are a helpful assistant.",
   "options": {
     "tts": { "vendor": "elevenlabs", "voice": "Dominus" },
@@ -259,7 +259,7 @@ You can configure multiple fallback levels:
 
 ```json
 {
-  "modelName": "livekit:openai/gpt-4o",
+  "modelName": "livekit:openai/gpt-6-luna",
   "prompt": "You are a helpful assistant.",
   "options": {
     "fallback": {
@@ -287,7 +287,7 @@ curl -X POST https://llm-agent.aplisay.com/api/agents \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer YOUR_TOKEN" \
   -d '{
-    "modelName": "livekit:openai/gpt-4o",
+    "modelName": "livekit:openai/gpt-6-luna",
     "prompt": "You are a customer service agent.",
     "options": {
       "temperature": 0.7,

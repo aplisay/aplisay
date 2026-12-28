@@ -174,7 +174,7 @@ POST /api/agent-sets
     {
       "label": "researcher",
       "type": "text",
-      "modelName": "text:openai/gpt-4o",
+      "modelName": "text:openai/gpt-6-luna",
       "prompt": "You answer product questions concisely...",
       "functions": [
         {
@@ -382,7 +382,7 @@ A new agent type for headless work:
   defaulted from the model name, so any agent with a `text:`-prefixed model is
   a text agent.
 * Text agents use `text:<provider>/<model>` model names
-  (e.g. `text:openai/gpt-4o`, `text:anthropic/claude-3-5-sonnet-20240620`,
+  (e.g. `text:openai/gpt-6-luna`, `text:anthropic/claude-3-5-sonnet-20240620`,
   `text:gemini/gemini-1.5-pro`, `text:kimi/...`, `text:xai/...`) — the same provider
   implementations as the Jambonz pipeline, with no audio leg. The `decision`-kind
   row `text:typesafe/jev-1.13.0` ([typesafe-jev.md](typesafe-jev.md)) is a text

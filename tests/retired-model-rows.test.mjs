@@ -1,15 +1,17 @@
 // Retired pipeline ids: known to the registries, so a saved agent keeps its voice
 // mode, but offered by neither handler. Plus the rows that replace them.
-import Pipecat, { isPipecatPipelineModelId, pipecatModelIdFlags } from '../lib/models/pipecat.js';
+import Pipecat, { isPipecatPipelineModelId, pipecatModelIdFlags, PIPECAT_MODEL_ALIASES } from '../lib/models/pipecat.js';
 import Livekit, { isLivekitPipelineModelId, livekitModelIdFlags } from '../lib/models/livekit.js';
-import { pipelineReasoningEffort } from '../agents/livekit/dist/lib/livekit-model-registry.js';
+import { pipelineReasoningEffort, resolveLivekitModelId } from '../agents/livekit/dist/lib/livekit-model-registry.js';
 import * as shim from '../agents/jambonz/vendor/livekit-model-registry.js';
 import { unknownVoiceModelMessage } from '../lib/model-voices.js';
 import { allModelNames } from '../lib/custom-voices/drivers.js';
 import Anthropic from '../lib/models/anthropic.js';
+import OpenAi from '../lib/models/openai.js';
 
-const PIPECAT_RETIRED = ['openai/gpt-5-mini', 'google/gemini-2.0-flash', 'anthropic/claude-sonnet-4-5'];
-const LIVEKIT_RETIRED = ['openai/gpt-5-mini', 'google/gemini-2.0-flash', 'google/gemini-2.5-flash'];
+const GPT_4O = ['openai/gpt-4o', 'openai/gpt-4o-mini'];
+const PIPECAT_RETIRED = ['openai/gpt-5-mini', 'google/gemini-2.0-flash', 'anthropic/claude-sonnet-4-5', ...GPT_4O];
+const LIVEKIT_RETIRED = ['openai/gpt-5-mini', 'google/gemini-2.0-flash', 'google/gemini-2.5-flash', ...GPT_4O];
 
 const offered = (Model) => Model.allModels.map(([id]) => id);
 const pipelineFlags = (flags) => Object.fromEntries(Object.entries(flags).filter(([, f]) => f.voiceStack === 'pipeline'));
@@ -62,7 +64,7 @@ describe('retired pipeline rows', () => {
   });
 });
 
-describe('the GPT-4o rows and GPT-6 Luna', () => {
+describe('GPT-4o and GPT-6 Luna', () => {
   test('GPT-6 Luna is an offered pipeline row on both workers', () => {
     expect(offered(Pipecat)).toContain('openai/gpt-6-luna');
     expect(offered(Livekit)).toContain('openai/gpt-6-luna');
@@ -75,12 +77,17 @@ describe('the GPT-4o rows and GPT-6 Luna', () => {
     expect(pipelineReasoningEffort('openai/gpt-4o-mini')).toBeUndefined();
   });
 
-  test('the GPT-4o rows say they are deprecated on both workers', () => {
-    for (const Model of [Pipecat, Livekit]) {
-      for (const id of ['openai/gpt-4o', 'openai/gpt-4o-mini']) {
-        expect(Model.allModels.find(([m]) => m === id)[1]).toMatch(/deprecated/);
-      }
+  test('GPT-4o is offered by no worker and as no text model, and nothing stands in for it', () => {
+    for (const Model of [Pipecat, Livekit, OpenAi]) {
+      for (const id of GPT_4O) expect(offered(Model)).not.toContain(id);
     }
+    // No alias: a saved agent sends the id it was saved on, until OpenAI shuts it down.
+    expect(resolveLivekitModelId('openai/gpt-4o')).toBe('openai/gpt-4o');
+    expect(PIPECAT_MODEL_ALIASES['openai/gpt-4o']).toBeUndefined();
+    const logger = { debug() {}, info() {}, warn() {}, error() {} };
+    logger.child = () => logger;
+    const llm = new OpenAi({ logger, prompt: 'p', options: {}, modelName: 'openai/gpt-4o' });
+    expect(llm.model).toBe('gpt-4o');
   });
 });
 

@@ -13,7 +13,13 @@ from pipecat_aplisay.pipeline_model_ids import is_pipeline_model_id
 from pipecat_aplisay.voice_mode import resolve_voice_mode
 from pipecat_aplisay.voice_session import build_pipeline_llm
 
-RETIRED = ["openai/gpt-5-mini", "google/gemini-2.0-flash", "anthropic/claude-sonnet-4-5"]
+RETIRED = [
+    "openai/gpt-5-mini",
+    "google/gemini-2.0-flash",
+    "anthropic/claude-sonnet-4-5",
+    "openai/gpt-4o-mini",
+    "openai/gpt-4o",
+]
 
 
 @pytest.mark.parametrize("model_id", RETIRED)

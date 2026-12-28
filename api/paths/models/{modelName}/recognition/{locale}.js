@@ -20,7 +20,7 @@ export default function (logger) {
     summary: 'List STT providers for a model and locale',
     description: `Returns the speech-to-text provider options for the given model and locale.
 
-Use **URL-encoded** \`modelName\` as a single path segment (e.g. \`livekit%3Aopenai%2Fgpt-4o\` for \`livekit:openai/gpt-4o\`).
+Use **URL-encoded** \`modelName\` as a single path segment (e.g. \`livekit%3Aopenai%2Fgpt-6-luna\` for \`livekit:openai/gpt-6-luna\`).
 
 - **LiveKit pipeline** models: returns the set of supported Inference STT vendors (Deepgram, AssemblyAI, Cartesia).
 - **All other models**: returns an empty provider list (STT vendor is fixed by the pipeline).`,
@@ -33,7 +33,7 @@ Use **URL-encoded** \`modelName\` as a single path segment (e.g. \`livekit%3Aope
         required: true,
         description: 'Full model id; URL-encode reserved characters (`:`, `/`).',
         schema: { type: 'string' },
-        example: 'livekit%3Aopenai%2Fgpt-4o',
+        example: 'livekit%3Aopenai%2Fgpt-6-luna',
       },
       {
         in: 'path',

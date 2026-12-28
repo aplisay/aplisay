@@ -21,7 +21,7 @@ Examples:
 
 - `livekit:openai/gpt-realtime` (realtime)
 - `livekit:ultravox/ultravox-v0.7` (realtime)
-- `livekit:openai/gpt-4o-mini` (pipeline)
+- `livekit:openai/gpt-6-luna` (pipeline)
 - `livekit:google/gemini-2.5-flash` (pipeline)
 
 ### Use `GET /models` flags (recommended)

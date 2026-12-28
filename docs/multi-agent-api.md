@@ -166,7 +166,7 @@ POST /api/agents
 ```json
 {
   "name": "Weather researcher",
-  "modelName": "text:openai/gpt-4o",
+  "modelName": "text:openai/gpt-6-luna",
   "prompt": "You are a weather research agent. Your task input contains a city name. Use get_lat_lon to find coordinates, get_weather for current conditions, then call report_weather exactly once with a short spoken-English report naming the city and the current temperature.",
   "functions": [
     { "...": "ordinary rest/stub functions work exactly as on voice agents" },
@@ -562,7 +562,7 @@ Agent sets let you create, version, and delete a whole team in single API calls,
     {
       "label": "researcher",
       "name": "Researcher",
-      "modelName": "text:openai/gpt-4o",
+      "modelName": "text:openai/gpt-6-luna",
       "prompt": "You answer product questions concisely…",
       "functions": [
         {

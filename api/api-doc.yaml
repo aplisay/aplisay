@@ -244,7 +244,7 @@ components:
          * `interactive-audio` (default) — the agent is connected to a live audio session (telephone call or WebRTC room).
          * `text` — a headless agent which is invoked like a function (via `POST /agents/{agentId}/invoke`, or by a voice
            agent through a `subagent` builtin function) and returns its work product by calling a builtin `result`
-           platform function. Text agents use `text:`-prefixed model names (e.g. `text:openai/gpt-4o`) and is defaulted
+           platform function. Text agents use `text:`-prefixed model names (e.g. `text:openai/gpt-6-luna`) and is defaulted
            from the model name when omitted.
 
         A write that changes the type answers 400, and writes nothing, while another agent or a listener refers to the
@@ -1597,7 +1597,7 @@ components:
             The model this leg ran on, from the call record. A bridged transfer, from a phone or a
             browser caller, creates its human-to-human segment as its own leg with the sentinel
             `telephony:bridged-call`. Not covered by `hash`.
-          example: "livekit:openai/gpt-4o"
+          example: "livekit:openai/gpt-6-luna"
         callerId:
           type: string
           description: |-

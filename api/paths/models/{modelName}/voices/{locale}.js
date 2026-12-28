@@ -55,7 +55,7 @@ Encode both \`modelName\` and \`locale\` if they contain reserved characters.`,
         name: 'modelName',
         required: true,
         schema: { type: 'string' },
-        example: 'livekit%3Aopenai%2Fgpt-4o',
+        example: 'livekit%3Aopenai%2Fgpt-6-luna',
       },
       {
         in: 'path',

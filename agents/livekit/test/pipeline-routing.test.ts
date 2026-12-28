@@ -333,7 +333,7 @@ test("with provider keys off, every stage is on Inference as before", () => {
   withEnv(KEYS_OFF, () => {
     // TTS is still handed to the session as a model string.
     assert.equal(buildPipelineTts(makeAgent({ tts: CARTESIA_TTS })), `cartesia/sonic-3:${VOICE}`);
-    assert.equal(pipelineSession({ tts: CARTESIA_TTS }, "weird-model").llm.model, "openai/gpt-4o-mini");
+    assert.equal(pipelineSession({ tts: CARTESIA_TTS }, "weird-model").llm.model, "openai/gpt-6-luna");
     assert.ok(buildAuxStt(makeAgent(), { vendor: "assemblyai" }) instanceof inference.STT);
     assert.ok(buildOutputStt(makeAgent(), {}) instanceof inference.STT);
     assert.ok(buildBridgeStt(makeAgent()) instanceof inference.STT);
@@ -479,6 +479,10 @@ test("GPT-6 Luna is sent reasoning effort none, on Inference and on its plugin",
   assert.ok(onInference instanceof inference.LLM);
   assert.equal(onInference.opts.modelOptions.reasoning_effort, "none");
   assert.equal(build(KEYS_OFF, OPENAI).opts.modelOptions.reasoning_effort, undefined);
+  // A model name with no vendor runs the default, which is GPT-6 Luna.
+  const byDefault = build({ ...KEYS_OFF, LIVEKIT_PIPELINE_LLM: undefined }, "weird-model");
+  assert.equal(byDefault.model, "openai/gpt-6-luna");
+  assert.equal(byDefault.opts.modelOptions.reasoning_effort, "none");
 
   // The plugin keeps its options private, so read the request it sends. Its client
   // binds fetch when it is built.

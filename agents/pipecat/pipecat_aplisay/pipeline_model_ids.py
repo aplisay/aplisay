@@ -8,8 +8,6 @@ they're unified via a shared schema (e.g. via a generated JSON manifest).
 
 PIPELINE_MODEL_IDS: frozenset[str] = frozenset(
     {
-        "openai/gpt-4o-mini",
-        "openai/gpt-4o",
         "openai/gpt-6-luna",
         "google/gemini-2.5-flash",
         "google/gemini-4-neon",
@@ -24,6 +22,8 @@ PIPELINE_MODEL_IDS: frozenset[str] = frozenset(
         "openai/gpt-5-mini",
         "google/gemini-2.0-flash",
         "anthropic/claude-sonnet-4-5",
+        "openai/gpt-4o-mini",
+        "openai/gpt-4o",
     }
 )
 

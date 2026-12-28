@@ -16,12 +16,16 @@ const LIVEKIT_REALTIME_MODEL_ROWS = [
 
 /** STT–LLM–TTS via LiveKit Inference. */
 const LIVEKIT_PIPELINE_MODEL_ROWS = [
-  ["openai", "gpt-4o-mini", "OpenAI GPT-4o mini (LiveKit pipeline, deprecated)"],
-  ["openai", "gpt-4o", "OpenAI GPT-4o (LiveKit pipeline, deprecated)"],
   ["openai", "gpt-6-luna", "OpenAI GPT-6 Luna (LiveKit pipeline)"],
 ];
 
-const LIVEKIT_RETIRED_PIPELINE_MODEL_IDS = ["openai/gpt-5-mini", "google/gemini-2.0-flash", "google/gemini-2.5-flash"];
+const LIVEKIT_RETIRED_PIPELINE_MODEL_IDS = [
+  "openai/gpt-5-mini",
+  "google/gemini-2.0-flash",
+  "google/gemini-2.5-flash",
+  "openai/gpt-4o-mini",
+  "openai/gpt-4o",
+];
 
 const pipelineFlag = { voiceStack: "pipeline", audioModel: false, pipeline: true };
 const realtimeFlag = { voiceStack: "realtime", audioModel: true, pipeline: false };
