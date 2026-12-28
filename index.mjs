@@ -57,6 +57,8 @@ dotenv.config();
     logger.info({ path: credential.path, bytes: credential.bytes }, 'wrote Google credential');
   } else if (credential.status === 'failed') {
     logger.warn(credential, 'could not write the Google credential file');
+  } else if (credential.status === 'no-source' && !fs.existsSync(credential.path)) {
+    logger.warn({ path: credential.path }, 'GOOGLE_APPLICATION_CREDENTIALS names a file that is not there, and GOOGLE_CREDENTIAL is unset');
   }
 }
 

@@ -1,8 +1,8 @@
 #!/bin/sh
 # Level 1 smoke test of the compose stack, with no provider key:
-#   setup, docker compose up, health, the web app, first API key, create a
-#   text agent on the stub model, one chat round trip over the WebSocket,
-#   tear down.
+#   setup, docker compose up, the API image's files, health, the web app,
+#   first API key, create a text agent on the stub model, one chat round trip
+#   over the WebSocket, tear down.
 # The same script runs in CI (.github/workflows/smoke.yml).
 #
 #   scripts/smoke.sh               # build, test, tear down
@@ -42,6 +42,12 @@ KEY=$(grep -E '^BOOTSTRAP_API_KEY=.' .env | tail -n 1 | cut -d= -f2-)
 step "docker compose up"
 # The stub model is listed only with this set; compose passes it to the API.
 APLISAY_STUB_MODEL=1 compose up -d --build --wait --wait-timeout 600
+
+step "API image"
+# A new container with its own command replaced, so nothing has written to it yet.
+compose run --rm --no-deps -T --entrypoint sh api -c '[ -z "$(ls -A credentials 2>/dev/null)" ]' \
+    || fail "the API image holds files in credentials/"
+echo "no files in credentials/"
 
 step "Health"
 health=$(curl -fsS "$API/api/health") || fail "GET /api/health"
