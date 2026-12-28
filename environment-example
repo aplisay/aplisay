@@ -83,6 +83,12 @@ POSTGRES_PASSWORD=
 # the voice workers.
 # ULTRAVOX_API_KEY=
 
+# Secret of the webhook on your Ultravox account that posts call.ended to
+# /api/hooks/ultravox. Needed for agents on the ultravox runtime, not for
+# Ultravox rows on the voice workers. Unset means every such webhook is
+# refused, and browser calls on that runtime are never marked as ended.
+# ULTRAVOX_WEBHOOK_SECRET=
+
 # xAI key: Grok text models and the Grok voice rows.
 # XAI_API_KEY=
 

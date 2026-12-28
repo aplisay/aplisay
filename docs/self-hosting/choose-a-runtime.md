@@ -23,8 +23,38 @@ missing. `GET /api/models` lists only the models of enabled runtimes.
 | `livekit` | Browser (WebRTC) and phone (SIP) | A LiveKit server, and the worker in `agents/livekit` | `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` |
 | `pipecat` | Phone (SIP) and browser (WebRTC) | The Python worker in `agents/pipecat`, and a SIP gateway such as `sipbridge` | `PIPECAT_WORKER_URL`, `PIPECAT_DISPATCH_TOKEN`, `PIPECAT_JOIN_SECRET`, `PIPECAT_PUBLIC_URL` |
 | `jambonz` | Phone (SIP) | The worker in `agents/jambonz`, and a Jambonz cluster or account | `JAMBONZ_SERVER`, `JAMBONZ_API_KEY` |
-| `ultravox` | Browser (WebRTC), and phone through Jambonz | Nothing. The Ultravox cloud is the runtime | `ULTRAVOX_API_KEY` |
+| `ultravox` | Browser (WebRTC), and phone through Jambonz | Nothing. The Ultravox cloud is the runtime | `ULTRAVOX_API_KEY`. Set `ULTRAVOX_WEBHOOK_SECRET` too: [see below](#the-end-of-call-webhook-for-ultravox) |
 | `text` | Text chat, no audio | Nothing. It runs in the API server | None |
+
+### The end-of-call webhook for `ultravox`
+
+Ultravox tells the API server that a browser call on this runtime has ended by
+webhook. The API server does not create the webhook. Create it once on your Ultravox account, with the
+Ultravox console or its
+[create webhook API](https://docs.ultravox.ai/api-reference/webhooks/webhooks-post):
+
+- URL: `https://<your API host>/api/hooks/ultravox`. Ultravox must be able to
+  reach it.
+- Events: `call.ended` only.
+- Secret: a long random value. Set the same value as `ULTRAVOX_WEBHOOK_SECRET`
+  in the API server's environment.
+
+The API server checks the signature and the timestamp on each webhook, and
+answers 401 if either is wrong. Its clock must be right to within a minute.
+
+With `ULTRAVOX_WEBHOOK_SECRET` unset, every webhook is refused. Those calls
+still work, but they are never marked as ended: they have no end time, usage or
+transcript, no `end` call hook is sent, and each one still counts towards an
+[agent concurrency limit](../agent-concurrency-limits.md). `GET /api/health`
+shows a warning.
+
+To change the secret, add the new one to the webhook next to the old one, set
+`ULTRAVOX_WEBHOOK_SECRET` to the new one and restart the API server, then take
+the old one off the webhook. The API server accepts a webhook with several
+signatures if any one of them is right.
+
+You do not need the webhook for phone calls through Jambonz, or for Ultravox
+models on the `livekit` or `pipecat` runtimes.
 
 ## Which to start with
 

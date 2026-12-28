@@ -74,6 +74,7 @@ Set at least one. A provider whose key is unset is not listed in GET /models.
 | `GEMINI_API_KEY` | Pipecat |  | Gemini key for the Pipecat worker's Gemini Live and Gemini pipeline rows. Secret. |
 | `GOOGLE_PROJECT_ID` | API |  | Google Cloud project for the Vertex AI Gemini driver. |
 | `ULTRAVOX_API_KEY` | API, LiveKit, Pipecat |  | Ultravox key: the Ultravox runtime (no worker needed) and Ultravox rows on the voice workers. Secret. |
+| `ULTRAVOX_WEBHOOK_SECRET` | API |  | Secret of the webhook on your Ultravox account that posts call.ended to /api/hooks/ultravox. Needed for agents on the ultravox runtime, not for Ultravox rows on the voice workers. Unset means every such webhook is refused, and browser calls on that runtime are never marked as ended. Required for the Ultravox runtime. Secret. |
 | `XAI_API_KEY` | API, Pipecat |  | xAI key: Grok text models and the Grok voice rows. Secret. |
 | `GROK_API_KEY` | API |  | Older name for XAI_API_KEY, read when XAI_API_KEY is unset. Secret. |
 | `DEEPSEEK_KEY` | API |  | DeepSeek key: DeepSeek text models. Secret. |

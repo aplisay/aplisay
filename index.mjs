@@ -18,6 +18,7 @@ import { writeGoogleCredential } from './lib/google-credential.js';
 import { componentsForValidation } from './lib/openapi-validation-doc.js';
 import { emergencyStandIn, emergencyStandInProblem } from './lib/pbx/emergency-stand-in.js';
 import { shortCodes, shortCodesProblem } from './lib/pbx/short-codes.js';
+import { ultravoxWebhookBody } from './lib/ultravox-webhook.js';
 
 logger.info('starting up');
 // Which code is this? (baked BUILD_COMMIT/BRANCH/TAG in images, git in dev) —
@@ -123,6 +124,7 @@ if (betterAuth) {
 // parser: body-parser marks the body parsed and the global parser then skips it,
 // so every OTHER route keeps the tight 5mb cap.
 server.use('/api/tariffs', express.json({ limit: '48mb' }));
+server.use('/api/hooks/ultravox', ultravoxWebhookBody); // keeps the raw body for the signature check
 server.use(express.json({ limit: '5mb' }));
 const pino = PinoHttp({
   logger,

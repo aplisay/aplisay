@@ -5,7 +5,7 @@
  * values in it.
  */
 import { jest, describe, expect, test, beforeAll, afterAll, afterEach } from '@jest/globals';
-import { randomUUID } from 'crypto';
+import { createHmac, randomUUID } from 'crypto';
 import { ValidationError, ValidationErrorItem, DatabaseError } from 'sequelize';
 import { setupRealDatabase, teardownRealDatabase, Agent } from './setup/database-test-wrapper.js';
 
@@ -75,7 +75,16 @@ describe('agents routes error answers', () => {
 
   test('the call-end webhook route with no call in the body answers 500 with the fixed message', async () => {
     const res = makeRes();
-    await hook.POST({ body: {}, params: {}, query: {}, log }, res);
+    const secret = process.env.ULTRAVOX_WEBHOOK_SECRET;
+    process.env.ULTRAVOX_WEBHOOK_SECRET = 'made-up-webhook-secret';
+    const timestamp = new Date().toISOString();
+    const headers = {
+      'x-ultravox-webhook-timestamp': timestamp,
+      'x-ultravox-webhook-signature': createHmac('sha256', 'made-up-webhook-secret').update(`{}${timestamp}`).digest('hex'),
+    };
+    await hook.POST({ headers, rawBody: Buffer.from('{}'), body: {}, params: {}, query: {}, log }, res);
+    if (secret === undefined) delete process.env.ULTRAVOX_WEBHOOK_SECRET;
+    else process.env.ULTRAVOX_WEBHOOK_SECRET = secret;
     expect(res.statusCode).toBe(500);
     expect(res.body).toEqual({ message: 'Internal server error' });
   });

@@ -2,6 +2,7 @@ import { Agent, Instance, Call  } from '../../../lib/database.js';
 import Handler from '../../../lib/handlers/ultravox.js';
 import { maybeSendCallHook } from '../../../lib/call-hook.js';
 import { internalErrorBody } from '../../../lib/error-answers.js';
+import { ultravoxWebhookProblem } from '../../../lib/ultravox-webhook.js';
 
 let appParameters, log;
 
@@ -18,6 +19,12 @@ export default function (logger, voices, wsServer) {
 };
 
 const recordHook = (async (req, res) => {
+  const problem = ultravoxWebhookProblem(req);
+  if (problem) {
+    req.log.warn({ problem }, 'refused an ultravox webhook');
+    res.status(401).send({ message: 'Unauthorised' });
+    return;
+  }
   let { call } = req.body;
   try {
     let callRecord = await Call.findOne({ where: { platformCallId: call.callId, platform: 'ultravox' }, include: [Agent] });
@@ -81,6 +88,9 @@ recordHook.apiDoc = {
   responses: {
     200: {
       description: 'Hook ran successfully'
+    },
+    401: {
+      description: 'The request has no valid Ultravox signature, or ULTRAVOX_WEBHOOK_SECRET is not set'
     },
     default: {
       description: 'An error occurred',
