@@ -28,8 +28,9 @@ def _free_port() -> int:
 
 
 @pytest.fixture
-def probe_server():
+def probe_server(monkeypatch):
     """A two-tool MCP server on localhost. Yields its ``/mcp`` url."""
+    monkeypatch.setenv("TOOLS_ALLOW_PRIVATE_ADDRESSES", "1")
     import uvicorn
     from mcp.server.mcpserver import Context, MCPServer
 

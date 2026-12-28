@@ -29,6 +29,7 @@ from loguru import logger
 
 from . import http_client
 from .current_datetime import current_datetime_string, is_datetime_metadata_key
+from .outbound_url import checked_transport
 from .tool_result import MAX_RESULT_BYTES, clip_any_result
 
 
@@ -449,7 +450,7 @@ async def _execute_rest(fn_def: dict, inputs: dict, keys: list[dict]) -> Any:
     # third-party hosts, so they get their own pool rather than sharing
     # the agent-db one — a slow customer endpoint must not consume the
     # connection budget the call's own control plane needs.
-    client = await http_client.get_client("rest-callout")
+    client = await http_client.get_client("rest-callout", transport=checked_transport)
     resp = await client.request(
         method, url, headers=headers, params=params or None, json=body, timeout=15.0
     )

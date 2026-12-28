@@ -4,7 +4,7 @@ Close pools at worker shutdown with aclose_all(); see PR #285."""
 from __future__ import annotations
 
 import asyncio
-from typing import Dict
+from typing import Callable, Dict, Optional
 
 import httpx
 from loguru import logger
@@ -24,11 +24,18 @@ _clients: Dict[str, httpx.AsyncClient] = {}
 _lock = asyncio.Lock()
 
 
-async def get_client(key: str = "default", *, base_url: str = "") -> httpx.AsyncClient:
+async def get_client(
+    key: str = "default",
+    *,
+    base_url: str = "",
+    transport: Optional[Callable[..., Optional[httpx.AsyncBaseTransport]]] = None,
+) -> httpx.AsyncClient:
     """Return the pooled client for ``key``, creating it on first use.
 
     ``key`` namespaces the pools (the agent-db API, the sipbridge REST
     surface, …) so they cannot exhaust each other's connection budget.
+
+    ``transport`` builds the client's transport, given its ``limits``.
     """
     client = _clients.get(key)
     if client is not None and not client.is_closed:
@@ -41,6 +48,7 @@ async def get_client(key: str = "default", *, base_url: str = "") -> httpx.Async
             base_url=base_url,
             limits=_LIMITS,
             timeout=_DEFAULT_TIMEOUT,
+            transport=transport(limits=_LIMITS) if transport else None,
         )
         _clients[key] = client
         logger.bind(pool=key).debug("http: created shared client")

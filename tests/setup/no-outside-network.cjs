@@ -27,7 +27,7 @@ const databaseHosts = [
 function isLocal(host) {
   // No host means localhost to node.
   if (host === undefined || host === null || host === '') return true;
-  const name = String(host).toLowerCase().replace(/^\[|\]$/g, '');
+  const name = String(host).toLowerCase().replace(/^\[|\]$|\.$/g, '');
   return name === 'localhost' || name.endsWith('.localhost')
     || /^127\./.test(name) || name.startsWith('::ffff:127.')
     || name === '::1' || name === '::' || name === '0.0.0.0'
