@@ -45,12 +45,11 @@ export const signupLimiter = rateLimit({
 });
 
 /**
- * /api/hooks/* — unauthenticated webhook receivers (e.g. Ultravox call-end).
+ * /api/hooks/* — webhook receivers, which take no API key (e.g. Ultravox call-end).
  * Per-IP, so legitimate provider traffic (from the provider's own IPs) keeps its
  * own generous budget while an abusive source is capped independently. Sized as a
- * DoS / DB-load guard, NOT a correctness control — the real fix is verifying a
- * shared secret / signature on the webhook (it has no auth today). Tune the limit
- * to real provider call-completion volume.
+ * DoS / DB-load guard: the route checks the provider's signature itself
+ * (lib/ultravox-webhook.js). Tune the limit to real provider call-completion volume.
  */
 export const webhookLimiter = rateLimit({
   ...common,

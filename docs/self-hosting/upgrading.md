@@ -81,6 +81,15 @@ work. Remove it afterwards. Do not leave it set in production.
 In development mode (`yarn develop`) the schema syncs at every start, so this
 step is only for production and staging modes.
 
+## The Ultravox webhook secret
+
+This step is for instances with agents on the `ultravox` runtime. After 0.9.61
+the API server accepts the end-of-call webhook only with a valid signature.
+Before you upgrade, set `ULTRAVOX_WEBHOOK_SECRET` to the secret of the webhook
+on your Ultravox account. Without it, browser calls on that runtime are not
+marked as ended. See
+[the end-of-call webhook](choose-a-runtime.md#the-end-of-call-webhook-for-ultravox).
+
 ## Upgrade the workers with the API server
 
 Run the same version of the API server and the voice workers. The workers call
