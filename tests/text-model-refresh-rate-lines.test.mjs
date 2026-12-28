@@ -42,10 +42,10 @@ describe('the rows the text drivers gained', () => {
     for (const id of ids) expect(details(Driver)).toContain(id);
   });
 
-  test('every row a driver had is still offered', () => {
+  test('every row a driver had is still offered, except GPT-4o', () => {
     expect(details(Anthropic)).toEqual(expect.arrayContaining(
       ['claude-opus-4-8', 'claude-opus-4-7', 'claude-opus-4-6', 'claude-sonnet-5-5', 'claude-sonnet-5', 'claude-sonnet-4-6', 'claude-sonnet-4-5', 'claude-haiku-4-5']));
-    expect(details(OpenAi)).toEqual(expect.arrayContaining(['gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5', 'gpt-4o']));
+    expect(details(OpenAi)).toEqual(expect.arrayContaining(['gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5']));
     expect(details(Gemini)).toEqual(expect.arrayContaining(
       ['gemini-3.5-flash', 'gemini-3.1-pro-preview', 'gemini-3-flash-preview', 'gemini-3.1-flash-lite', 'gemini-2.5-pro', 'gemini-2.5-flash']));
     expect(details(Kimi)).toEqual(expect.arrayContaining(['kimi-k2.7-code', 'kimi-k2.7-code-highspeed', 'kimi-k2.6', 'kimi-k2.5']));
@@ -68,7 +68,6 @@ describe('the rows the text drivers gained', () => {
   });
 
   test('rows a vendor is withdrawing say so', () => {
-    expect(description(OpenAi, 'gpt-4o')).toMatch(/deprecated: OpenAI shuts it down on 2027-01-14/);
     expect(description(Gemini, 'gemini-2.5-pro')).toMatch(/deprecated: runs Gemini 3\.8 Flash/);
     expect(description(Gemini, 'gemini-2.5-flash')).toMatch(/deprecated: runs Gemini 3\.5 Flash Lite/);
     for (const id of ['kimi-k2.7-code', 'kimi-k2.7-code-highspeed', 'kimi-k2.6']) {

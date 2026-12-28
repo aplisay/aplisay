@@ -49,7 +49,7 @@ workflow ships as one document. `POST /agent-sets`:
     {
       "label": "frontdesk",
       "name": "Front desk",
-      "modelName": "pipecat:openai/gpt-4o",
+      "modelName": "pipecat:openai/gpt-6-luna",
       "prompt": "You are the assistant for Acme Heating. Greet the caller and find out what they need. If they need to speak to the on-call engineer, tell them you are connecting them and call the transfer function. While the consultation is in progress, call transfer_status periodically and keep the caller informed. If the engineer declines or cannot be reached, take a message instead.",
       "options": {
         "transferTone": true,
@@ -86,7 +86,7 @@ workflow ships as one document. `POST /agent-sets`:
     {
       "label": "followup",
       "name": "Follow-up booking",
-      "modelName": "pipecat:openai/gpt-4o",
+      "modelName": "pipecat:openai/gpt-6-luna",
       "prompt": "You are Acme Heating's booking assistant. You have just taken over a call after the caller finished speaking with our engineer — the transcripts of BOTH earlier conversations are in your context above. Read the section headed 'Conversation between the caller and the human transfer target' and work out what was agreed: usually a return visit, a part to be ordered, or nothing. Confirm your understanding with the caller in one sentence (e.g. 'So Sam is coming back on Tuesday afternoon to replace the valve — shall I book that in?'). If a visit was agreed, call book_appointment with the agreed date and time and a one-line summary of the job, then confirm the booking reference to the caller and say goodbye. If nothing needs booking, thank them and say goodbye.",
       "options": {},
       "functions": [
@@ -237,7 +237,7 @@ Add the member:
 {
   "label": "summariser",
   "name": "Hand-back summariser",
-  "modelName": "text:openai/gpt-4o-mini",
+  "modelName": "text:openai/gpt-6-luna",
   "type": "text",
   "prompt": "You summarise phone conversations for a follow-up booking agent. From the transcripts you are given, extract: (1) what work was agreed, (2) the agreed date/time if any, (3) anything the caller was promised. Three bullet points, no preamble.",
   "functions": [

@@ -202,8 +202,6 @@ The current LiveKit implementation duplicates this list across the worker ([agen
 For reference, the LiveKit pipeline registry today contains:
 
 ```
-openai/gpt-4o-mini
-openai/gpt-4o
 openai/gpt-6-luna
 ```
 

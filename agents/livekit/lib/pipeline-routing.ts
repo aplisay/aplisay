@@ -163,8 +163,9 @@ export function buildPipelineLlm(agent: Agent, modelName: string, route: StageRo
   const model =
     route.fallback && m
       ? `${m[1]!.toLowerCase()}/${m[2]}`
-      : m?.[2] || process.env.LIVEKIT_PIPELINE_LLM || "openai/gpt-4o-mini";
-  const effort = m ? pipelineReasoningEffort(`${m[1]!.toLowerCase()}/${m[2]}`) : undefined;
+      : m?.[2] || process.env.LIVEKIT_PIPELINE_LLM || "openai/gpt-6-luna";
+  // The default is a whole id, so it is looked up as it stands.
+  const effort = pipelineReasoningEffort(m ? `${m[1]!.toLowerCase()}/${m[2]}` : model);
   return buildOnInference(route, model, () =>
     new inference.LLM(effort ? { model, modelOptions: { reasoning_effort: effort } } : { model }),
   );

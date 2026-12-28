@@ -53,10 +53,6 @@ export const LIVEKIT_REALTIME_MODEL_ROWS: ReadonlyArray<
  * LLM id matches LiveKit Inference model strings.
  */
 export const LIVEKIT_PIPELINE_MODEL_ROWS = [
-  // OpenAI shuts gpt-4o and gpt-4o-mini down on 2027-01-14 (Inference serves them from Azure
-  // until 2027-04-14): move them to gpt-6-luna before then. The pipeline path resolves no aliases yet.
-  ["openai", "gpt-4o-mini", "OpenAI GPT-4o mini (LiveKit pipeline, deprecated)"],
-  ["openai", "gpt-4o", "OpenAI GPT-4o (LiveKit pipeline, deprecated)"],
   // Sent reasoning effort none (pipelineReasoningEffort): on Chat Completions it calls functions only then.
   ["openai", "gpt-6-luna", "OpenAI GPT-6 Luna (LiveKit pipeline)"],
 ] as const;
@@ -66,12 +62,16 @@ export const LIVEKIT_PIPELINE_MODEL_ROWS = [
  * is not run as a realtime model; it fails at the provider until its owner picks another
  * model. OpenAI shut `gpt-5-mini` down on 2026-12-11 (Inference serves it from Azure until
  * 2027-07-13). Inference retired `gemini-2.0-flash` on 2026-02-13 and `gemini-2.5-flash`
- * on 2026-10-20.
+ * on 2026-10-20. `gpt-4o` and `gpt-4o-mini` left the list before OpenAI shuts them down
+ * on 2027-01-14 (Inference serves them from Azure until 2027-04-14): an agent saved on
+ * one runs until then. They have no alias.
  */
 export const LIVEKIT_RETIRED_PIPELINE_MODEL_IDS: ReadonlyArray<string> = [
   "openai/gpt-5-mini",
   "google/gemini-2.0-flash",
   "google/gemini-2.5-flash",
+  "openai/gpt-4o-mini",
+  "openai/gpt-4o",
 ];
 
 const PIPELINE_REASONING_EFFORT: Readonly<Record<string, "none">> = { "openai/gpt-6-luna": "none" };

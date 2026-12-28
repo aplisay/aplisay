@@ -28,7 +28,7 @@ export default function (logger, voices) {
     summary: 'List TTS locales for a model',
     description: `Returns locale codes suitable for the language selector when configuring an agent.
 
-Use **URL-encoded** \`modelName\` as a single path segment (e.g. \`livekit%3Aopenai%2Fgpt-4o\` for \`livekit:openai/gpt-4o\`).
+Use **URL-encoded** \`modelName\` as a single path segment (e.g. \`livekit%3Aopenai%2Fgpt-6-luna\` for \`livekit:openai/gpt-6-luna\`).
 
 - **LiveKit pipeline** models: locales are derived from configured Inference TTS providers (Deepgram, ElevenLabs, Cartesia, etc.). Google Cloud catalogue voices are omitted from this list because the Node pipeline uses Gemini TTS, not Cloud voice ids.
 - **LiveKit realtime**: locales and vendors are scoped to the model provider (e.g. OpenAI realtime → OpenAI voices only; Ultravox → Ultravox only). Google Gemini realtime has no separate catalogue rows here.
@@ -46,7 +46,7 @@ Prefer this over [\`GET /voices\`](#operation-voicesList).`,
         required: true,
         description: 'Full model id; URL-encode reserved characters (`:`, `/`).',
         schema: { type: 'string' },
-        example: 'livekit%3Aopenai%2Fgpt-4o',
+        example: 'livekit%3Aopenai%2Fgpt-6-luna',
       },
     ],
     responses: {

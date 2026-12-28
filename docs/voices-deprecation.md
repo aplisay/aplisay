@@ -17,12 +17,12 @@ Use this to populate the **language / locale** dropdown for a specific model:
 Notes:
 
 - `modelName` must be **URL-encoded** as a *single path segment*.
-  - Example: `livekit:openai/gpt-4o` → `livekit%3Aopenai%2Fgpt-4o`
+  - Example: `livekit:openai/gpt-6-luna` → `livekit%3Aopenai%2Fgpt-6-luna`
 
 Example:
 
 ```bash
-curl -s "http://localhost:5000/api/models/livekit%3Aopenai%2Fgpt-4o/voices"
+curl -s "http://localhost:5000/api/models/livekit%3Aopenai%2Fgpt-6-luna/voices"
 ```
 
 Response shape:
@@ -43,7 +43,7 @@ Use this after the user chooses a locale, to populate the **voice** dropdown:
 Example:
 
 ```bash
-curl -s "http://localhost:5000/api/models/livekit%3Aopenai%2Fgpt-4o/voices/en-GB"
+curl -s "http://localhost:5000/api/models/livekit%3Aopenai%2Fgpt-6-luna/voices/en-GB"
 ```
 
 Response shape:
