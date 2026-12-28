@@ -151,6 +151,13 @@ describe('POST /api/hooks/ultravox', () => {
     await expectRefused(await post(body, headersFor(body, { secret: '' })));
   });
 
+  test('answers 200 for a call this server does not know, and changes no other call', async () => {
+    const body = bodyFor(randomUUID());
+    const response = await post(body, headersFor(body));
+    expect(response.status).toBe(200);
+    expect((await Call.findByPk(call.id)).live).toBe(true);
+  });
+
   test('ends the call on a request with a good signature', async () => {
     const body = bodyFor(call.platformCallId);
     const response = await post(body, headersFor(body));

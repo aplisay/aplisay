@@ -31,7 +31,9 @@ const recordHook = (async (req, res) => {
     let { Agent: agent } = callRecord || {};
     req.log.debug({ callRecord, agent, call }, 'running ultravox webhook');
     if (!agent) {
-      res.status(404).send('call not found');
+      // Not an error: the webhook can cover every call on the Ultravox account, and
+      // Ultravox stops retrying a webhook that keeps getting anything but a 2xx.
+      res.send({});
       return;
     }
     else {
@@ -87,7 +89,7 @@ recordHook.apiDoc = {
   },
   responses: {
     200: {
-      description: 'Hook ran successfully'
+      description: 'Hook ran successfully, or the call is not one this server knows'
     },
     401: {
       description: 'The request has no valid Ultravox signature, or ULTRAVOX_WEBHOOK_SECRET is not set'
