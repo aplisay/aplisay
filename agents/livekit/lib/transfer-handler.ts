@@ -316,32 +316,39 @@ export function dialFromDecision(
   return dial;
 }
 
-/**
- * Validates transfer arguments and resolves effective caller ID
- */
 interface RegistrationEgress {
-  registrationEndpointId: string;
-  b2buaGatewayIp: string;
-  b2buaGatewayTransport: string;
+  registrationEndpointId: string | null | undefined;
+  /** Null when the call in did not name its gateway. Only a REFER can do without it. */
+  b2buaGatewayIp: string | null | undefined;
+  b2buaGatewayTransport: string | null | undefined;
   registrationUsername: string | null | undefined;
 }
 
-async function validateTransferArgs(
-  args: TransferArgs,
-  agent: Agent,
-  calledId: string,
-  aplisayId: string,
-  registrationOriginated?: boolean
-): Promise<{
-  effectiveCallerId: string;
-  effectiveAplisayId: string;
-  /** The number to dial, as the check returned it. */
-  dial: string;
-  /** Set when the caller-ID is a phone_registration: the B-leg must egress via its B2BUA gateway. */
-  registrationEgress?: RegistrationEgress;
+/**
+ * The route a transfer takes. Built once, before the destination check: the
+ * check and the dial both read it, so they always describe the same leg.
+ */
+interface TransferEgress {
+  /** `refer`: hand over on the caller's own leg. `bridge`: join a dialled leg to it. */
+  mode: "refer" | "bridge";
+  /** The number the leg shows. */
+  callerId: string;
+  /** The trunk the leg names. */
+  aplisayId: string;
+  /** Set when the leg goes through a registration's B2BUA gateway, null on a trunk. */
+  registration: RegistrationEgress | null;
   /** Set when args.callerId moves the leg onto another egress: that egress's identity flags. */
-  egressIdentityFlags?: SipIdentityFlags | null;
-}> {
+  identityFlags?: SipIdentityFlags | null;
+}
+
+/**
+ * Validates the transfer's caller ID and resolves the route from it.
+ */
+async function resolveTransferEgress(
+  context: TransferContext,
+  forceBridged: boolean
+): Promise<TransferEgress> {
+  const { args, agent, calledId, aplisayId, participant, registrationOriginated } = context;
   let effectiveCallerId = args.callerId || calledId;
   let effectiveAplisayId = aplisayId;
   let registrationEgress: RegistrationEgress | undefined;
@@ -467,7 +474,57 @@ async function validateTransferArgs(
     }
   }
 
-  // Destination authorisation — deliberately AFTER the caller-ID resolution above,
+  // A REFER goes out on the caller's own leg, so it cannot follow a caller ID
+  // onto another registration: that transfer is bridged.
+  const onCallersRoute =
+    !registrationEgress ||
+    (registrationOriginated &&
+      registrationEgress.registrationEndpointId === context.registrationEndpointId);
+  const useRefer =
+    !forceBridged &&
+    onCallersRoute &&
+    canParticipantRefer(participant, registrationOriginated, context.referAllowed);
+
+  // A registration caller-ID must egress via the registration's B2BUA gateway
+  // (X-Aplisay-PhoneRegistration header + the registration username as the
+  // calling number), NOT the default outbound trunk. Any other transfer on a
+  // registration call stays on the call's own registration.
+  const registration: RegistrationEgress | null =
+    registrationEgress ??
+    (registrationOriginated
+      ? {
+          registrationEndpointId: context.registrationEndpointId,
+          b2buaGatewayIp: context.b2buaGatewayIp,
+          b2buaGatewayTransport: context.b2buaGatewayTransport,
+          registrationUsername: context.registrationUsername,
+        }
+      : null);
+
+  // Only a blind REFER places no call of its own.
+  const dials = !useRefer || args.operation === "consultative";
+  if (dials && registration && !(registration.b2buaGatewayIp && registration.registrationEndpointId)) {
+    throw new Error("Transfer not available: the gateway of this call's registration is not known");
+  }
+
+  return {
+    mode: useRefer ? "refer" : "bridge",
+    callerId: effectiveCallerId,
+    aplisayId: effectiveAplisayId,
+    registration,
+    ...(egressIdentityFlags !== undefined ? { identityFlags: egressIdentityFlags } : {}),
+  };
+}
+
+/**
+ * Asks the platform whether the transfer may go out by this route. Returns the
+ * number to dial, as the check returned it. Throws when it is refused.
+ */
+async function authoriseTransfer(
+  args: TransferArgs,
+  agent: Agent,
+  egress: TransferEgress
+): Promise<string> {
+  // Destination authorisation — deliberately AFTER the caller-ID is resolved,
   // because whether this leg egresses one of OUR chargeable carrier trunks (and so
   // whether the operator's per-trunk filter + the org's rating deck are the
   // authority, rather than the agent's own outboundCallFilter) depends on the
@@ -481,12 +538,12 @@ async function validateTransferArgs(
   try {
     decision = await authoriseOutboundDestination({
       calledId: args.number,
-      callerId: registrationEgress ? null : effectiveCallerId,
+      callerId: egress.registration ? null : egress.callerId,
       agentOptions: agent.options ?? null,
       organisationId: agent.organisationId,
       userId: agent.userId,
-      aplisayId: effectiveAplisayId || aplisayId || null,
-      registrationOriginated: !!registrationEgress || registrationOriginated === true,
+      aplisayId: egress.aplisayId || null,
+      registrationOriginated: egress.registration !== null,
     });
   } catch (err) {
     logger.error(
@@ -505,13 +562,7 @@ async function validateTransferArgs(
     throw new Error(`Invalid number: ${decision.reason}`);
   }
 
-  return {
-    effectiveCallerId,
-    effectiveAplisayId,
-    dial: dialFromDecision(decision, args.number),
-    ...(registrationEgress ? { registrationEgress } : {}),
-    ...(egressIdentityFlags !== undefined ? { egressIdentityFlags } : {}),
-  };
+  return dialFromDecision(decision, args.number);
 }
 
 /**
@@ -729,8 +780,7 @@ function armBridgedTransferToAgentWatch(
  */
 async function handleBlindBridgeTransfer(
   context: TransferContext,
-  effectiveCallerId: string,
-  effectiveAplisayId: string,
+  egress: TransferEgress,
   finaliseBridgedCallFn: () => Promise<Call | null>
 ): Promise<TransferResult> {
   const {
@@ -740,11 +790,6 @@ async function handleBlindBridgeTransfer(
     setConsultInProgress,
     setTransferState,
     callerId,
-    registrationOriginated,
-    b2buaGatewayIp,
-    b2buaGatewayTransport,
-    registrationEndpointId,
-    registrationUsername,
     aLegEncrypted,
   } = context;
 
@@ -761,16 +806,16 @@ async function handleBlindBridgeTransfer(
     const p = await bridgeParticipant(
       room.name!,
       args.number,
-      effectiveAplisayId,
-      effectiveCallerId,
+      egress.aplisayId,
+      egress.callerId,
       callerId,
-      registrationOriginated || false,
-      b2buaGatewayIp,
-      b2buaGatewayTransport,
-      registrationEndpointId,
+      egress.registration !== null,
+      egress.registration?.b2buaGatewayIp,
+      egress.registration?.b2buaGatewayTransport,
+      egress.registration?.registrationEndpointId,
       context.call?.id,
       aLegEncrypted,
-      registrationUsername,
+      egress.registration?.registrationUsername,
       context.sipIdentity ?? null,
     );
 
@@ -965,10 +1010,9 @@ function generateRejectionSummary(
  */
 async function startConsultativeTransfer(
   context: TransferContext,
-  effectiveCallerId: string,
-  effectiveAplisayId: string,
-  useRefer: boolean = false
+  egress: TransferEgress
 ): Promise<TransferResult> {
+  const useRefer = egress.mode === "refer";
   const {
     room,
     args,
@@ -1060,17 +1104,17 @@ async function startConsultativeTransfer(
     transferTargetParticipant = await dialTransferTargetToConsultation(
       consultRoomName,
       args.number,
-      effectiveCallerId,
-      effectiveAplisayId,
+      egress.callerId,
+      egress.aplisayId,
       transferTargetIdentity,
-      context.registrationOriginated,
-      context.b2buaGatewayIp,
-      context.b2buaGatewayTransport,
-      context.registrationEndpointId,
+      egress.registration !== null,
+      egress.registration?.b2buaGatewayIp,
+      egress.registration?.b2buaGatewayTransport,
+      egress.registration?.registrationEndpointId,
       callerId,
       context.call?.id,
       context.aLegEncrypted,
-      context.registrationUsername,
+      egress.registration?.registrationUsername,
       context.sipIdentity ?? null,
     );
     setBridgedParticipant(transferTargetParticipant);
@@ -1351,15 +1395,15 @@ Be helpful, informal, but respectful and concise as if talking to a colleague in
       platform: "livekit",
       platformCallId: consultRoomName,
       calledId: args.number,
-      callerId: effectiveCallerId,
+      callerId: egress.callerId,
       modelName: voiceModelName,
       // The trunk the consult leg is dialled on (see carryingTrunkId).
-      outboundTrunkId: carryingTrunkId(effectiveAplisayId, context.registrationOriginated),
+      outboundTrunkId: carryingTrunkId(egress.aplisayId, egress.registration !== null),
       options: context.options,
       metadata: {
         ...instance.metadata,
         aplisay: {
-          callerId: effectiveCallerId,
+          callerId: egress.callerId,
           calledId: args.number,
           transferConsultation: true,
           originalCallId: call.id,
@@ -2041,10 +2085,8 @@ export async function rejectConsultativeTransfer(
  */
 async function handleConsultativeTransfer(
   context: TransferContext,
-  effectiveCallerId: string,
-  effectiveAplisayId: string,
-  finaliseBridgedCallFn: () => Promise<Call | null>,
-  useRefer: boolean
+  egress: TransferEgress,
+  finaliseBridgedCallFn: () => Promise<Call | null>
 ): Promise<TransferResult> {
   // Set up promise to wait for TransferAgent decision
   let resolveDecision: (
@@ -2079,16 +2121,14 @@ async function handleConsultativeTransfer(
 
   try {
     // Start consultation (this will set up the consultation room and
-    // TransferAgent). useRefer decides how the eventual finalisation hands the
+    // TransferAgent). The egress mode decides how the eventual finalisation hands the
     // caller over: SIP REFER (caller sent to the target, LiveKit drops out of
     // the media path) or bridge (target moved into the caller's room).
     let startResult: TransferResult;
 
     startResult = await startConsultativeTransfer(
       consultativeContext,
-      effectiveCallerId,
-      effectiveAplisayId,
-      useRefer
+      egress
     );
 
     // If starting consultation failed, clear flag and return error
@@ -2128,7 +2168,7 @@ async function handleConsultativeTransfer(
           finaliseResult = await finaliseConsultativeTransfer(
             consultativeContext,
             finaliseBridgedCallFn,
-            useRefer
+            egress.mode === "refer"
           );
 
           if (finaliseResult.status === "OK") {
@@ -2229,7 +2269,6 @@ export async function handleTransfer(
     agent,
     calledId,
     aplisayId,
-    registrationOriginated,
     sessionRef,
     call,
     instance,
@@ -2253,37 +2292,6 @@ export async function handleTransfer(
 
   const operation = context.args.operation || "blind";
 
-  // Validate and resolve transfer arguments
-  const { effectiveCallerId, effectiveAplisayId, dial, registrationEgress, egressIdentityFlags } =
-    await validateTransferArgs(context.args, agent, calledId, aplisayId, registrationOriginated);
-  // Every path below, and the consult finalise later, reads the number from context.args.
-  const args: TransferArgs = { ...context.args, number: dial };
-  context.args = args;
-  context.sipIdentity = transferSipIdentity(context, effectiveCallerId, egressIdentityFlags);
-
-  // A registration caller-ID must egress via the registration's B2BUA gateway
-  // (X-Aplisay-PhoneRegistration header + the registration username as the
-  // calling number), NOT the default outbound trunk. Apply it onto the context
-  // so BOTH the blind-bridge and consultative dial paths pick it up — they read
-  // these fields from context (telephony.ts bridgeParticipant / consult dialler).
-  // WebRTC origins still bridge: canParticipantRefer returns false for non-SIP
-  // participants regardless of registrationOriginated.
-  if (registrationEgress) {
-    context.registrationOriginated = true;
-    context.registrationEndpointId = registrationEgress.registrationEndpointId;
-    context.b2buaGatewayIp = registrationEgress.b2buaGatewayIp;
-    context.b2buaGatewayTransport = registrationEgress.b2buaGatewayTransport;
-    context.registrationUsername = registrationEgress.registrationUsername;
-  }
-
-  // Check canRefer capability (the server's answer, from context)
-  const canRefer = canParticipantRefer(
-    participant,
-    registrationOriginated,
-    context.referAllowed
-  );
-  const isSip = isSipParticipant(participant);
-
   // Check if forceBridged is set from phone registration endpoint options
   // This overrides args.forceBridged if set to true
   const forceBridgedFromEndpoint = context.forceBridged === true;
@@ -2300,9 +2308,23 @@ export async function handleTransfer(
     parseBridgedTranscribeOption(options) !== null;
   const effectiveForceBridged =
     forceBridgedFromEndpoint ||
-    args.forceBridged === true ||
+    context.args.forceBridged === true ||
     bridgedTransferToAgent ||
     bridgedTransferTranscribe;
+
+  // mode "refer" completes the final hop via SIP REFER: the participant is a
+  // REFER-capable SIP leg (registration endpoints default to canRefer=true),
+  // the transfer stays on the caller's own route and bridging has not been
+  // forced. This governs BOTH blind and consultative transfers, so a
+  // REFER-capable consultative transfer hands the caller to the target instead
+  // of bridging them inside the LiveKit room — and therefore does not emit a
+  // telephony:bridged-call child.
+  const egress = await resolveTransferEgress(context, effectiveForceBridged);
+  const dial = await authoriseTransfer(context.args, agent, egress);
+  // Every path below, and the consult finalise later, reads the number from context.args.
+  const args: TransferArgs = { ...context.args, number: dial };
+  context.args = args;
+  context.sipIdentity = transferSipIdentity(context, egress.callerId, egress.identityFlags);
 
   logger.info(
     {
@@ -2311,11 +2333,9 @@ export async function handleTransfer(
       operation,
       identity: participant?.sid,
       room: room.name,
-      effectiveAplisayId,
+      egress,
       calledId,
-      effectiveCallerId,
-      isSip,
-      canRefer,
+      isSip: isSipParticipant(participant),
       forceBridged: args.forceBridged,
       forceBridgedFromEndpoint,
       bridgedTransferToAgent,
@@ -2339,10 +2359,10 @@ export async function handleTransfer(
       logger.debug({ e }, "onPrimaryAgentDetached hook failed");
     }
     const leg = bridgedCallLeg(
-      effectiveCallerId,
+      egress.callerId,
       args.number,
-      effectiveAplisayId,
-      context.registrationOriginated
+      egress.aplisayId,
+      egress.registration !== null
     );
     return finaliseBridgedCall(
       call,
@@ -2360,42 +2380,23 @@ export async function handleTransfer(
     );
   };
 
-  // Route based on operation and participant capabilities.
-  // useRefer: complete the final hop via SIP REFER when the participant is a
-  // REFER-capable SIP leg (registration endpoints default to canRefer=true) and
-  // bridging has not been forced (forceBridged / options.forceBridged). This now
-  // governs BOTH blind and consultative transfers, so a REFER-capable
-  // consultative transfer hands the caller to the target instead of bridging
-  // them inside the LiveKit room — and therefore does not emit a
-  // telephony:bridged-call child.
-  const useBridged = effectiveForceBridged;
-  const useRefer = isSip && canRefer && !useBridged;
-
-  logger.info(
-    { operation, isSip, canRefer, useBridged, useRefer },
-    "resolved transfer mode"
-  );
-
   if (operation === "blind") {
-    if (useRefer) {
+    if (egress.mode === "refer") {
       // Case 2: Blind transfer using SIP REFER
       return handleBlindReferTransfer(context);
     } else {
       // Case 1: Blind transfer by bridging (forced or when REFER not available)
       return handleBlindBridgeTransfer(
         context,
-        effectiveCallerId,
-        effectiveAplisayId,
+        egress,
         finaliseBridgedCallFn
       );
     }
   } else if (operation === "consultative") {
     return handleConsultativeTransfer(
       context,
-      effectiveCallerId,
-      effectiveAplisayId,
-      finaliseBridgedCallFn,
-      useRefer
+      egress,
+      finaliseBridgedCallFn
     );
   } else {
     throw new Error(`Unknown transfer operation: ${operation}`);

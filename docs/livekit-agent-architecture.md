@@ -483,7 +483,9 @@ REFER capability (`canRefer`) is determined in this order:
 
 `forceBridged` overrides `canRefer`. It is set either on the PhoneRegistration's options (forcing all transfers from that endpoint to use blind-bridge) or as a per-call argument on the `transfer` function. When set, the transfer is always blind-bridge regardless of REFER capability.
 
-The agent must resolve both `canRefer` and `forceBridged` before initiating any transfer.
+A transfer whose `callerId` puts the leg on a registration other than the call's own is always blind-bridge through that registration.
+
+The agent must resolve the route (trunk or registration, REFER or bridge) before it asks for the destination check, and must dial that same route. A leg through a registration needs the gateway address: without one the transfer is refused, unless it is a blind REFER.
 
 ### 6.8 Transfer — REFER mechanics
 

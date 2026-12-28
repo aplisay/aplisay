@@ -500,7 +500,7 @@ Notes:
 |------|-------------|
 | `POST /api/listener/{id}/originate` | in-process, all handlers |
 | Call control, before every outside leg of a phone system call | `POST /api/agent-db/pbx/outbound-authorisation` |
-| LiveKit worker `transfer` (blind, consultative, bridge) | `validateTransferArgs` → internal endpoint |
+| LiveKit worker `transfer` (blind, consultative, bridge) | `authoriseTransfer` → internal endpoint |
 | Pipecat worker `transfer` (blind, consultative, WebRTC relay) | `_on_transfer` → `outbound_filter.py` → internal endpoint |
 | LiveKit worker `fallback.number` | same gate as a tool-call transfer (`transferOnly` → `handleTransfer`) |
 | Pipecat worker `fallback.number` | same gate as a tool-call transfer (`authorise_destination` before the blind transfer) |

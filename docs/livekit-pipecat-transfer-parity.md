@@ -18,7 +18,7 @@ repo, REST + VSI) — with a focus on call transfers.
 | Consultative finalise, attended REFER-with-Replaces | ✅ | ✅ `mode: "attended"` | ✅ `POST /v1/legs/{id}/transfer` with `replaces_leg_id` (wired November 2026, not yet tested on a live call; falls back to the room bridge if the consult leg's dialled URI is unknown) |
 | Transfer mode selection (origin defaults + `forceBridged`/`forceRefer` + endpoint options) | ✅ | ✅ | ✅ |
 | `transfer_status`, `transferPrompt`, `consultFeedback`, `callerId` override | ✅ | ✅ | ✅ |
-| Outbound destination authorisation (`outboundCallFilter` + per-trunk/rating policy — [doc](outbound-call-authorisation.md)) | ✅ platform call in `validateTransferArgs` | ✅ platform call in `_on_transfer` (gateway-independent) | ✅ same |
+| Outbound destination authorisation (`outboundCallFilter` + per-trunk/rating policy — [doc](outbound-call-authorisation.md)) | ✅ platform call in `authoriseTransfer` | ✅ platform call in `_on_transfer` (gateway-independent) | ✅ same |
 | Confidence tone (`options.transferTone`) | ✅ | ✅ | ✅ |
 | WebRTC (browser) origin transfers | n/a (LiveKit rooms native) | ✅ worker-side media relay | ✅ worker-side media relay |
 | Bridged call record for the post-transfer segment | ✅ child call, `modelName: "telephony:bridged-call"` | ✅ when the bridge is monitored/transcribed; plain bridges still have no record (no event path) | ✅ same condition |
