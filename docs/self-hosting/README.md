@@ -22,6 +22,7 @@ one server, or as part of a larger deployment.
 | [deploy-aws-ec2.md](deploy-aws-ec2.md) | You want it on AWS: one EC2 instance, from a new account to a working API |
 | [byo-trunk-sipbridge.md](byo-trunk-sipbridge.md) | You have a SIP trunk from a provider and want calls on the Pipecat runtime |
 | [user-accounts.md](user-accounts.md) | Several people need their own sign-in |
+| [metrics.md](metrics.md) | You want figures for monitoring or for a capacity test |
 | [upgrading.md](upgrading.md) | You are moving to a newer version |
 | [troubleshooting.md](troubleshooting.md) | Something does not start or does not answer |
 

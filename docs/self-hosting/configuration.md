@@ -401,6 +401,9 @@ Off unless set.
 | `PROFILE_ROLE` | LiveKit | `all` | Which processes to profile: all, supervisor or job. |
 | `PROFILE_ON_EXIT` | LiveKit |  | Set to 1 to write a profile when a process exits. |
 | `PROFILE_SIGNAL` | LiveKit |  | Set to 1 to start and stop profiles with SIGUSR2. |
+| `METRICS_PORT` | API |  | Port of the API server's metrics listener, which serves Prometheus text at /metrics. Unset, there is no listener. It cannot be the API port. |
+| `METRICS_HOST` | API | `127.0.0.1` | Address the metrics listener binds to. The listener asks for no key, so keep it on a private address. |
+| `METRICS_SQL_STATEMENTS` | API |  | Set to 1 to count SQL statements by API route. For a test, not for normal running. Needs METRICS_PORT. |
 
 ## Set by the platform or the image
 

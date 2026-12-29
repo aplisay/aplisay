@@ -95,6 +95,7 @@ from one origin through your reverse proxy, as the web app's container does.
 
 - [ ] Something watches `GET /api/health` and tells you when it stops
       returning 200.
+- [ ] If you use [metrics](metrics.md), only your monitoring can reach them.
 - [ ] Logs are kept. The services write JSON logs to standard output.
 - [ ] You have a plan for upgrades: [upgrading.md](upgrading.md).
 - [ ] The API server and the workers run the same version.

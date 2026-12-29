@@ -14,6 +14,7 @@ Index of the docs in this directory. Start with the first table if you're new; t
 | [self-hosting/deploy-aws-ec2.md](self-hosting/deploy-aws-ec2.md) | The whole platform on one AWS EC2 instance, step by step |
 | [self-hosting/byo-trunk-sipbridge.md](self-hosting/byo-trunk-sipbridge.md) | Your own SIP trunk through the sipbridge gateway, step by step |
 | [self-hosting/user-accounts.md](self-hosting/user-accounts.md) | Sign-in with an email and password beside API keys |
+| [self-hosting/metrics.md](self-hosting/metrics.md) | Metrics in Prometheus text format, for monitoring and capacity tests |
 | [self-hosting/upgrading.md](self-hosting/upgrading.md) | Moving to a newer version, including the database schema step |
 | [self-hosting/troubleshooting.md](self-hosting/troubleshooting.md) | Common faults by symptom |
 | [running.md](running.md) | Install, environment, database, workers, tests, deployment |
