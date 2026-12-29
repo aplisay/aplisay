@@ -896,6 +896,7 @@ class CallSession:
         # convention (isFinal=false updates an in-flight row; isFinal=true
         # finalises it) so interim updates don't accumulate as duplicate
         # entries in the frontend transcript.
+        from .metrics import turn_response_timer
         from .transcript_observer import TranscriptForwardingObserver
         from .voice_mode import resolve_voice_mode
 
@@ -920,7 +921,11 @@ class CallSession:
         clock = None if os.environ.get("TRANSCRIPT_USER_TIME") == "arrival" else UserTurnClock()
         task.add_observer(
             TranscriptForwardingObserver(
-                self._send_message, mode=mode, bot_text_from=bot_text_from, clock=clock
+                self._send_message,
+                mode=mode,
+                bot_text_from=bot_text_from,
+                clock=clock,
+                turn_timer=turn_response_timer(mode),
             )
         )
 

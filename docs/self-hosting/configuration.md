@@ -404,6 +404,7 @@ Off unless set.
 | `METRICS_PORT` | API |  | Port of the API server's metrics listener, which serves Prometheus text at /metrics. Unset, there is no listener. It cannot be the API port. |
 | `METRICS_HOST` | API | `127.0.0.1` | Address the metrics listener binds to. The listener asks for no key, so keep it on a private address. |
 | `METRICS_SQL_STATEMENTS` | API |  | Set to 1 to count SQL statements by API route. For a test, not for normal running. Needs METRICS_PORT. |
+| `WORKER_METRICS_TOKEN` | Pipecat |  | Turns on GET /metrics on the Pipecat worker's HTTP port, in Prometheus text format, for callers that send this value as a bearer token. Unset, there is no such route. Use a long random value of its own. Secret. |
 
 ## Set by the platform or the image
 

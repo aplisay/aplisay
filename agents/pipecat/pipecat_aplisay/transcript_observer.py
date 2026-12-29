@@ -86,6 +86,7 @@ from pipecat.frames.frames import (
     VADUserStoppedSpeakingFrame,
 )
 
+from .metrics import TurnResponseTimer
 from .user_turn_times import UserTurnClock
 from pipecat.observers.base_observer import BaseObserver, FramePushed
 from pipecat.services.llm_service import LLMService
@@ -148,12 +149,16 @@ class TranscriptForwardingObserver(BaseObserver):
         mode: VoiceMode = "pipeline",
         bot_text_from: Optional[BotTextSource] = None,
         clock: Optional[UserTurnClock] = None,
+        turn_timer: Optional[TurnResponseTimer] = None,
     ) -> None:
         super().__init__()
         self._send_message = send_message
         # When set, final user rows are stamped with the end of the caller's
         # turn and sent as user turns (see user_turn_times.py).
         self._clock = clock
+        # When set, times each turn for the metrics (see metrics.py). It is fed
+        # beside the clock, so it needs one and adds nothing to other frames.
+        self._turn_timer = turn_timer
         self._clock_frame_ids: set[int] = set()
         self._mode: VoiceMode = mode
         self._bot_text_from: BotTextSource = bot_text_from or (
@@ -186,6 +191,8 @@ class TranscriptForwardingObserver(BaseObserver):
         # LLMService). Accept from either.
         if isinstance(frame, TranscriptionFrame):
             if isinstance(src, (STTService, LLMService)):
+                if self._turn_timer is not None:
+                    self._turn_timer.note_transcript()
                 await self._emit("user", frame.text or _EMPTY, is_final=True, user_turn=True)
             return
         if isinstance(frame, InterimTranscriptionFrame):
@@ -338,6 +345,21 @@ class TranscriptForwardingObserver(BaseObserver):
             clock.note_user_started()
         else:
             clock.note_response_started()
+        if self._turn_timer is not None:
+            self._time_turn(self._turn_timer, frame)
+
+    @staticmethod
+    def _time_turn(timer: TurnResponseTimer, frame) -> None:
+        if isinstance(frame, VADUserStoppedSpeakingFrame):
+            timer.note_speech_ended(frame.timestamp - frame.stop_secs)
+        elif isinstance(frame, VADUserStartedSpeakingFrame):
+            timer.note_speech_started()
+        elif isinstance(frame, UserStoppedSpeakingFrame):
+            timer.note_turn_ended()
+        elif isinstance(frame, UserStartedSpeakingFrame):
+            timer.note_turn_started()
+        elif isinstance(frame, BotStartedSpeakingFrame):
+            timer.note_agent_started()
 
     async def _emit(self, type_: str, text: str, *, is_final: bool, user_turn: bool = False) -> None:
         if not text:

@@ -83,7 +83,7 @@ from .call_session import (
     setup_takeover_call,
 )
 from .constants import DISCONNECT_REASONS, PLATFORM
-from . import http_client
+from . import http_client, metrics
 from .invocation_log import flush_invocation_logs, install_capture
 from .join_metadata import open_join_metadata
 from .output_cushion import install as install_output_cushion
@@ -194,7 +194,10 @@ async def lifespan(app: FastAPI):
     # Live browser WebRTC peers keyed by pc_id, so trickle-ICE PATCHes and
     # renegotiation can find the connection a prior /webrtc/offer created.
     app.state.webrtc_connections: dict[str, SmallWebRTCConnection] = {}
+    loop_watch = metrics.start_loop_watch()
     yield
+    if loop_watch is not None:
+        loop_watch.cancel()
     # Best-effort flush on shutdown — section 8.4 of the architecture doc.
     try:
         await flush_invocation_logs()
@@ -570,6 +573,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# GET /metrics, only when WORKER_METRICS_TOKEN is set.
+metrics.install(app)
+
 
 # Watermarks for /healthz, env-overridable. The canary below is the decisive
 # check; these catch runaway accumulation before it starves the process (the
@@ -860,6 +866,7 @@ async def _decide_prepare(app: FastAPI, gateway: VoiceblenderSipGateway, payload
     if app.state.draining:
         return _refused(503, "stopping")
     if len(app.state.live_calls) >= HEALTHZ_MAX_SESSIONS:
+        metrics.note_refused_full()
         return _refused(503, "full")
     try:
         async with asyncio.timeout(_PREPARE_LOOKUP_SECS):
@@ -935,6 +942,7 @@ async def _decide_inbound_dispatch(
     if app.state.draining:
         return _refused(503, "stopping")
     if len(app.state.live_calls) >= HEALTHZ_MAX_SESSIONS:
+        metrics.note_refused_full()
         return _refused(503, "full")
     if gateway.holds_leg(leg_id):
         return _refused(409, "leg_already_held")

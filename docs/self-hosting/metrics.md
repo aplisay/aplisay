@@ -7,7 +7,8 @@ status: current
 
 # Metrics
 
-The API server can report figures about itself in the Prometheus text format.
+The API server and the Pipecat worker can report figures about themselves in
+the Prometheus text format.
 Metrics are off until you set the variable that turns them on.
 
 Times are in seconds. The name of a counter ends in `_total`. Labels never hold
@@ -73,3 +74,54 @@ sum by (method, route) (rate(aplisay_api_http_request_duration_seconds_count[5m]
 - Work that no request caused, such as a timer, has the route `background`.
 - The first requests after a start cost more, because some lookups are then
   kept in memory.
+
+## Pipecat worker
+
+Set `WORKER_METRICS_TOKEN` to a long random value and restart the worker. It
+then serves `/metrics` on its own HTTP port to a caller that sends the value as
+a bearer token:
+
+```shell
+curl -H "Authorization: Bearer $WORKER_METRICS_TOKEN" http://localhost:8082/metrics
+```
+
+The worker's port is often open to browsers, so the route cannot be turned on
+without a token. Do not reuse `PIPECAT_DISPATCH_TOKEN`: that one can start calls.
+
+| Metric | Type | Meaning |
+|---|---|---|
+| `aplisay_worker_live_calls` | Gauge | Calls the worker has now |
+| `aplisay_worker_calls_refused_full_total` | Counter | Calls refused because the worker had `HEALTHZ_MAX_SESSIONS` live calls |
+| `aplisay_worker_event_loop_lag_seconds` | Histogram | How late a timer fires. It is due every 0.1 seconds |
+| `aplisay_worker_turn_response_seconds` | Histogram | Time from the end of the caller's speech to the start of the agent's |
+| `aplisay_worker_threads` | Gauge | Threads of the process |
+| `aplisay_worker_resident_memory_bytes` | Gauge | Resident memory of the process. Linux only |
+
+Refused calls:
+
+- Only a call that call control hands to a worker with the VoiceBlender gateway
+  can be refused as full. The worker does not refuse browser calls, outbound
+  calls or calls from the other gateways, so the counter stays at zero there.
+  Watch `aplisay_worker_live_calls` instead.
+
+Event loop lag:
+
+- Everything in the worker, audio included, shares one event loop. Lag that
+  grows with the number of calls means the worker is near its limit.
+- One long stall is one sample, so look at the highest buckets as well as the
+  average.
+
+Turn response time:
+
+- It is measured for pipeline agents only: those with separate speech
+  recognition, language model and voice. It is not measured for realtime
+  models. Their providers decide when the caller has stopped, and some do not
+  report it.
+- It starts when the last final transcript of the caller's turn arrives,
+  because pipeline agents run no voice detector. The time the speech recogniser
+  takes to give that transcript is not included, so the caller waits a little
+  longer than the figure says.
+- It ends when the worker starts to send the agent's audio. The network is not
+  included.
+- Greetings and turns entered on the keypad are not counted.
+- It stays empty when `TRANSCRIPT_USER_TIME=arrival` is set.
