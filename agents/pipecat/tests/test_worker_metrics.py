@@ -8,8 +8,11 @@ import re
 import subprocess
 import sys
 import time
+import wave
+from pathlib import Path
 from types import SimpleNamespace
 
+import pipecat
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -17,13 +20,14 @@ from pipecat.frames.frames import (
     BotStartedSpeakingFrame,
     Frame,
     LLMContextFrame,
+    InputAudioRawFrame,
     TranscriptionFrame,
     UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
     VADUserStartedSpeakingFrame,
     VADUserStoppedSpeakingFrame,
 )
-from pipecat.observers.base_observer import FramePushed
+from pipecat.observers.base_observer import BaseObserver, FramePushed
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.task import PipelineTask
@@ -32,7 +36,7 @@ from pipecat.processors.aggregators.llm_response_universal import LLMContextAggr
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.services.stt_service import STTService
 
-from pipecat_aplisay import metrics, worker
+from pipecat_aplisay import metrics, voice_session, worker
 from pipecat_aplisay.transcript_observer import TranscriptForwardingObserver
 from pipecat_aplisay.user_turn_times import UserTurnClock
 
@@ -198,9 +202,9 @@ class _Agent(FrameProcessor):
         await self.push_frame(frame, direction)
 
 
-def test_a_turn_is_timed_on_a_real_pipeline_with_no_voice_detector(app):
-    """The aggregator and its turn strategies are Pipecat's own, set up as
-    ``_build_pipeline`` does for an agent with no greeting."""
+def test_a_turn_that_voice_detection_missed_is_timed_from_the_transcript(app):
+    """The aggregator and its turn strategies are Pipecat's own. No audio is
+    sent, so its voice detector has nothing to hear."""
     timer = metrics.turn_response_timer("pipeline")
     waited = {}
 
@@ -237,6 +241,108 @@ def test_a_turn_is_timed_on_a_real_pipeline_with_no_voice_detector(app):
     assert measured == pytest.approx(waited["secs"], abs=0.15)
     assert measured >= 0.3
     assert CALLER not in text
+
+
+#: A spoken word, 16 kHz mono, that comes with the Pipecat package.
+_SPEECH = Path(pipecat.__file__).parent / "services/aws/nova_sonic/ready.wav"
+_TRANSCRIPT_DELAY = 0.4
+
+
+class _Pass(FrameProcessor):
+    """Passes every frame on."""
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
+        await super().process_frame(frame, direction)
+        await self.push_frame(frame, direction)
+
+
+class _LateSTT(_STT):
+    """Gives its transcript some time after the caller stops, as a vendor does."""
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
+        await super().process_frame(frame, direction)
+        if isinstance(frame, VADUserStoppedSpeakingFrame):
+            self.create_task(self._transcribe())
+
+    async def _transcribe(self) -> None:
+        await asyncio.sleep(_TRANSCRIPT_DELAY)
+        await self.push_frame(_transcript())
+
+
+class _Seen(BaseObserver):
+    """When the frames that matter here were first seen."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.vad_stops: dict[float, float] = {}
+        self.transcript_at = 0.0
+        self.agent_at = 0.0
+
+    async def on_push_frame(self, data: FramePushed) -> None:
+        # A broadcast frame goes both ways: read one of the two.
+        if data.direction != FrameDirection.DOWNSTREAM:
+            return
+        frame = data.frame
+        if isinstance(frame, VADUserStoppedSpeakingFrame):
+            self.vad_stops.setdefault(frame.timestamp, frame.stop_secs)
+        elif isinstance(frame, TranscriptionFrame):
+            self.transcript_at = self.transcript_at or time.time()
+        elif isinstance(frame, BotStartedSpeakingFrame):
+            self.agent_at = self.agent_at or time.time()
+
+
+def test_a_pipeline_agent_is_timed_from_the_voice_detection_pipecat_adds(app, monkeypatch):
+    """The worker's own pipeline builder, with speech at the worker's 16 kHz.
+    Only the vendors' services and the transport are stand-ins."""
+    timer = metrics.turn_response_timer("pipeline")
+    seen = _Seen()
+
+    async def send(message, **kwargs):
+        return None
+
+    async def run():
+        source, sink, agent = _Pass(), _Pass(), _Agent(0.2)
+        transport = SimpleNamespace(input=lambda: source, output=lambda: sink)
+        monkeypatch.setattr(voice_session, "build_stt_service", lambda _agent: _LateSTT(ttfs_p99_latency=0.2))
+        monkeypatch.setattr(voice_session, "build_pipeline_llm", lambda *_: agent)
+        monkeypatch.setattr(voice_session, "build_tts_service", lambda _agent: _Pass())
+        task, _, _ = await voice_session._build_pipeline(
+            transport, "pipecat:openai/gpt-4o-mini", {}, {}, [], "prompt", None
+        )
+        task.add_observer(
+            TranscriptForwardingObserver(send, mode="pipeline", clock=UserTurnClock(), turn_timer=timer)
+        )
+        task.add_observer(seen)
+
+        async def caller():
+            with wave.open(str(_SPEECH)) as wav:
+                assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (16000, 1, 2)
+                # The voiced part of the word, over and over: the detector misses
+                # speech much shorter than this.
+                speech = wav.readframes(wav.getnframes())[3072:15360] * 5
+            chunk = 640  # 20 ms
+            chunks = [speech[i:i + chunk].ljust(chunk, b"\0") for i in range(0, len(speech), chunk)]
+            # At the speed of a call, then silence until the agent speaks.
+            for i in range(600):
+                if agent.spoke.is_set():
+                    break
+                audio = chunks[i] if i < len(chunks) else bytes(chunk)
+                await task.queue_frame(InputAudioRawFrame(audio, sample_rate=16000, num_channels=1))
+                await asyncio.sleep(0.02)
+            await asyncio.sleep(0.2)
+            await task.cancel()
+
+        await asyncio.gather(PipelineRunner(handle_sigint=False).run(task), caller())
+
+    asyncio.run(run())
+    assert len(seen.vad_stops) == 1
+    [(reported_at, stop_secs)] = seen.vad_stops.items()
+    assert stop_secs > 0
+    count, total = _turns(app)
+    assert count == 1
+    assert total == pytest.approx(seen.agent_at - (reported_at - stop_secs), abs=0.1)
+    # Not from the transcript, which came later.
+    assert total > seen.agent_at - seen.transcript_at + _TRANSCRIPT_DELAY
 
 
 def _drive(timer, *frames, clock=True) -> None:

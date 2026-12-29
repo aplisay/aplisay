@@ -120,9 +120,11 @@ class TurnResponseTimer:
     """Times each turn of one pipeline agent. The transcript observer feeds it
     from frames it already reads. Times are wall-clock seconds.
 
-    A pipeline agent runs no voice detector of its own, so the first sign that
-    the caller has stopped is the last final transcript of the turn. If the
-    pipeline does report voice detection, that time is nearer and is used.
+    A turn is timed from when Pipecat's voice detection hears the caller stop,
+    less the silence it waits for before it says so. The worker sets up no
+    detector for a pipeline agent, but Pipecat's user aggregator adds one by
+    default at the worker's input rate. Only when no voice detection frame came
+    is a turn timed from its last final transcript, which is later.
 
     A turn counts only once Pipecat has ended it. So a transcript that Pipecat
     drops, such as one during a protected greeting, is not timed against the
@@ -153,8 +155,8 @@ class TurnResponseTimer:
             self._speech_ended_at = time.time()
 
     def note_turn_started(self) -> None:
-        # Keeps the end of speech: with no voice detection it is the transcript
-        # itself that starts the turn, and it has already been noted.
+        # Keeps the end of speech: when voice detection missed the caller, it is
+        # the transcript that starts the turn, and it has already been noted.
         self._turn_ended = False
 
     def note_turn_ended(self) -> None:

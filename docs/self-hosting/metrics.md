@@ -117,10 +117,12 @@ Turn response time:
   recognition, language model and voice. It is not measured for realtime
   models. Their providers decide when the caller has stopped, and some do not
   report it.
-- It starts when the last final transcript of the caller's turn arrives,
-  because pipeline agents run no voice detector. The time the speech recogniser
-  takes to give that transcript is not included, so the caller waits a little
-  longer than the figure says.
+- It starts when Pipecat's voice detection hears the caller stop, less the
+  silence that the detection waits for before it reports this. So the wait for
+  the speech recogniser and for the decision that the turn is over is included.
+- If voice detection reported nothing for the turn, the time starts at the
+  caller's last final transcript instead. The figure is then shorter than the
+  caller's wait. The detection can miss a short or quiet answer, such as "yes".
 - It ends when the worker starts to send the agent's audio. The network is not
   included.
 - Greetings and turns entered on the keypad are not counted.
