@@ -68,6 +68,12 @@ const server = express();
 const httpServer = createServer(server);
 const wsServer = createWsServer({ server: httpServer, logger });
 
+// Off unless METRICS_PORT is set. First, so that it times every request.
+const metrics = process.env.METRICS_PORT
+  ? (await import('./lib/metrics.js')).metricsFromEnv({ logger })
+  : null;
+if (metrics) server.use(metrics.middleware);
+
 let apiDoc;
 
 try {
@@ -234,8 +240,12 @@ const openapiReady = openapi.initialize({
 // Listen only once the routes and boot-time schema work are done: initialize() builds the
 // routes after it returns, so an earlier listen passes a TCP probe while nothing can answer.
 {
-  const { databaseStarted } = await import('./lib/database.js');
+  const { databaseStarted, Trunk } = await import('./lib/database.js');
   await Promise.all([openapiReady, databaseStarted]);
+  if (metrics) {
+    metrics.observeDatabase(Trunk.sequelize);
+    metrics.listen();
+  }
 }
 
 httpServer.listen(port, () => {
