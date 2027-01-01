@@ -3789,7 +3789,7 @@ components:
       properties:
         phones:
           type: array
-          description: Each phone whose keys change, with its keys before and after.
+          description: Each phone whose keys change, with its keys before and after. Phones that the write removes come first, then the others in the order they were added.
           items:
             type: object
             properties:
@@ -3905,7 +3905,7 @@ components:
           items: { type: object }
         phones:
           type: array
-          description: Phone system only. The phones that ring for a person.
+          description: Phone system only. The phones that ring for a person, in the order the phones were added.
           items: { type: object }
         onPhoneSystem:
           type: boolean
@@ -3959,7 +3959,7 @@ components:
         outboundNumber: { type: string, nullable: true }
         shownNumber: { type: string, nullable: true, description: "The number calls out from this extension show." }
         shownNumberSource: { type: string, nullable: true, enum: [outbound, only, main] }
-        numbers: { type: array, items: { type: string }, description: The numbers that ring this extension. }
+        numbers: { type: array, items: { type: string }, description: "The numbers that ring this extension, in number order." }
         members:
           type: array
           items: { $ref: '#/components/schemas/DirectoryExtensionMember' }
