@@ -431,6 +431,11 @@ async function main() {
         }
         logger.debug({ usageSpec }, 'starting query');
         try {
+          const { toLineUnits, applyMinimumSeconds } = await import('../lib/rates.js');
+          // The steps and the one minute minimum that voice minutes are priced in.
+          const billedMinutes = (ms, minimumSeconds = 60) =>
+            applyMinimumSeconds(toLineUnits(ms, 'milliseconds', 'minute'), minimumSeconds);
+          const tenth = (minutes) => Math.round(minutes * 10) / 10;
 
           let data = await Call.findAll(usageSpec);
           console.log({ length: data.length }, 'query done');
@@ -445,19 +450,23 @@ async function main() {
             .filter(record => !!record.duration)
             .map(c => {
               c.duration_s = Math.round(c.duration / 1000);
-              c.billingDuration = Math.max(1, Math.ceil(c.duration / 1000 / 10) / 6);
+              const bridged = c.modelName === 'telephony:bridged-call';
+              // A bridged tail carries on the caller's leg, so it starts no new minimum.
+              c.billingDuration = billedMinutes(c.duration, bridged ? 0 : 60);
               c.maxDuration = c.Agent?.options?.maxDuration || '305s';
-              c.maxDuration = Math.max(1, Math.ceil(parseInt(c.maxDuration.replace(/s$/, '')) / 10) / 6);
+              c.maxDuration = billedMinutes(parseInt(c.maxDuration.replace(/s$/, '')) * 1000);
 
               // We've fixed the bug that caused the issue, but this correction now allows manipulation when maxDuration is wound down on an agent
               //   some time after the call has ended. So we'll only correct if the maxDuration is at least 10 minutes.
-              if ((Math.max(10, c.maxDuration) + 0.5 < c.billingDuration && c.modelName !== 'telephony:bridged-call')) {
+              if ((Math.max(10, c.maxDuration) + 0.5 < c.billingDuration && !bridged)) {
                 console.log('correcting call', c.id, 'where billingDuration', c.billingDuration, '> maxDuration', c.maxDuration);
                 c.billingDuration = c.maxDuration;
                 corrected++;
               }
               c.type = c.modelName?.replace(/.*\/([a-zA-Z0-9-_\.]+).*/, '$1').toLowerCase() || 'ultravox-70b';
-              c.telephony = c.callerId.match(/^\+*[1-9]\d{1,14}$/) || c.calledId.match(/^\+*[1-9]\d{1,14}$/);
+              // Not by the look of the ids: a phone call can have a withheld or
+              // national caller, and a registered line has a placeholder called id.
+              c.telephony = c.legMedia() === 'telephony';
               return c;
             });
           
@@ -496,20 +505,20 @@ async function main() {
 
           Object.entries(summary).forEach(([type, typeData]) => {
             if (typeof typeData === 'object') {
-              typeData.duration && (typeData.duration = Math.round(typeData.duration));
+              typeData.duration && (typeData.duration = tenth(typeData.duration));
               Object.entries(typeData.month).forEach(([month, monthData]) => {
                 if (typeof monthData === 'object') {
-                  monthData.duration && (monthData.duration = Math.round(monthData.duration));
+                  monthData.duration && (monthData.duration = tenth(monthData.duration));
                   Object.entries(monthData.users).forEach(([userEmail, userData]) => {
                     if (typeof userData === 'object') {
-                      userData.duration && (userData.duration = Math.round(userData.duration));
+                      userData.duration && (userData.duration = tenth(userData.duration));
                     }
                   });
                 };
               });
             }
           })
-          summary.totalDuration = Math.round(summary.totalDuration);
+          summary.totalDuration = tenth(summary.totalDuration);
 
           console.log({ summary, keys: Object.entries(summary) }, 'SUMMARY summary');
 

@@ -165,6 +165,33 @@ describe('tools/agent-admin.js', () => {
       expect(res.stdout).not.toContain(`aat-other-${stamp}`);
     }, 60000);
 
+    test('bills minutes in 6 second steps and counts every call that is not WebRTC as telephony', async () => {
+      const moe = await user('moe');
+      const leg = (seconds, callerId, calledId, modelName = 'livekit:ultravox/ultravox-v0.7') => Call.create({
+        id: randomUUID(), userId: moe.id, organisationId: orgId, callerId, calledId, modelName,
+        startedAt: at('2001-02-04T10:00:00Z'), endedAt: at('2001-02-04T10:20:00Z'), duration: seconds * 1000,
+      });
+      await leg(72, '442079460810', '442079460811'); // 1.2, where 10 second steps give 1.33
+      await leg(61, '02079460810', '00000'); // 1.1, a national number on a registered line
+      await leg(20, 'anonymous', '00000'); // 1, the minimum
+      await leg(20, null, '00000'); // 1
+      await leg(125, 'WebRTC', 'WebRTC'); // 2.1, no telephony
+      await leg(20, '442079460810', '442079460811', 'telephony:bridged-call'); // 0.4, no minimum
+      await leg(20, 'WebRTC', 'WebRTC', 'telephony:bridged-call'); // 0.4, still telephony
+      await leg(730, 'WebRTC', 'WebRTC', 'livekit:openai/gpt-live-1'); // over the 305 s limit: 5.1
+
+      const res = await run('usage', '--userId', moe.id, ...period);
+      expect(res.code).toBe(0);
+      const text = res.stdout.slice(res.stdout.indexOf('Summary:'));
+      const total = (type) => new RegExp(`^  ${type}\\n[^]*?Duration\\(whole date range\\): (.*)$`, 'm').exec(text)?.[1];
+      expect(total('telephony')).toBe('5.1 mins, Count: 6 calls');
+      expect(total('ultravox-v0\\.7')).toBe('6.4 mins, Count: 5 calls');
+      expect(total('telephony:bridged-call')).toBe('0.8 mins, Count: 2 calls');
+      expect(total('gpt-live-1')).toBe('5.1 mins, Count: 1 calls');
+      expect(text).toContain('Total Duration: 12.3 mins, Total Count: 8 calls');
+      expect(text).toContain('corrected 1 calls');
+    }, 60000);
+
     test('--orgId totals cost by billing time and counts the rows with no price', async () => {
       const lea = await user('lea');
       const row = (over) => UsageRecord.create({
